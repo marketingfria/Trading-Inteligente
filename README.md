@@ -4,23 +4,26 @@ Proyecto de una aplicación Android conectada a un motor de análisis y trading 
 
 ## Estado del proyecto
 
-**Etapa actual: especificación y preparación de la primera versión.** Este repositorio contiene el informe maestro que reúne la visión, alcance, arquitectura propuesta, seguridad, gestión de riesgo, simulación, validación y plan de desarrollo. La documentación describe el diseño previsto; no significa que los módulos estén implementados ni que exista rentabilidad demostrada.
+**Etapa actual: especificación y preparación de la primera versión.** La documentación define el producto y la arquitectura prevista; no significa que los módulos estén implementados ni que exista rentabilidad demostrada.
 
 ## Decisiones principales
 
-- Aplicación inicial para Android.
+- Proyecto independiente de Dinero Inteligente.
+- Aplicación inicial para Android, con interfaz oscura, minimalista y acentos vibrantes.
 - Motor Python y backend independientes de la aplicación móvil.
 - Mercado inicial propuesto: criptomonedas.
 - Integración inicial propuesta: Binance para datos públicos de mercado.
 - Datos reales de mercado, inicialmente en modo de solo lectura.
 - Primera operativa: saldo virtual y paper trading, sin dinero real.
-- Después: validación prolongada y cuenta demo.
+- Después: validación prolongada y posible cuenta demo.
 - Operaciones reales: fuera del alcance inicial, deshabilitadas por defecto y sujetas a autorización explícita y revisión de seguridad.
 - Gestión de riesgo centralizada, límites duros, trazabilidad y parada de emergencia.
+- El bot puede decidir no operar; preservar capital prima sobre la frecuencia.
 
 ## Documentación principal
 
-- [Informe maestro del proyecto](docs/INFORME_MAESTRO_TRADING_INTELIGENTE.md): especificación de producto y arquitectura, pantallas, módulos, datos, estrategias, gestión de riesgo, simulación, backtesting, seguridad, API y fases de desarrollo.
+- [Catálogo completo de características y ejemplos](docs/CARACTERISTICAS_Y_EJEMPLOS.md): pantallas, funciones, estados, ejemplos de uso, arquitectura, seguridad y etapas.
+- [Informe maestro del proyecto](docs/INFORME_MAESTRO_TRADING_INTELIGENTE.md): especificación de producto y arquitectura, módulos, datos, estrategias, gestión de riesgo, simulación, backtesting, seguridad, API y plan de desarrollo.
 
 ## Orden de desarrollo previsto
 
@@ -34,13 +37,13 @@ Proyecto de una aplicación Android conectada a un motor de análisis y trading 
 
 ## Principios no negociables
 
-- El bot puede y debe abstenerse de operar.
 - Ninguna estrategia puede saltarse los controles de riesgo.
 - Datos atrasados o inconsistentes bloquean nuevas operaciones.
 - Los resultados incluyen comisiones y deslizamiento.
 - Toda decisión debe poder auditarse.
 - No se prometen ganancias ni se declara rentable una estrategia sin evidencia reproducible fuera de muestra.
 - No se guardan secretos ni claves API en el código fuente.
+- No marcar funciones como terminadas hasta implementarlas, probarlas y conectarlas a la interfaz.
 
 ## Próximo paso
 
