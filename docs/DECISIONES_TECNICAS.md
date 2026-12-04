@@ -1,0 +1,64 @@
+# Registro de decisiones técnicas — Trading Inteligente
+
+**Fecha:** 4 de diciembre de 2026  
+**Repositorio:** `marketingfria/Trading-Inteligente`  
+**Estado:** decisiones documentales consolidadas para guiar la primera versión.
+
+Este registro mantiene una fuente única para las decisiones que afectan a más de un documento. No sustituye al informe maestro, al catálogo funcional ni al informe de estructura.
+
+## 1. Decisiones aprobadas
+
+| ID | Decisión | Estado |
+|---|---|---|
+| D-001 | Trading Inteligente es un proyecto independiente de Dinero Inteligente. | Aprobada |
+| D-002 | La primera plataforma será Android. | Aprobada |
+| D-003 | La aplicación móvil será interfaz de visualización y control; el ciclo de trading se ejecutará en un servidor independiente. | Aprobada |
+| D-004 | El motor principal se desarrollará en Python y el backend se propone con FastAPI. | Aprobada como diseño |
+| D-005 | PostgreSQL será la fuente de verdad para cartera virtual, operaciones, configuración y auditoría. | Aprobada como diseño |
+| D-006 | El mercado inicial propuesto será criptomonedas y la fuente inicial será Binance, comenzando con datos públicos de solo lectura. | Aprobada para el alcance inicial |
+| D-007 | La primera operativa será exclusivamente paper trading con saldo virtual. | Obligatoria |
+| D-008 | Las operaciones reales, retiros y custodia de fondos quedan fuera del alcance inicial. | Obligatoria |
+| D-009 | La gestión de riesgo será centralizada, independiente y no podrá ser anulada por una estrategia. | Obligatoria |
+| D-010 | El bot puede decidir no operar; preservar capital prima sobre la frecuencia. | Obligatoria |
+| D-011 | El aprendizaje automático no podrá modificar automáticamente una estrategia activa. | Obligatoria |
+| D-012 | Ninguna estrategia se considerará rentable sin validación reproducible fuera de muestra y costes incluidos. | Obligatoria |
+| D-013 | Una función no se marcará como terminada hasta estar implementada, integrada y probada. | Obligatoria |
+
+## 2. Orden único de desarrollo
+
+1. Fundamentos del repositorio, contratos, backend mínimo y aplicación Android base.
+2. Datos reales de mercado en solo lectura, normalización y validación de calidad.
+3. Indicadores, clasificación del régimen y señales explicables.
+4. Gestor de riesgo, cartera virtual y simulador de ejecución.
+5. Backtesting reproducible, con comisiones, spread y deslizamiento.
+6. Paper trading prolongado, auditoría, monitorización y recuperación.
+7. Evaluación independiente de una cuenta demo, solo tras superar criterios de aceptación.
+8. Posible evaluación de operativa real en una fase futura, con autorización explícita y revisión de seguridad independiente. Nunca se activa automáticamente.
+
+## 3. Semántica oficial de los controles
+
+- **Pausar:** impide nuevas entradas; mantiene la supervisión y gestión protectora de las posiciones abiertas.
+- **Detener:** detiene el ciclo operativo conforme a una política explícita. No significa cerrar automáticamente las posiciones.
+- **Parada de emergencia:** bloquea nuevas entradas, cancela órdenes simuladas pendientes, conserva visibles las posiciones y registra motivo, hora y origen. Reanudar requiere acción explícita.
+- La interfaz solo puede confirmar una ejecución, cancelación o cierre cuando el motor lo haya confirmado.
+
+## 4. Jerarquía documental
+
+1. `INFORME_MAESTRO_TRADING_INTELIGENTE.md`: autoridad técnica y de arquitectura.
+2. `CARACTERISTICAS_Y_EJEMPLOS.md`: autoridad funcional y experiencia de usuario.
+3. `INFORME_ESTRUCTURA_PROYECTO.md`: inventario real del repositorio y estructura técnica propuesta.
+4. `DECISIONES_TECNICAS.md`: decisiones transversales y registro de cambios.
+
+Si aparece una contradicción, se debe resolver aquí y actualizar todos los documentos afectados en el mismo cambio.
+
+## 5. Estado de implementación
+
+La documentación define lo que se quiere construir. No demuestra que la aplicación Android, el backend, el motor Python, la integración con Binance o las estrategias estén implementados. El estado de cada módulo debe verificarse en el código y mediante pruebas antes de declararlo funcional.
+
+## 6. Procedimiento para cambiar una decisión
+
+1. Describir la decisión actual y el motivo del cambio.
+2. Evaluar impacto en seguridad, arquitectura, experiencia y datos.
+3. Aprobar explícitamente el cambio.
+4. Actualizar este registro y todos los documentos afectados en un mismo conjunto de commits.
+5. Añadir pruebas o criterios de aceptación cuando el cambio afecte al comportamiento del sistema.
