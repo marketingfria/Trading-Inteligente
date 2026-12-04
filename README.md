@@ -23,7 +23,8 @@ Proyecto de una aplicación Android conectada a un motor de análisis y trading 
 ## Documentación principal
 
 - [Catálogo completo de características y ejemplos](docs/CARACTERISTICAS_Y_EJEMPLOS.md): pantallas, funciones, estados, ejemplos de uso, arquitectura, seguridad y etapas.
-- [Informe maestro del proyecto](docs/INFORME_MAESTRO_TRADING_INTELIGENTE.md): especificación de producto y arquitectura, módulos, datos, estrategias, gestión de riesgo, simulación, backtesting, seguridad, API y plan de desarrollo.\n- [Informe de estructura del proyecto](docs/INFORME_ESTRUCTURA_PROYECTO.md): árbol actual verificado, arquitectura propuesta, responsabilidades de módulos, mapa funcional, seguridad y plan de construcción.
+- [Informe maestro del proyecto](docs/INFORME_MAESTRO_TRADING_INTELIGENTE.md): especificación de producto y arquitectura, módulos, datos, estrategias, gestión de riesgo, simulación, backtesting, seguridad, API y plan de desarrollo.\n- [Informe de estructura del proyecto](docs/INFORME_ESTRUCTURA_PROYECTO.md): inventario documental verificado, arquitectura propuesta, responsabilidades de módulos y plan de construcción.
+- [Registro de decisiones técnicas](docs/DECISIONES_TECNICAS.md): decisiones transversales oficiales, orden de desarrollo y reglas de control.
 
 ## Orden de desarrollo previsto
 
@@ -48,3 +49,8 @@ Proyecto de una aplicación Android conectada a un motor de análisis y trading 
 ## Próximo paso
 
 Construir la estructura mínima ejecutable del proyecto y verificar cada componente con pruebas antes de declararlo terminado.
+
+
+## Gobierno de la documentación
+
+Los cuatro documentos de `docs/` tienen responsabilidades complementarias. El informe maestro es la autoridad técnica; el catálogo es la autoridad funcional; el informe de estructura describe el estado real del repositorio; y `DECISIONES_TECNICAS.md` registra decisiones transversales. Ninguna característica documentada se considera implementada sin código integrado y pruebas.
