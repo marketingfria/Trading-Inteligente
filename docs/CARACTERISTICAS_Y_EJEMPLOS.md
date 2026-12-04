@@ -591,3 +591,26 @@ Construir la base funcional por incrementos: estructura del repositorio, README,
 ---
 
 **Este catálogo es la referencia funcional del producto.** Cualquier cambio de alcance, arquitectura, seguridad o comportamiento debe reflejarse en este documento y en el informe maestro.
+
+
+---
+
+## Anexo de consolidación — comportamiento funcional oficial
+
+Este catálogo se alinea con el informe maestro y con `docs/DECISIONES_TECNICAS.md`.
+
+### Orden oficial de desarrollo
+
+La secuencia única es: fundamentos Android/backend; datos reales de solo lectura y control de calidad; análisis y señales; gestión de riesgo y simulador; backtesting; paper trading prolongado; evaluación de cuenta demo; y, solo en una fase futura y autorizada, evaluación de operativa real.
+
+### Comportamiento inequívoco de los controles
+
+- **Pausar:** no se abren nuevas posiciones. El motor sigue supervisando y gestionando las posiciones abiertas según sus reglas de protección.
+- **Detener:** detiene el ciclo operativo de acuerdo con la política definida, pero no implica cerrar posiciones automáticamente.
+- **Parada de emergencia:** bloquea nuevas entradas, cancela órdenes simuladas pendientes, mantiene visible el estado de las posiciones y exige confirmación explícita para reanudar.
+
+La interfaz solo mostrará una operación como ejecutada, cancelada o cerrada cuando exista confirmación del motor. El estado de la aplicación debe distinguir siempre entre detenido, pausado, bloqueado por riesgo y sin conexión.
+
+### Regla de coherencia
+
+Cualquier nueva pantalla, función o estado debe respetar los límites del informe maestro. Ninguna característica documentada se considera implementada hasta que exista código integrado, pruebas y verificación funcional.
