@@ -648,3 +648,37 @@ El siguiente trabajo debe comenzar por inspeccionar el repositorio y crear la ba
 ---
 
 *Fin del informe maestro. Este documento debe actualizarse cuando se aprueben cambios de alcance, arquitectura, seguridad o criterios de aceptación.*
+
+
+---
+
+## Anexo de consolidación — versión oficial
+
+Este anexo unifica las decisiones compartidas por el catálogo funcional y el informe de estructura. En caso de diferencias de redacción, prevalecen estas reglas y el registro de decisiones de `docs/DECISIONES_TECNICAS.md`.
+
+### Orden oficial de construcción y validación
+
+1. Fundamentos del repositorio, contratos, backend mínimo y aplicación Android base.
+2. Conexión a datos públicos de mercado en solo lectura y validación de calidad.
+3. Indicadores, régimen de mercado y señales explicables.
+4. Gestor de riesgo centralizado, cartera virtual y simulador de ejecución.
+5. Backtesting reproducible con costes y separación cronológica de datos.
+6. Paper trading prolongado, auditoría, monitorización y recuperación.
+7. Evaluación independiente de una cuenta demo, únicamente tras superar criterios documentados.
+8. Posible evaluación de operativa real en una fase futura, con autorización explícita y revisión de seguridad independiente. Nunca se activa automáticamente.
+
+### Semántica oficial de los controles del bot
+
+- **Pausar:** bloquea nuevas entradas. El servicio continúa supervisando y gestionando las posiciones existentes conforme a sus reglas de protección. La interfaz debe mostrar claramente esta condición.
+- **Detener:** detiene el ciclo operativo según una política explícita y deja visible el estado de las posiciones; no debe interpretarse como liquidación automática.
+- **Parada de emergencia:** bloquea inmediatamente nuevas entradas, cancela órdenes simuladas pendientes, conserva visibles las posiciones y registra motivo, hora y origen. Reanudar requiere acción explícita.
+- Ningún control debe comunicar que una posición fue cerrada si el motor no confirmó ese cierre.
+
+### Autoridad documental
+
+- Este informe define la arquitectura, los requisitos técnicos y los controles del sistema.
+- `CARACTERISTICAS_Y_EJEMPLOS.md` define las pantallas y el comportamiento observable por el usuario.
+- `INFORME_ESTRUCTURA_PROYECTO.md` registra el estado real del repositorio y la organización prevista.
+- `DECISIONES_TECNICAS.md` registra las decisiones transversales aprobadas y sus cambios.
+
+La documentación describe el producto previsto; no demuestra implementación, funcionamiento en producción ni rentabilidad.
