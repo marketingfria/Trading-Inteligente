@@ -23,7 +23,7 @@ Proyecto de una aplicación Android conectada a un motor de análisis y trading 
 ## Documentación principal
 
 - [Catálogo completo de características y ejemplos](docs/CARACTERISTICAS_Y_EJEMPLOS.md): pantallas, funciones, estados, ejemplos de uso, arquitectura, seguridad y etapas.
-- [Informe maestro del proyecto](docs/INFORME_MAESTRO_TRADING_INTELIGENTE.md): especificación de producto y arquitectura, módulos, datos, estrategias, gestión de riesgo, simulación, backtesting, seguridad, API y plan de desarrollo.
+- [Informe maestro del proyecto](docs/INFORME_MAESTRO_TRADING_INTELIGENTE.md): especificación de producto y arquitectura, módulos, datos, estrategias, gestión de riesgo, simulación, backtesting, seguridad, API y plan de desarrollo.\n- [Informe de estructura del proyecto](docs/INFORME_ESTRUCTURA_PROYECTO.md): árbol actual verificado, arquitectura propuesta, responsabilidades de módulos, mapa funcional, seguridad y plan de construcción.
 
 ## Orden de desarrollo previsto
 
