@@ -313,3 +313,42 @@ No se debe construir primero un bot que opere. Primero se construyen la base, lo
 ---
 
 **Documento de referencia:** este informe complementa el informe maestro y el catálogo de características. Si cambia la arquitectura, el alcance o una regla de seguridad, deben actualizarse los documentos correspondientes.
+
+---
+
+## Anexo de consolidación — inventario y secuencia oficiales
+
+Este documento es el registro de la estructura real observada en GitHub y debe actualizarse cuando cambie el repositorio.
+
+### Inventario documental verificado
+
+La documentación de referencia en la rama `main` comprende:
+
+```text
+Trading-Inteligente/
+├── README.md
+└── docs/
+    ├── CARACTERISTICAS_Y_EJEMPLOS.md
+    ├── DECISIONES_TECNICAS.md
+    ├── INFORME_ESTRUCTURA_PROYECTO.md
+    └── INFORME_MAESTRO_TRADING_INTELIGENTE.md
+```
+
+Este inventario representa los archivos documentales verificados durante la consolidación. No representa una estructura de código ya implementada.
+
+### Secuencia única de construcción
+
+1. Fundamentos del repositorio, backend mínimo y Android base.
+2. Datos públicos de mercado en solo lectura y validación.
+3. Indicadores, régimen y señales explicables.
+4. Riesgo, cartera virtual y simulador.
+5. Backtesting reproducible.
+6. Paper trading prolongado y observabilidad.
+7. Evaluación de cuenta demo.
+8. Posible fase real, siempre futura, separada y sujeta a aprobación explícita.
+
+### Semántica compartida
+
+Pausar bloquea nuevas entradas y mantiene la supervisión de posiciones abiertas. Detener no significa liquidar automáticamente. La parada de emergencia bloquea nuevas entradas, cancela órdenes simuladas pendientes y requiere una acción explícita para reanudar.
+
+El estado real del repositorio debe volver a verificarse antes de afirmar que existe código funcional. Las carpetas propuestas en este informe son objetivos de construcción, no evidencia de implementación.
