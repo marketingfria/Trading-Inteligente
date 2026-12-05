@@ -77,3 +77,21 @@ La documentación define lo que se quiere construir. No demuestra que la aplicac
 - La migración `0002_risk_assessments` incorpora la auditoría. La migración `0003_paper_positions` crea el registro persistente de posiciones con restricciones de lado, estado, cantidad, precio y nocional.
 - El endpoint de riesgo calcula exposición consultando posiciones abiertas en DB y guarda en la auditoría los valores efectivos usados. Aun así, sigue siendo informativo: sin escritor de posiciones y sin una transacción de ejecución que revalide y abra la posición de forma atómica, no debe habilitarse ninguna orden paper.
 
+
+
+## 8. Guard transaccional interno de posiciones
+
+La entrega 10 incorpora un servicio interno para abrir/cerrar registros de posiciones paper, sin endpoint público y sin ejecución de órdenes.
+
+- Toda apertura bloquea la fila singleton de cartera con `SELECT FOR UPDATE`, lee saldo y exposición persistidos, recalcula el tamaño máximo y compara la cantidad solicitada con el tamaño permitido.
+- La inserción de posición y su auditoría se confirman en una misma transacción.
+- Las aperturas usan clave idempotente única; reutilizarla con datos distintos se rechaza.
+- El cierre bloquea la misma fila de cartera, comprueba propiedad y estado, cambia `OPEN` a `CLOSED` y registra auditoría en una transacción.
+- Las claves idempotentes de cierre quedan registradas en la tabla de auditoría.
+- La migración `0004_position_execution_guard` añade stop, claves y tabla `position_audits`.
+
+El cierre no calcula P&L, no incorpora precio de salida y no acredita saldo. El servicio no crea órdenes paper ni se conecta al motor. No debe añadirse ningún escritor alternativo que modifique `paper_positions` sin adquirir el mismo bloqueo de cartera y aplicar las mismas comprobaciones.
+
+La auditoría es trazabilidad operativa y no es inmutable frente a administradores. La atomicidad entre escritores depende de que todos utilicen el mismo servicio/convención de bloqueo. La migración y pruebas de concurrencia PostgreSQL de esta entrega deben quedar verdes antes de declararla verificada.
+
+Los límites de riesgo de 1% y 10% continúan siendo provisionales; el servicio los aplica como parámetros actuales del prototipo, no como política definitivamente aprobada.
