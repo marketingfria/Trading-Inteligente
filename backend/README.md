@@ -1,6 +1,6 @@
 # Backend — Trading Inteligente
 
-API FastAPI para el proyecto Trading Inteligente. Incluye estado del sistema, cartera virtual persistente y cálculo informativo de riesgo. No envía órdenes ni opera con dinero real.
+API FastAPI para Trading Inteligente. Incluye cartera virtual, cálculo informativo de riesgo y un feed Binance Spot opcional de solo lectura conectado al ciclo de vida de la aplicación. No envía órdenes ni opera con dinero real.
 
 ## Requisitos
 
@@ -36,6 +36,7 @@ Documentación interactiva: `/docs`.
 
 - `GET /health`
 - `GET /api/v1/system/status`
+- `GET /api/v1/market-data/status`: informa configuración, conexión y contadores del feed público.
 - `POST /api/v1/portfolio`: crea una cartera virtual; saldo inicial por defecto 1000 USDT, configurable.
 - `GET /api/v1/portfolio`: consulta la cartera y su libro de movimientos.
 - `GET /api/v1/portfolio/reconciliation`: verifica la coherencia del libro sin modificar datos.
@@ -74,7 +75,7 @@ Las pruebas de persistencia usan SQLite local. Esto comprueba la lógica transac
 - El cálculo de riesgo usa el saldo disponible del libro como proxy conservador de equity (no incluye valoración de posiciones ni P&L no realizado) y suma el nocional USDT de posiciones `OPEN`. Las posiciones `CLOSED` no cuentan.
 - Los campos `equity` y `existing_exposure` enviados por clientes ya no forman parte del contrato de riesgo y no controlan el cálculo; los valores efectivos se obtienen en el backend.
 - El endpoint de evaluación de riesgo sigue siendo informativo (`approved_for_simulation=false`). El guard transaccional interno sí vuelve a calcular el riesgo al abrir una posición, pero todavía no está conectado a órdenes ni a un motor.
-- Las órdenes paper solo existen como intenciones internas `AWAITING_PRICE` o `CANCELLED`. No hay feed de mercado, aprobación de riesgo de orden, reserva de exposición, ejecución ni fill simulado.
+- Las órdenes paper solo existen como intenciones internas `AWAITING_PRICE` o `CANCELLED`. El feed de mercado no cambia estados de órdenes, no evalúa riesgo, no reserva exposición y no genera fills.
 - El cálculo de riesgo aplica límites provisionales del 1% del equity para pérdida estimada hasta stop más costes y del 10% del equity como exposición nocional agregada máxima.
 - La petición acepta `round_trip_fee_bps`, `round_trip_spread_bps` y `round_trip_slippage_bps` (puntos básicos estimados de ida y vuelta); equity y exposición se calculan internamente.
 - Cada evaluación se persiste en `risk_assessments`, incluyendo solicitud, resultado, decisión informativa e instante de creación; la migración `0002_risk_assessments` crea la tabla.
@@ -144,3 +145,19 @@ Se añadió `BinanceTickerStream` como adaptador asíncrono de solo lectura. Con
 - La conexión es inyectable para pruebas; la suite usa un stream falso y no depende de Binance externo.
 
 **Estado operativo:** el adaptador está incorporado como componente y su CI terminó correctamente en el run #158 (`47461371314`), que validó instalación, migraciones SQLite/PostgreSQL 16 y pruebas completas PostgreSQL. Sin embargo, todavía no está iniciado desde FastAPI ni desde un supervisor de proceso. Por tanto, no hay feed en vivo activo ni endpoint de estado. Las pruebas usan sockets falsos y no verifican conectividad real. No actualiza órdenes, no evalúa riesgo, no crea fills ni posiciones.
+
+
+## Feed Binance Spot opcional — entrega 14
+
+El adaptador `BinanceTickerStream` se inicia desde el lifespan de FastAPI únicamente cuando `MARKET_DATA_ENABLED=true`. Por defecto está desactivado y no abre conexiones de red.
+
+Configura los símbolos separados por comas, por ejemplo:
+
+```bash
+export MARKET_DATA_ENABLED=true
+export MARKET_DATA_SYMBOLS="BTCUSDT,ETHUSDT"
+```
+
+Si se activa el feed sin símbolos, el inicio falla con un error explícito. El apagado de FastAPI señala el evento de parada, cancela la tarea y espera su finalización. El endpoint `GET /api/v1/market-data/status` informa si está habilitado/configurado, si la tarea sigue activa, conexión, símbolos, mensajes, cotizaciones aceptadas/rechazadas, reconexiones, último mensaje y último error.
+
+Las pruebas de ciclo de vida inyectan un conector falso: comprueban el valor seguro por defecto, arranque con símbolos y apagado ordenado, y rechazo de configuración vacía. Esto no demuestra conectividad real ni recepción de datos en vivo. El feed sigue separado de PaperOrderService, PaperPositionService y el gestor de riesgo; no puede crear órdenes, fills ni posiciones. La CI de esta entrega queda pendiente de confirmación.
