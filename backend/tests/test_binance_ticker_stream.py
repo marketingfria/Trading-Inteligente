@@ -152,3 +152,20 @@ def test_stream_reconnects_when_market_events_stop_arriving():
         assert "TimeoutError" in stream.status().last_error
 
     asyncio.run(scenario())
+
+
+def test_stream_counts_non_object_json_as_rejected_message():
+    async def scenario():
+        stop = asyncio.Event()
+        socket = FakeSocket(['["not", "an", "event"]'], stop)
+        stream = BinanceTickerStream(
+            ["BTCUSDT"],
+            FakeMarketData(),
+            connect_factory=lambda url, **kwargs: FakeConnection(socket),
+        )
+        await stream.run_forever(stop)
+        assert stream.status().received_messages == 1
+        assert stream.status().rejected_messages == 1
+        assert "Formato de evento" in stream.status().last_error
+
+    asyncio.run(scenario())
