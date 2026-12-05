@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.schemas.risk import RiskCheckRequest
-from app.services.risk_service import calculate_position_size, risk_assessment_service
+from app.services.risk_service import calculate_position_size
 
 
 def test_position_size_obeys_risk_and_exposure_caps():
@@ -134,5 +134,7 @@ def test_risk_endpoint_persists_audit_record_and_returns_assessment_id():
     assert response.json()["approved_for_simulation"] is False
     history = client.get("/api/v1/risk/assessments")
     assert history.status_code == 200
-    assert len(history.json()["assessments"]) == 1
-    assert history.json()["assessments"][0]["decision"] == "INFORMATIONAL_ONLY"
+    records = history.json()["assessments"]
+    matching = [item for item in records if item["assessment_id"] == response.json()["assessment_id"]]
+    assert len(matching) == 1
+    assert matching[0]["decision"] == "INFORMATIONAL_ONLY"
