@@ -40,7 +40,9 @@ def calculate_position_size(request: RiskCheckRequest) -> RiskCheckResponse:
     estimated_notional = _floor(suggested_quantity * request.entry_price, MONEY_PRECISION)
     estimated_stop_loss = _ceil(suggested_quantity * risk_per_unit, MONEY_PRECISION)
     estimated_total_cost = _ceil(suggested_quantity * estimated_cost_per_unit, MONEY_PRECISION)
-    estimated_total_loss = estimated_stop_loss + estimated_total_cost
+    estimated_total_loss = _ceil(
+        suggested_quantity * (risk_per_unit + estimated_cost_per_unit), MONEY_PRECISION
+    )
 
     return RiskCheckResponse(
         risk_limit_percent=RISK_LIMIT_PERCENT,
