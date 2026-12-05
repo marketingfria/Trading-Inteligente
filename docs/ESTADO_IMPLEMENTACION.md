@@ -357,3 +357,15 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - La reserva es un registro separado del ledger: crear este esquema no debita efectivo ni crea asientos contables.
 - No hay todavía servicio público/interno que cree, consuma o libere reservas. No se conectó con evaluación, órdenes, posiciones ni fills.
 - Se añadieron pruebas de persistencia y restricciones de base de datos. La migración y la suite PostgreSQL deben aprobar CI antes de marcar esta base como validada.
+
+
+### Entrega 17A-2 — contrato seguro del servicio de reservas
+
+**Estado: diseño técnico documentado; servicio todavía bloqueado por política de costes pendiente.**
+
+- CI #212 ([run](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47474195168)) terminó **success** para el esquema de reservas, migración 0008 y pruebas de restricciones/persistencia.
+- La revisión de `PaperOrderService` confirmó que crear órdenes no reserva efectivo y cancelar ya bloquea cartera antes que orden.
+- Se detectó que los retiros actuales calculan el límite usando solo el ledger; antes de activar reservas deberán restar también las reservas activas.
+- Se documentó el contrato en [DISENO_SERVICIO_RESERVAS_PAPER.md](DISENO_SERVICIO_RESERVAS_PAPER.md): solo LIMIT LONG USDT; MARKET y SHORT sin reserva; costes internos versionados; efectivo disponible = ledger menos reservas activas; reserva/cancelación y retiro serializados por bloqueo de cartera.
+- No se inventan comisiones ni deslizamiento. Mientras no exista política interna versionada por símbolo, el servicio debe fallar de forma cerrada.
+- No se crean reservas activas, fills, posiciones ni asientos nuevos. No se habilita ejecución.
