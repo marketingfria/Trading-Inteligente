@@ -115,3 +115,19 @@ Se añadió `PaperOrderService` como componente interno. Registra órdenes MARKE
 **Importante:** `AWAITING_PRICE` no significa que la orden esté autorizada ni enviada al mercado. La creación devuelve `risk_decision=NOT_EVALUATED`, no reserva exposición y no crea una posición. La cancelación tampoco representa una cancelación en exchange: solo cambia el registro local. La migración 0005 y la suite de pruebas quedaron verificadas en GitHub Actions run #130 contra SQLite y PostgreSQL 16: https://github.com/marketingfria/Trading-Inteligente/actions/runs/47458932854.
 
 No hay endpoint público, feed de cotizaciones, evaluación final de riesgo, motor de matching ni fills. Antes de implementar fills se necesita una fuente de precios validada y un flujo que vuelva a ejecutar el guard de riesgo atómicamente justo antes de crear la posición.
+
+
+## Datos de mercado de solo lectura — primera capa de validación
+
+Se incorporó MarketDataService y el modelo MarketQuoteModel para recibir eventos de ticker público de Binance Spot (24hrTicker), validar y persistir snapshots. La migración 0006_market_quotes crea la tabla market_quotes.
+
+- Exige tipo de evento 24hrTicker, símbolo con formato válido y timestamp de evento en milisegundos.
+- Valida bid, ask y last como decimales positivos, finitos y con máximo 8 decimales; rechaza un spread invertido.
+- Conserva por separado el timestamp de origen y el instante de recepción.
+- Rechaza eventos con más de 5 segundos de antigüedad y timestamps más de 2 segundos en el futuro.
+- get_latest_quote() vuelve a comprobar frescura; si no existe cotización o está obsoleta, falla de forma cerrada.
+- La capa no tiene endpoint público, no abre conexiones de red, no modifica órdenes, no evalúa riesgo y no crea fills ni posiciones. La recepción real desde el WebSocket de Binance y su supervisión/reconexión siguen pendientes.
+
+El evento 24hrTicker de Binance WebSocket publica E (event time), s (symbol), b (best bid), a (best ask) y c (last price), por lo que se usa el timestamp de origen y no se inventa uno desde el reloj local. Documentación: https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md.
+
+**Límite importante:** las pruebas automatizadas usan eventos controlados y base de datos de prueba. No demuestran que exista una conexión real a Binance ni que el sistema esté recibiendo precios en vivo.
