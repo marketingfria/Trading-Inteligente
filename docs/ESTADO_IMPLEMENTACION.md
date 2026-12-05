@@ -1,7 +1,7 @@
 # Estado de implementación — Trading Inteligente
 
 **Actualizado:** 4 de diciembre de 2026  
-**Rama:** main  
+**Rama:** feature/market-data-health-monitoring (PR #1; pendiente de integración en main)  
 **Plataforma objetivo inicial:** Android + backend Python  
 **Modo permitido en esta fase:** PAPER (simulación), sin dinero real.
 
@@ -28,7 +28,7 @@ El repositorio contiene una base inicial de backend y motor Python. La API ofrec
 ## Endpoints disponibles
 
 - `GET /health`: comprueba que la API responde; no verifica por sí solo la base de datos.
-- `GET /api/v1/system/status`: devuelve el estado inicial conservador.\n- `GET /api/v1/market-data/status`: informa el estado y contadores del feed opcional.
+- `GET /api/v1/system/status`: devuelve el estado inicial conservador.\n- `GET /api/v1/market-data/status`: informa el estado y contadores del feed opcional.\n- `GET /api/v1/market-data/health`: informa salud y frescura por símbolo; `execution_authorized=false`.
 - `POST /api/v1/portfolio`: crea la cartera virtual con 1000 USDT por defecto o un capital inicial configurado.
 - `GET /api/v1/portfolio`: devuelve cartera y libro contable.
 - `POST /api/v1/portfolio/deposits`: registra un depósito virtual idempotente.
@@ -225,7 +225,7 @@ El código y la migración se incorporaron a main. GitHub Actions run #142 termi
 GitHub Actions run #154 (`47461298810`) terminó `success` para la versión base del adaptador. Después se endureció el manejo de payload JSON malformado y se añadió una prueba adicional. GitHub Actions [run #158](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47461371314) (`47461371314`) terminó `success` para el SHA `4b8e939dd607cd0eab33137d25f4736b3a5173af`. Se confirmaron instalación, migración SQLite, migración PostgreSQL 16 y suite completa PostgreSQL. La entrega 13 queda validada en CI. Esto valida el código y las pruebas automatizadas con sockets falsos; no demuestra conectividad real ni un feed en vivo. El adaptador aún no está arrancado por FastAPI ni por un supervisor.
 
 
-## Entrega 14 — integración del feed con FastAPI (CI pendiente)
+## Entrega 14 — integración del feed con FastAPI (CI verificado)
 
 ### Código incorporado en main
 
@@ -248,7 +248,7 @@ GitHub Actions run #154 (`47461298810`) terminó `success` para la versión base
 Los commits de código de esta entrega son `e392daf2298e72628caea788fede959e3c22f7df` y `cffbb3ac79c5bcb1a10d87a489a53644b3e96bc8`. GitHub Actions run #168 (`47467592204`) terminó **success** para el SHA `cffbb3ac79c5bcb1a10d87a489a53644b3e96bc8`. Se confirmaron instalación, migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL. La entrega 14 queda **verificada en CI**. Las pruebas usan un conector falso: no se ha probado conectividad real con Binance ni recepción de precios en vivo. El run valida el código de la entrega y no habilita ejecución de órdenes.
 
 
-## Entrega 15 — supervisión de calidad y frescura de cotizaciones (en validación CI)
+## Entrega 15 — supervisión de calidad y frescura de cotizaciones (CI verificado en rama)
 
 ### Código añadido
 - `backend/app/services/market_data_health_service.py`: diagnóstico por símbolo a partir de cotizaciones persistidas y validadas.
