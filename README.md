@@ -10,7 +10,7 @@ Se incorporó un servicio interno transaccional que revalida el riesgo y abre/ci
 
 Todavía no existe una aplicación Android funcional, conexión de mercado ni estrategia operativa. El sistema continúa en modo seguro: no opera con dinero real ni envía órdenes a exchanges.
 
-Consulta el [estado detallado de implementación](docs/ESTADO_IMPLEMENTACION.md) y el [manual del backend](backend/README.md).
+La migración y las pruebas del guard transaccional interno pasaron en GitHub Actions run [#118](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47458331105), contra SQLite y PostgreSQL 16 en CI. Consulta el [estado detallado de implementación](docs/ESTADO_IMPLEMENTACION.md) y el [manual del backend](backend/README.md).
 
 ## Decisiones principales
 
