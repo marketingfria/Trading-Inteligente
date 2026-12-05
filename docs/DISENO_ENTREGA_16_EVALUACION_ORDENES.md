@@ -113,3 +113,11 @@ Corrección aplicada en la rama:
 - Se añade una prueba para impedir evaluación saludable si el feed conectado todavía no ha recibido mensajes.
 
 Estas correcciones requieren CI posterior. La carrera evaluación/cancelación está serializada en PostgreSQL por el bloqueo común de cartera y el orden cartera→orden en ambos servicios, pero aún falta una prueba de concurrencia específica ejecutada contra PostgreSQL. Tampoco se considera validada la integración con Binance real.
+
+## 11. Verificación posterior y endurecimiento del feed
+
+GitHub Actions run #201 terminó **success** para el commit `c7a21f83cddca9ae92af65be3895a88140853105`; incluyó la prueba PostgreSQL de carrera evaluación/cancelación y la retención del historial bajo `ON DELETE RESTRICT`.
+
+En una revisión posterior se añadió frescura temporal explícita de `last_message_at` (máximo 10 segundos, tolerancia futura 2 segundos), pruebas para mensajes obsoletos/futuros y una prueba PostgreSQL de idempotencia bajo dos evaluaciones simultáneas. Esos cambios posteriores están pendientes del CI del SHA `eb8f73e11809545d074c551d218881b775716136`; no deben marcarse como verificados hasta que termine.
+
+La integración con Binance real sigue sin validarse.
