@@ -346,6 +346,15 @@ class PaperCashReservationModel(Base):
             "AND amount = notional + fee_allowance + slippage_allowance)",
             name="ck_paper_cash_reservations_cost_snapshot",
         ),
+        CheckConstraint(
+            "(trading_rule_id IS NULL AND trading_rule_version IS NULL AND tick_size IS NULL "
+            "AND step_size IS NULL AND min_quantity IS NULL AND max_quantity IS NULL AND min_notional IS NULL) OR "
+            "(trading_rule_id IS NOT NULL AND trading_rule_version IS NOT NULL AND trading_rule_version > 0 "
+            "AND tick_size IS NOT NULL AND tick_size > 0 AND step_size IS NOT NULL AND step_size > 0 "
+            "AND min_quantity IS NOT NULL AND min_quantity > 0 AND max_quantity IS NOT NULL "
+            "AND max_quantity >= min_quantity AND min_notional IS NOT NULL AND min_notional > 0)",
+            name="ck_paper_cash_reservations_trading_rule_snapshot",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -362,6 +371,15 @@ class PaperCashReservationModel(Base):
     notional: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     fee_allowance: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     slippage_allowance: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    trading_rule_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("paper_trading_rules.id", ondelete="RESTRICT"), nullable=True
+    )
+    trading_rule_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tick_size: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    step_size: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    min_quantity: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    max_quantity: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    min_notional: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     currency: Mapped[str] = mapped_column(String(8), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE", index=True)
