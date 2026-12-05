@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,7 +9,12 @@ from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.main import app
 from app.db.models import PortfolioModel
-from app.services.portfolio_service import PortfolioService, portfolio_service
+from app.schemas.portfolio import LedgerMovementRequest
+from app.services.portfolio_service import (
+    InsufficientBalanceError,
+    PortfolioService,
+    portfolio_service,
+)
 
 
 client = TestClient(app)
@@ -161,3 +168,39 @@ def test_portfolio_reconciliation_detects_initial_balance_mismatch():
 def test_portfolio_reconciliation_requires_existing_portfolio():
     response = client.get("/api/v1/portfolio/reconciliation")
     assert response.status_code == 404
+
+
+
+def test_concurrent_withdrawals_cannot_overdraw_postgresql():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    barrier = Barrier(2)
+
+    def withdraw(key: str):
+        barrier.wait(timeout=10)
+        return PortfolioService().withdraw(
+            LedgerMovementRequest(
+                amount=Decimal("1000"),
+                idempotency_key=key,
+                description="Retiro concurrente de prueba",
+            )
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(withdraw, "concurrent-withdrawal-0001"),
+            executor.submit(withdraw, "concurrent-withdrawal-0002"),
+        ]
+
+    outcomes = []
+    for future in futures:
+        try:
+            future.result(timeout=20)
+            outcomes.append("SUCCESS")
+        except InsufficientBalanceError:
+            outcomes.append("INSUFFICIENT_BALANCE")
+
+    assert outcomes.count("SUCCESS") == 1
+    assert outcomes.count("INSUFFICIENT_BALANCE") == 1
+    portfolio = PortfolioService().get()
+    assert portfolio.available_balance == Decimal("0.00")
+    assert len(portfolio.ledger) == 2
