@@ -169,3 +169,13 @@ Esto valida el comportamiento automatizado del servicio interno en el entorno CI
 ### Lo que falta antes de simular ejecuciones
 
 Feed de precios fiable, normalización y validación de cotizaciones, reglas tick/lot, evaluación de riesgo al precio de ejecución, reserva de exposición, matching de órdenes limit, modelo de fills parciales, costes y reconciliación de posición. El siguiente paso no debe generar fills ficticios con precios manuales no verificados.
+
+### Verificación de la entrega 11
+
+- GitHub Actions run **#130**: [resultado del workflow](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47458932854).
+- SHA de código probado: `74c587aaeb8ea96721104ee87f36ee2f41c35955`.
+- Resultado: **success**.
+- Pasos confirmados: instalación, migración Alembic en SQLite, migración Alembic en PostgreSQL 16 y suite completa de pruebas PostgreSQL.
+- Pruebas nuevas: creación de intención sin aprobación ni reserva de exposición, idempotencia, conflicto por datos distintos, cancelación idempotente, reutilización de claves entre acciones, validación de precios MARKET/LIMIT y cartera inexistente.
+
+El run valida el código de la entrega 11. No acredita ejecución simulada ni conexión con mercado. El commit posterior de documentación no modificó código.
