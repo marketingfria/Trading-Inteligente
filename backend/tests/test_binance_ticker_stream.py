@@ -1,0 +1,122 @@
+import asyncio
+import json
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import pytest
+
+from app.services.binance_ticker_stream import BinanceTickerStream
+from app.services.market_data_service import MarketQuote
+
+
+class FakeMarketData:
+    def __init__(self):
+        self.payloads = []
+
+    def ingest_binance_ticker(self, payload):
+        self.payloads.append(payload)
+        now = datetime.now(timezone.utc)
+        return MarketQuote(
+            symbol=payload["s"],
+            provider="BINANCE_SPOT",
+            bid_price=Decimal("100"),
+            ask_price=Decimal("101"),
+            last_price=Decimal("100.5"),
+            source_event_at=now,
+            received_at=now,
+        )
+
+
+class FakeSocket:
+    def __init__(self, messages, stop_event):
+        self.messages = list(messages)
+        self.stop_event = stop_event
+
+    async def recv(self):
+        if not self.messages:
+            self.stop_event.set()
+            return "{}"
+        message = self.messages.pop(0)
+        if not self.messages:
+            self.stop_event.set()
+        return message
+
+
+class FakeConnection:
+    def __init__(self, socket):
+        self.socket = socket
+
+    async def __aenter__(self):
+        return self.socket
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+
+@pytest.mark.asyncio
+async def test_stream_subscribes_and_accepts_combined_ticker_event():
+    stop = asyncio.Event()
+    payload = {
+        "e": "24hrTicker",
+        "E": 1796414400000,
+        "s": "BTCUSDT",
+        "b": "65000.1",
+        "a": "65000.2",
+        "c": "65000.15",
+    }
+    socket = FakeSocket([json.dumps({"stream": "btcusdt@ticker", "data": payload})], stop)
+    calls = []
+
+    def connector(url, **kwargs):
+        calls.append((url, kwargs))
+        return FakeConnection(socket)
+
+    market = FakeMarketData()
+    stream = BinanceTickerStream(
+        ["btcusdt"], market, connect_factory=connector
+    )
+    await stream.run_forever(stop)
+
+    status = stream.status()
+    assert calls[0][0] == (
+        "wss://data-stream.binance.vision/stream?streams=btcusdt@ticker"
+    )
+    assert calls[0][1]["ping_interval"] == 20
+    assert calls[0][1]["ping_timeout"] == 60
+    assert market.payloads == [payload]
+    assert status.connected is False
+    assert status.received_messages == 1
+    assert status.accepted_quotes == 1
+    assert status.rejected_messages == 0
+
+
+@pytest.mark.asyncio
+async def test_stream_rejects_unsubscribed_symbol_without_stopping():
+    stop = asyncio.Event()
+    invalid = {
+        "e": "24hrTicker",
+        "E": 1796414400000,
+        "s": "ETHUSDT",
+        "b": "2000",
+        "a": "2001",
+        "c": "2000.5",
+    }
+    socket = FakeSocket([json.dumps({"data": invalid})], stop)
+    market = FakeMarketData()
+    stream = BinanceTickerStream(
+        ["BTCUSDT"], market,
+        connect_factory=lambda url, **kwargs: FakeConnection(socket),
+    )
+    await stream.run_forever(stop)
+
+    assert market.payloads == []
+    assert stream.status().rejected_messages == 1
+    assert "fuera de la suscripción" in stream.status().last_error
+
+
+def test_stream_validates_symbols_and_reconnect_policy():
+    market = FakeMarketData()
+    with pytest.raises(ValueError):
+        BinanceTickerStream(["BTC/USDT"], market)
+    with pytest.raises(ValueError):
+        BinanceTickerStream(["BTCUSDT"], market, reconnect_initial=5, reconnect_max=2)
