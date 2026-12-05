@@ -16,7 +16,10 @@ from app.db.models import (
 )
 from app.db.session import SessionLocal, engine
 from app.schemas.orders import CancelPaperOrderRequest
-from app.services.paper_cash_estimate_service import CostPolicyNotApprovedError
+from app.services.paper_cash_estimate_service import (
+    CostPolicyNotApprovedError,
+    UnsupportedCashEstimateOrderError,
+)
 from app.services.paper_cash_reservation_service import (
     CashReservationAlreadyExistsError,
     CashReservationIdempotencyConflictError,
@@ -170,22 +173,32 @@ def test_reservation_fails_closed_without_approved_cost_policy(reservation_conte
 
 
 @pytest.mark.parametrize(
-    "order_values",
+    ("order_values", "expected_error"),
     [
-        {"side": "SHORT", "order_type": "LIMIT", "limit_price": Decimal("100")},
-        {"side": "LONG", "order_type": "MARKET", "limit_price": None},
-        {"side": "LONG", "order_type": "LIMIT", "limit_price": Decimal("100"), "status": "CANCELLED"},
+        (
+            {"side": "SHORT", "order_type": "LIMIT", "limit_price": Decimal("100")},
+            UnsupportedCashEstimateOrderError,
+        ),
+        (
+            {"side": "LONG", "order_type": "MARKET", "limit_price": None},
+            UnsupportedCashEstimateOrderError,
+        ),
+        (
+            {"side": "LONG", "order_type": "LIMIT", "limit_price": Decimal("100"), "status": "CANCELLED"},
+            CashReservationOrderStateError,
+        ),
     ],
 )
-def test_reservation_rejects_unsupported_or_cancelled_order(reservation_context, order_values):
+def test_reservation_rejects_unsupported_or_cancelled_order(
+    reservation_context, order_values, expected_error
+):
     portfolio_id, _, symbol, _ = reservation_context
     order_id = _add_order(portfolio_id, symbol, **order_values)
 
-    with pytest.raises((CashReservationOrderStateError, Exception)) as exc:
+    with pytest.raises(expected_error):
         PaperCashReservationService().reserve(
             order_id, idempotency_key=f"reserve-invalid-{uuid4().hex[:12]}"
         )
-    assert exc.value is not None
 
 
 def test_reservation_rejects_insufficient_available_cash(reservation_context):
