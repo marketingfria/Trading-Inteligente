@@ -122,11 +122,18 @@ class BinanceTickerStream:
         while not stop_event.is_set():
             receive_task = asyncio.create_task(websocket.recv())
             stop_task = asyncio.create_task(stop_event.wait())
-            done, pending = await asyncio.wait(
-                {receive_task, stop_task},
-                timeout=self._message_timeout,
-                return_when=asyncio.FIRST_COMPLETED,
-            )
+            try:
+                done, pending = await asyncio.wait(
+                    {receive_task, stop_task},
+                    timeout=self._message_timeout,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            except BaseException:
+                for task in (receive_task, stop_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(receive_task, stop_task, return_exceptions=True)
+                raise
             for task in pending:
                 task.cancel()
             if pending:
