@@ -4,10 +4,10 @@ from decimal import Decimal
 from threading import Barrier
 
 import pytest
-from sqlalchemy import select, func
+from sqlalchemy import select, func, delete
 from sqlalchemy.exc import IntegrityError
 
-from app.db.models import PaperOrderEvaluationModel, PaperOrderModel
+from app.db.models import PaperOrderEvaluationModel, PaperOrderEventModel, PaperOrderModel
 from app.db.session import engine, SessionLocal
 from app.schemas.orders import CreatePaperOrderRequest, CancelPaperOrderRequest
 from app.schemas.portfolio import CreatePortfolioRequest
@@ -102,6 +102,7 @@ def test_evaluation_audit_prevents_order_deletion_on_postgresql(postgres_order_c
     )
     with pytest.raises(IntegrityError):
         with SessionLocal.begin() as session:
+            session.execute(delete(PaperOrderEventModel).where(PaperOrderEventModel.order_id == str(order_id)))
             session.delete(session.get(PaperOrderModel, str(order_id)))
     with SessionLocal() as session:
         assert session.get(PaperOrderModel, str(order_id)) is not None
