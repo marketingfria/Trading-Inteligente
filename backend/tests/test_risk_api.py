@@ -15,7 +15,7 @@ from app.services.paper_order_service import (
 )
 from app.services.paper_position_service import (
     PaperPositionService, PositionRiskRejectedError, PositionIdempotencyConflictError,
-    PositionAlreadyClosedError,
+    PositionAlreadyClosedError, UnsupportedPaperPositionSideError,
 )
 from app.db.session import SessionLocal, engine
 from app.main import app
@@ -148,6 +148,18 @@ def _open_request(key: str, quantity: str = "0.5") -> OpenPaperPositionRequest:
         symbol="BTCUSDT", side="LONG", quantity=quantity,
         entry_price="100", stop_price="95", idempotency_key=key,
     )
+
+
+def test_internal_guard_rejects_short_position_before_writing_anything():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    request = OpenPaperPositionRequest(
+        symbol="BTCUSDT", side="SHORT", quantity="0.5",
+        entry_price="100", stop_price="105", idempotency_key="short-blocked-key-001",
+    )
+    with pytest.raises(UnsupportedPaperPositionSideError):
+        PaperPositionService().open_position(request)
+    with SessionLocal() as session:
+        assert session.query(PaperPositionModel).count() == 0
 
 
 def test_internal_guard_opens_position_and_exposure_is_used_by_risk_endpoint():
