@@ -150,7 +150,7 @@ Incluso completada esta entrega, una reserva seguirá siendo únicamente una inm
 
 ## Entrega 17B-5 — captura pública verificable de Binance Spot
 
-**Implementación incorporada; pendiente de CI.**
+**Implementación incorporada y validada en CI.**
 
 - Nuevo `BinanceSpotRuleCaptureService`: consulta individual de `GET https://api.binance.com/api/v3/exchangeInfo?symbol=...` mediante HTTP público, sin claves ni autenticación.
 - Límite de respuesta de 2 MiB y timeout de 10 segundos; la respuesta se decodifica como UTF-8/JSON y se calcula SHA-256 sobre los bytes recibidos.
@@ -164,7 +164,7 @@ Incluso completada esta entrega, una reserva seguirá siendo únicamente una inm
 
 ### Validación y límites pendientes
 
-- CI usa fixtures JSON congelados e inyección de fetcher; no necesita red ni llama a Binance.
+- CI usa fixtures JSON congelados e inyección de fetcher; no necesita red ni llama a Binance. Run [#293](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47546483630): success en el SHA `80075994dd7cdbec6943e63162a7ef14ebfdeeca`; suite PostgreSQL 16 completada.
 - No se ha ejecutado una captura en vivo. No hay filtros reales aprobados y la conectividad pública del endpoint no queda verificada por estas pruebas.
 - La implementación bloquea filtros que el modelo paper no puede representar; por tanto, un símbolo con restricciones adicionales no podrá capturarse hasta ampliar el modelo y el validador.
 - La idempotencia cubre capturas secuenciales del mismo hash; la carrera de dos capturas simultáneas aún requiere una restricción única de base de datos si se habilita captura concurrente.
