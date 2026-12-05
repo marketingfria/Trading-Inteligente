@@ -39,6 +39,65 @@ def _create_sqlite_trigger() -> None:
     """)
 
 
+def _create_sqlite_insert_guard() -> None:
+    op.execute("""
+        CREATE TRIGGER trg_paper_cash_reservations_market_rule_insert
+        BEFORE INSERT ON paper_cash_reservations
+        WHEN NEW.trading_rule_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM paper_trading_rules r
+            WHERE r.id = NEW.trading_rule_id
+              AND r.version = NEW.trading_rule_version
+              AND r.symbol = (SELECT o.symbol FROM paper_orders o WHERE o.id = NEW.order_id)
+              AND r.quote_currency = NEW.currency
+              AND r.status = 'APPROVED'
+              AND r.tick_size = NEW.tick_size
+              AND r.step_size = NEW.step_size
+              AND r.min_quantity = NEW.min_quantity
+              AND r.max_quantity = NEW.max_quantity
+              AND r.min_notional = NEW.min_notional
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'paper reservation market rule snapshot does not match an approved rule');
+        END;
+    """)
+
+
+def _create_postgresql_insert_guard() -> None:
+    op.execute("""
+        CREATE FUNCTION validate_paper_cash_reservation_market_rule()
+        RETURNS trigger AS $fn$
+        DECLARE rule_row paper_trading_rules%ROWTYPE;
+        DECLARE order_symbol varchar(32);
+        BEGIN
+            IF NEW.trading_rule_id IS NULL THEN
+                RETURN NEW;
+            END IF;
+            SELECT symbol INTO order_symbol FROM paper_orders WHERE id = NEW.order_id;
+            SELECT * INTO rule_row FROM paper_trading_rules
+            WHERE id = NEW.trading_rule_id FOR SHARE;
+            IF NOT FOUND OR rule_row.status <> 'APPROVED'
+               OR rule_row.version <> NEW.trading_rule_version
+               OR rule_row.symbol <> order_symbol
+               OR rule_row.quote_currency <> NEW.currency
+               OR rule_row.tick_size <> NEW.tick_size
+               OR rule_row.step_size <> NEW.step_size
+               OR rule_row.min_quantity <> NEW.min_quantity
+               OR rule_row.max_quantity <> NEW.max_quantity
+               OR rule_row.min_notional <> NEW.min_notional
+            THEN
+                RAISE EXCEPTION 'paper reservation market rule snapshot does not match an approved rule';
+            END IF;
+            RETURN NEW;
+        END;
+        $fn$ LANGUAGE plpgsql;
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_paper_cash_reservations_market_rule_insert
+        BEFORE INSERT ON paper_cash_reservations
+        FOR EACH ROW EXECUTE FUNCTION validate_paper_cash_reservation_market_rule();
+    """)
+
+
 def _create_postgresql_trigger() -> None:
     op.execute("""
         CREATE OR REPLACE FUNCTION prevent_paper_cash_reservation_mutation()
@@ -99,13 +158,16 @@ def upgrade() -> None:
     if bind.dialect.name == "sqlite":
         op.execute("DROP TRIGGER IF EXISTS trg_paper_cash_reservations_immutable_update")
         _create_sqlite_trigger()
+        _create_sqlite_insert_guard()
     elif bind.dialect.name == "postgresql":
         _create_postgresql_trigger()
+        _create_postgresql_insert_guard()
 
 
 def downgrade() -> None:
     bind = op.get_bind()
     if bind.dialect.name == "sqlite":
+        op.execute("DROP TRIGGER IF EXISTS trg_paper_cash_reservations_market_rule_insert")
         op.execute("DROP TRIGGER IF EXISTS trg_paper_cash_reservations_immutable_update")
         op.execute("""
             CREATE TRIGGER trg_paper_cash_reservations_immutable_update
@@ -126,6 +188,8 @@ def downgrade() -> None:
             BEGIN SELECT RAISE(ABORT, 'paper cash reservation snapshot is immutable'); END;
         """)
     elif bind.dialect.name == "postgresql":
+        op.execute("DROP TRIGGER IF EXISTS trg_paper_cash_reservations_market_rule_insert ON paper_cash_reservations")
+        op.execute("DROP FUNCTION IF EXISTS validate_paper_cash_reservation_market_rule()")
         op.execute("""
             CREATE OR REPLACE FUNCTION prevent_paper_cash_reservation_mutation()
             RETURNS trigger AS $fn$
