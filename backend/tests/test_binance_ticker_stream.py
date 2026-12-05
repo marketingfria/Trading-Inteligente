@@ -121,3 +121,34 @@ def test_stream_validates_symbols_and_reconnect_policy():
         BinanceTickerStream(["BTC/USDT"], market)
     with pytest.raises(ValueError):
         BinanceTickerStream(["BTCUSDT"], market, reconnect_initial=5, reconnect_max=2)
+
+
+class HangingSocket:
+    async def recv(self):
+        await asyncio.Future()
+
+
+def test_stream_reconnects_when_market_events_stop_arriving():
+    async def scenario():
+        stop = asyncio.Event()
+        market = FakeMarketData()
+        stream = BinanceTickerStream(
+            ["BTCUSDT"],
+            market,
+            connect_factory=lambda url, **kwargs: FakeConnection(HangingSocket()),
+            reconnect_initial=0.01,
+            reconnect_max=0.02,
+            message_timeout=0.01,
+        )
+        task = asyncio.create_task(stream.run_forever(stop))
+        for _ in range(20):
+            if stream.reconnects:
+                break
+            await asyncio.sleep(0.005)
+        stop.set()
+        await asyncio.wait_for(task, timeout=1)
+
+        assert stream.status().reconnects >= 1
+        assert "TimeoutError" in stream.status().last_error
+
+    asyncio.run(scenario())
