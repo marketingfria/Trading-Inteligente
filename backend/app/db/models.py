@@ -106,3 +106,59 @@ class PositionAuditModel(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
+
+
+class PaperOrderModel(Base):
+    """Non-executable paper order intent awaiting a future verified market price."""
+
+    __tablename__ = "paper_orders"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_paper_orders_idempotency_key"),
+        CheckConstraint("side IN ('LONG', 'SHORT')", name="ck_paper_orders_side"),
+        CheckConstraint("order_type IN ('MARKET', 'LIMIT')", name="ck_paper_orders_type"),
+        CheckConstraint("status IN ('AWAITING_PRICE', 'CANCELLED')", name="ck_paper_orders_status"),
+        CheckConstraint("quantity > 0", name="ck_paper_orders_quantity_positive"),
+        CheckConstraint("stop_price > 0", name="ck_paper_orders_stop_positive"),
+        CheckConstraint("limit_price IS NULL OR limit_price > 0", name="ck_paper_orders_limit_positive"),
+        CheckConstraint(
+            "(order_type = 'MARKET' AND limit_price IS NULL) OR "
+            "(order_type = 'LIMIT' AND limit_price IS NOT NULL)",
+            name="ck_paper_orders_limit_type_consistency",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    portfolio_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    order_type: Mapped[str] = mapped_column(String(8), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    limit_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    stop_price: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="AWAITING_PRICE", index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PaperOrderEventModel(Base):
+    __tablename__ = "paper_order_events"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_paper_order_events_idempotency_key"),
+        CheckConstraint("action IN ('CREATED', 'CANCELLED')", name="ck_paper_order_events_action"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    order_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("paper_orders.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
