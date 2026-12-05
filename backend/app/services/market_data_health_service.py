@@ -46,9 +46,15 @@ class MarketDataHealthService:
 
         results = []
         for symbol in symbols:
-            item = {"symbol": symbol, "status": "DISABLED" if not enabled else "UNAVAILABLE",
-                    "source_event_at": None, "age_seconds": None,
-                    "bid_price": None, "ask_price": None, "last_price": None}
+            item = {
+                "symbol": symbol,
+                "status": "DISABLED" if not enabled else "UNAVAILABLE",
+                "source_event_at": None,
+                "age_seconds": None,
+                "bid_price": None,
+                "ask_price": None,
+                "last_price": None,
+            }
             if enabled:
                 try:
                     quote = self.market_data.get_latest_quote(symbol, now=current)
@@ -72,15 +78,25 @@ class MarketDataHealthService:
                     item["status"] = "ERROR"
             results.append(item)
 
-        if enabled and results:
-            if any(row["status"] in {"STALE", "INVALID", "ERROR", "UNAVAILABLE"} for row in results):
+        # Feed lifecycle has precedence over stored quote snapshots. A previously
+        # persisted quote must not make a stopped/disconnected feed look healthy.
+        # Likewise, before the first message, missing quotes mean "waiting", not
+        # a quote-quality degradation.
+        if enabled:
+            if not feed_active:
+                overall = "FEED_STOPPED"
+            elif not connected:
+                overall = "DISCONNECTED"
+            elif last_message_at is None:
+                overall = "WAITING_FOR_DATA"
+            elif not results:
+                overall = "MISCONFIGURED"
+            elif any(row["status"] in {"STALE", "INVALID", "ERROR", "UNAVAILABLE"} for row in results):
                 overall = "DEGRADED"
             elif any(row["status"] != "FRESH" for row in results):
                 overall = "WAITING_FOR_DATA"
-            elif not connected:
-                overall = "DISCONNECTED"
-        elif enabled and not results:
-            overall = "MISCONFIGURED"
+            else:
+                overall = "HEALTHY"
 
         return {
             "status": overall,
