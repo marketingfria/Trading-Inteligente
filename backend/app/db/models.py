@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, Numeric, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, JSON, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -49,7 +49,7 @@ class RiskAssessmentModel(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     request_payload: Mapped[dict] = mapped_column(JSON, nullable=False)
-    result_payload: Mapped[dict] = mapped_column(__import__("sqlalchemy").JSON, nullable=False)
+    result_payload: Mapped[dict] = mapped_column(JSON, nullable=False)
     decision: Mapped[str] = mapped_column(String(32), nullable=False, default="INFORMATIONAL_ONLY")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
@@ -60,6 +60,13 @@ class PaperPositionModel(Base):
     """Persisted paper position record; writes are reserved for the future execution service."""
 
     __tablename__ = "paper_positions"
+    __table_args__ = (
+        CheckConstraint("side IN ('LONG', 'SHORT')", name="ck_paper_positions_side"),
+        CheckConstraint("status IN ('OPEN', 'CLOSED')", name="ck_paper_positions_status"),
+        CheckConstraint("quantity > 0", name="ck_paper_positions_quantity_positive"),
+        CheckConstraint("entry_price > 0", name="ck_paper_positions_entry_positive"),
+        CheckConstraint("notional_usdt >= 0", name="ck_paper_positions_notional_nonnegative"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     portfolio_id: Mapped[str] = mapped_column(
