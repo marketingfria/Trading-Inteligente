@@ -1,0 +1,182 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+from uuid import uuid4, UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.db.models import (
+    LedgerEntryModel, PaperPositionModel, PortfolioModel, PositionAuditModel
+)
+from app.db.session import SessionLocal
+from app.schemas.positions import (
+    ClosePaperPositionRequest, OpenPaperPositionRequest, PaperPositionResponse
+)
+from app.schemas.risk import RiskCheckRequest
+from app.services.risk_service import calculate_position_size
+
+
+class PortfolioMissingForPositionError(Exception):
+    pass
+
+
+class PositionNotFoundError(Exception):
+    pass
+
+
+class PositionAlreadyClosedError(Exception):
+    pass
+
+
+class PositionRiskRejectedError(Exception):
+    def __init__(self, suggested_quantity: Decimal):
+        self.suggested_quantity = suggested_quantity
+
+
+class PositionIdempotencyConflictError(Exception):
+    pass
+
+
+class PaperPositionService:
+    """Internal-only transactional guard. No HTTP endpoint or order execution."""
+
+    def __init__(self, session_factory: sessionmaker[Session] = SessionLocal) -> None:
+        self._session_factory = session_factory
+
+    def open_position(self, request: OpenPaperPositionRequest) -> PaperPositionResponse:
+        try:
+            with self._session_factory.begin() as session:
+                portfolio = self._locked_portfolio(session)
+                existing = session.scalar(select(PaperPositionModel).where(
+                    PaperPositionModel.idempotency_key == request.idempotency_key
+                ))
+                if existing is not None:
+                    if not self._same_open_request(existing, request):
+                        raise PositionIdempotencyConflictError
+                    return self._response(existing, "ALREADY_OPEN")
+
+                equity_value = session.scalar(select(func.coalesce(
+                    func.sum(LedgerEntryModel.amount), 0
+                )).where(LedgerEntryModel.portfolio_id == portfolio.id))
+                exposure_value = session.scalar(select(func.coalesce(
+                    func.sum(PaperPositionModel.notional_usdt), 0
+                )).where(
+                    PaperPositionModel.portfolio_id == portfolio.id,
+                    PaperPositionModel.status == "OPEN",
+                ))
+                equity = Decimal(str(equity_value or 0))
+                exposure = Decimal(str(exposure_value or 0))
+                risk_request = RiskCheckRequest(
+                    side=request.side, entry_price=request.entry_price,
+                    stop_price=request.stop_price,
+                    round_trip_fee_bps=request.round_trip_fee_bps,
+                    round_trip_spread_bps=request.round_trip_spread_bps,
+                    round_trip_slippage_bps=request.round_trip_slippage_bps,
+                )
+                risk = calculate_position_size(
+                    risk_request, equity=equity, existing_exposure=exposure
+                )
+                if request.quantity > risk.suggested_quantity:
+                    raise PositionRiskRejectedError(risk.suggested_quantity)
+
+                position_id = str(uuid4())
+                assessment_id = str(uuid4())
+                now = datetime.now(timezone.utc)
+                notional = request.quantity * request.entry_price
+                position = PaperPositionModel(
+                    id=position_id, portfolio_id=portfolio.id, symbol=request.symbol,
+                    side=request.side, quantity=request.quantity,
+                    entry_price=request.entry_price, stop_price=request.stop_price,
+                    notional_usdt=notional, status="OPEN",
+                    idempotency_key=request.idempotency_key, opened_at=now,
+                )
+                session.add(position)
+                session.add(PositionAuditModel(
+                    id=str(uuid4()), position_id=position_id, action="OPEN",
+                    idempotency_key=request.idempotency_key,
+                    payload={
+                        "risk_assessment_id": assessment_id,
+                        "symbol": request.symbol, "side": request.side,
+                        "quantity": str(request.quantity),
+                        "entry_price": str(request.entry_price),
+                        "stop_price": str(request.stop_price),
+                        "equity_used": str(equity),
+                        "existing_exposure": str(exposure),
+                        "suggested_quantity": str(risk.suggested_quantity),
+                        "estimated_total_loss": str(
+                            request.quantity * (risk.risk_per_unit + risk.estimated_cost_per_unit)
+                        ),
+                    },
+                    created_at=now,
+                ))
+                session.flush()
+                return self._response(position, "OPENED", UUID(assessment_id))
+        except IntegrityError as exc:
+            raise PositionIdempotencyConflictError from exc
+
+    def close_position(
+        self, position_id: UUID, request: ClosePaperPositionRequest
+    ) -> PaperPositionResponse:
+        with self._session_factory.begin() as session:
+            portfolio = self._locked_portfolio(session)
+            position = session.scalar(select(PaperPositionModel).where(
+                PaperPositionModel.id == str(position_id),
+                PaperPositionModel.portfolio_id == portfolio.id,
+            ).with_for_update())
+            if position is None:
+                raise PositionNotFoundError
+            prior_close = session.scalar(select(PositionAuditModel).where(
+                PositionAuditModel.action == "CLOSE",
+                PositionAuditModel.idempotency_key == request.idempotency_key,
+            ))
+            if prior_close is not None:
+                if prior_close.position_id != position.id:
+                    raise PositionIdempotencyConflictError
+                return self._response(position, "ALREADY_CLOSED")
+            if position.status != "OPEN":
+                raise PositionAlreadyClosedError
+            now = datetime.now(timezone.utc)
+            position.status = "CLOSED"
+            position.closed_at = now
+            session.add(PositionAuditModel(
+                id=str(uuid4()), position_id=position.id, action="CLOSE",
+                idempotency_key=request.idempotency_key,
+                payload={"closed_at": now.isoformat()},
+                created_at=now,
+            ))
+            session.flush()
+            return self._response(position, "CLOSED")
+
+    def _locked_portfolio(self, session: Session) -> PortfolioModel:
+        portfolio = session.scalar(select(PortfolioModel).where(
+            PortfolioModel.singleton_key == 1
+        ).with_for_update())
+        if portfolio is None:
+            raise PortfolioMissingForPositionError
+        return portfolio
+
+    @staticmethod
+    def _same_open_request(position: PaperPositionModel, request: OpenPaperPositionRequest) -> bool:
+        return (
+            position.symbol == request.symbol and position.side == request.side
+            and position.quantity == request.quantity
+            and position.entry_price == request.entry_price
+            and position.stop_price == request.stop_price
+        )
+
+    @staticmethod
+    def _response(
+        position: PaperPositionModel, decision: str, assessment_id: UUID | None = None
+    ) -> PaperPositionResponse:
+        return PaperPositionResponse(
+            position_id=UUID(position.id), symbol=position.symbol, side=position.side,
+            quantity=position.quantity, entry_price=position.entry_price,
+            stop_price=position.stop_price, notional_usdt=position.notional_usdt,
+            status=position.status, opened_at=position.opened_at,
+            closed_at=position.closed_at, risk_assessment_id=assessment_id,
+            decision=decision,
+        )
+
+
+paper_position_service = PaperPositionService()
