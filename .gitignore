@@ -24,3 +24,8 @@ local.properties
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Local databases and runtime data
+*.db
+*.sqlite
+*.sqlite3
