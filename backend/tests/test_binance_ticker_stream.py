@@ -169,3 +169,41 @@ def test_stream_counts_non_object_json_as_rejected_message():
         assert "Formato de evento" in stream.status().last_error
 
     asyncio.run(scenario())
+
+
+class CancellableSocket:
+    def __init__(self):
+        self.cancelled = asyncio.Event()
+
+    async def recv(self):
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            self.cancelled.set()
+            raise
+
+
+def test_stream_cancels_pending_receive_on_task_shutdown():
+    async def scenario():
+        stop = asyncio.Event()
+        socket = CancellableSocket()
+        stream = BinanceTickerStream(
+            ["BTCUSDT"],
+            FakeMarketData(),
+            connect_factory=lambda url, **kwargs: FakeConnection(socket),
+        )
+        task = asyncio.create_task(stream.run_forever(stop))
+        for _ in range(100):
+            if stream.connected:
+                break
+            await asyncio.sleep(0.001)
+        assert stream.connected is True
+
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert socket.cancelled.is_set()
+        assert stream.connected is False
+
+    asyncio.run(scenario())
