@@ -5,13 +5,23 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from app.db.base import Base
 from app.db.models import PaperPositionModel
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, engine
 from app.main import app
 from app.schemas.risk import RiskCheckRequest
 from app.services.risk_service import calculate_position_size
+from app.services.portfolio_service import portfolio_service
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def reset_risk_test_state():
+    Base.metadata.create_all(bind=engine)
+    portfolio_service.reset_for_tests()
+    yield
+    portfolio_service.reset_for_tests()
 
 
 def test_position_size_obeys_risk_and_exposure_caps():
