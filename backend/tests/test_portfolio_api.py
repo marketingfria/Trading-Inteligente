@@ -5,6 +5,7 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.exc import DBAPIError
 from fastapi.testclient import TestClient
 
 from app.db.base import Base
@@ -396,11 +397,8 @@ def test_reconciliation_detects_reservations_exceeding_ledger_cash():
     ]
 
 
-def test_portfolio_fails_closed_on_reservation_currency_mismatch():
-    from app.services.portfolio_service import PortfolioReservationInvariantError
-
+def test_database_rejects_reservation_currency_mismatch_with_market_rule():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
-    _create_active_reservation(Decimal("100"), currency="USDC")
 
-    with pytest.raises(PortfolioReservationInvariantError):
-        PortfolioService().get()
+    with pytest.raises(DBAPIError):
+        _create_active_reservation(Decimal("100"), currency="USDC")
