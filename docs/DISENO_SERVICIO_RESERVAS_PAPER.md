@@ -1,0 +1,85 @@
+# Diseño técnico — servicio de reservas de efectivo paper
+
+**Estado:** contrato técnico definido; servicio transaccional todavía no implementado.  
+**Base:** Entrega 17A, migración `0008_paper_cash_reservations`.  
+**Alcance:** LONG Spot USDT en paper trading. Sin fills ni conexión a ejecución.
+
+## 1. Hallazgos de la revisión del código
+
+- `PaperOrderService.create()` persiste intenciones y eventos; no reserva efectivo.
+- `PaperOrderService.cancel()` ya bloquea primero la cartera y después la orden, y cancela dentro de una transacción.
+- `PortfolioService._record_movement()` bloquea la cartera, pero hoy calcula el límite de retiro usando únicamente el saldo del ledger.
+- `PortfolioService._build_response()` presenta la suma del ledger como `available_balance`; todavía no descuenta reservas activas.
+- Las órdenes MARKET no tienen un precio límite con el que calcular un importe máximo determinista.
+- El esquema de reserva no contiene aún una política de comisiones ni un identificador de versión de costes.
+
+Estos hallazgos impiden conectar reservas sin ampliar primero el contrato contable.
+
+## 2. Política de reserva — reglas obligatorias
+
+1. Solo se puede reservar una orden `LIMIT LONG` en una cartera USDT.
+2. SHORT puede permanecer como intención analítica, pero nunca obtiene reserva ni ejecución.
+3. MARKET no obtiene reserva mientras no exista un mecanismo de precio máximo y protección de deslizamiento aprobado.
+4. El importe debe calcularse internamente con `Decimal`, nunca aceptarse como importe libre enviado por el cliente.
+5. La reserva debe cubrir el nocional máximo de compra y los costes de entrada:
+   `quantity × limit_price + fee_allowance + slippage_allowance`.
+6. Las asignaciones de comisión y deslizamiento deben proceder de una política interna versionada por símbolo/mercado. No se debe asumir que la comisión de una cuenta real es universal ni tomarla del payload de una orden.
+7. Si la política no existe, está deshabilitada, carece de versión o no cubre el símbolo, la reserva falla de forma cerrada. No se crea reserva parcial.
+8. No se habilita el servicio hasta definir y probar redondeos y filtros de mercado aplicables. No redondear silenciosamente.
+
+## 3. Cálculo de efectivo
+
+- `ledger_cash`: suma de asientos confirmados de la cartera.
+- `active_reserved_cash`: suma de reservas `ACTIVE` de la cartera y moneda.
+- `available_cash`: `ledger_cash - active_reserved_cash`.
+
+El efectivo disponible no incluye el valor de posiciones abiertas. Una reserva no es gasto y no genera asiento en el ledger.
+
+Los retiros deben comprobar `available_cash`, no solo `ledger_cash`. La respuesta de cartera debe distinguir saldo contable, efectivo reservado y efectivo disponible para evitar presentar el saldo bruto como libre.
+
+## 4. Transacción de creación de reserva
+
+Orden de bloqueo obligatorio y común a todas las rutas:
+
+1. Bloquear la cartera con `SELECT ... FOR UPDATE`.
+2. Bloquear la orden perteneciente a esa cartera.
+3. Leer/bloquear la reserva existente de esa orden, si existe.
+4. Calcular efectivo contable y reservas activas dentro de la misma transacción.
+5. Verificar estado `AWAITING_PRICE`, lado LONG, tipo LIMIT, moneda USDT y política de costes vigente.
+6. Verificar que el efectivo disponible cubra el importe total calculado.
+7. Insertar una sola reserva `ACTIVE` con clave idempotente y referencia a la versión de costes.
+8. Confirmar todo junto; cualquier error revierte la operación.
+
+Una repetición con la misma clave y los mismos parámetros devuelve la reserva previa. Reutilizar la clave con parámetros distintos produce conflicto. La restricción única por orden evita dos reservas para una misma orden.
+
+El bloqueo de cartera serializa dos órdenes que compiten por el mismo efectivo en PostgreSQL. Las pruebas deben demostrar que nunca se sobrecompromete el saldo.
+
+## 5. Cancelación y liberación
+
+La cancelación debe conservar el orden de bloqueos cartera → orden → reserva. El cambio de orden a `CANCELLED`, el cambio de reserva `ACTIVE → RELEASED` y el evento de auditoría deben ocurrir en una única transacción.
+
+- Cancelar dos veces con la misma clave es idempotente.
+- Una reserva RELEASED no se vuelve a liberar.
+- Una reserva CONSUMED no puede liberarse por cancelación.
+- Si la cancelación no puede resolver la reserva de forma coherente, se revierte también el cambio de estado de la orden.
+
+No conectar esta transición hasta probar carrera cancelación/reserva.
+
+## 6. Pruebas obligatorias
+
+- Dos órdenes LIMIT LONG simultáneas compiten por efectivo insuficiente: como máximo una reserva se confirma.
+- Reintento idempotente y conflicto de clave reutilizada.
+- Rechazo de SHORT, MARKET, moneda distinta y orden cancelada.
+- Política de costes ausente, deshabilitada, sin versión o símbolo no cubierto: sin reserva.
+- Importe calculado con Decimal y costes versionados.
+- Retiro concurrente con reserva: nunca consume efectivo reservado.
+- Cancelación concurrente repetida: una sola liberación y un solo evento efectivo.
+- Fallo/rollback entre actualización de orden y reserva.
+- Reconciliación de suma de reservas activas y efectivo disponible.
+- Suite completa y migraciones SQLite/PostgreSQL 16.
+
+## 7. Decisión de implementación
+
+No implementar todavía el servicio que crea reservas activas. La base de datos de Entrega 17A está validada, pero faltan la política interna versionada de comisiones/deslizamiento y la extensión de cartera/retiros para reconocer reservas. Implementar antes esos contratos evita inmovilizar menos efectivo del necesario o permitir retiros de fondos comprometidos.
+
+Este documento no autoriza fills, ejecución automática, órdenes reales ni activación del feed.
