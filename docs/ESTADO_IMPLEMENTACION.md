@@ -448,3 +448,15 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - GitHub Actions [run #257](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47521146814) terminó **success**: migraciones SQLite/PostgreSQL 16 y **146 pruebas** PostgreSQL aprobadas.
 - El servicio sigue siendo interno y no está conectado al motor ni expuesto por HTTP. No hay políticas de costes aprobadas en el entorno de uso; sin ellas no se crean reservas.
 - Esta entrega no implementa filtros de mercado tick/step/min-notional, matching, fills, P&L ni ejecución. No debe conectarse al motor como autorización de operación hasta cerrar esos controles.
+
+
+### Entrega 17B-4 — reglas de mercado por símbolo
+
+**Estado: diseño documentado; implementación pendiente. No cambia el comportamiento del sistema.**
+
+- Se creó [DISENO_REGLAS_MERCADO_PAPER.md](DISENO_REGLAS_MERCADO_PAPER.md), que define el modelo versionado de filtros Spot, aprobación auditable, validación Decimal y snapshot inmutable por reserva.
+- Se establecen las validaciones de `tick_size`, `step_size`, cantidad mínima/máxima y `min_notional`. No se redondean silenciosamente precios ni cantidades.
+- La regla de mercado será independiente de la política de costes; ambas serán obligatorias para crear una reserva.
+- No se insertan filtros inventados ni valores de ejemplo. Sin fuente verificable y regla APPROVED, la reserva deberá fallar de forma cerrada.
+- La siguiente fase implementará el modelo/migración, servicio de aprobación, validador Decimal, snapshot de regla en la reserva y pruebas SQLite/PostgreSQL 16.
+- Esta documentación no habilita reservas adicionales, motor, matching, fills ni ejecución.
