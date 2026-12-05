@@ -201,3 +201,25 @@ Todavía no hay cliente WebSocket/REST conectado a Binance, bucle de suscripció
 ### Verificación
 
 El código y la migración se incorporaron a main. GitHub Actions run #142 terminó en success para el SHA 08f0fc3ccf753b45d3b033c45112fcd988907efa. Se confirmaron instalación, migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL. La validación corresponde al código de la entrega 12; las actualizaciones documentales posteriores no modifican ese código. El siguiente paso es conectar un adaptador WebSocket real de solo lectura y probar desconexión, reconexión y frescura.
+
+
+## Entrega 13 — adaptador WebSocket Binance Spot (en validación CI)
+
+### Código añadido
+
+- `backend/app/services/binance_ticker_stream.py`: consumidor asíncrono de streams públicos combinados `@ticker`, con estado local del feed, validación de símbolos suscritos, timeout por silencio, cierre mediante evento y reconexión exponencial limitada.
+- `backend/pyproject.toml`: dependencia de ejecución `websockets`.
+- `backend/tests/test_binance_ticker_stream.py`: pruebas con socket falso para recepción de evento combinado, rechazo de símbolos no suscritos, configuración y reconexión ante silencio.
+
+### Controles y límites
+
+- Usa `wss://data-stream.binance.vision`, host de streams públicos de datos de mercado; no usa API keys ni endpoints de órdenes.
+- La librería gestiona ping/pong: ping cada 20 segundos y timeout de 60 segundos.
+- Si no llegan eventos durante 10 segundos, el adaptador cierra ese ciclo y reintenta con espera exponencial limitada de 1 a 30 segundos.
+- Los eventos recibidos se envían a `MarketDataService`, que aplica validación de timestamp, precios y frescura antes de persistir.
+- El adaptador aún no está conectado al ciclo de vida de FastAPI ni a un supervisor de proceso. No hay feed activo, endpoint de estado ni conexión de órdenes. No cambia órdenes, no reserva exposición, no evalúa riesgo ni crea fills/posiciones.
+- Las pruebas usan un conector falso. No demuestran disponibilidad de Binance, conectividad real ni recepción de precios en vivo.
+
+### CI
+
+GitHub Actions run #154 (`47461298810`) está en cola/en ejecución al redactar esta actualización. No declarar esta entrega validada hasta que instalación, migración SQLite, migración PostgreSQL 16 y suite completa PostgreSQL terminen en `success`. SHA de código: `13eea5db47d2c629c0e3cb31c17a4fe2d06ef06d`.
