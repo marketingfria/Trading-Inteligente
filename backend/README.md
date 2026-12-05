@@ -41,7 +41,8 @@ Documentación interactiva: `/docs`.
 - `GET /api/v1/portfolio/reconciliation`: verifica la coherencia del libro sin modificar datos.
 - `POST /api/v1/portfolio/deposits`: registra un depósito virtual positivo.
 - `POST /api/v1/portfolio/withdrawals`: registra un retiro virtual; rechaza importes superiores al saldo disponible.
-- `POST /api/v1/risk/position-size`: calcula tamaño indicativo incluyendo costes estimados de ida y vuelta y exposición nocional ya utilizada; no crea órdenes ni aprueba simulación.
+- `POST /api/v1/risk/position-size`: calcula tamaño indicativo con costes y exposición recibida; guarda solicitud/resultado como auditoría `INFORMATIONAL_ONLY`, sin crear órdenes ni aprobar simulación.
+- `GET /api/v1/risk/assessments`: consulta las últimas 50 evaluaciones auditadas.
 
 ## Base de datos y migraciones
 
@@ -70,6 +71,8 @@ Las pruebas de persistencia usan SQLite local. Esto comprueba la lógica transac
 - Las operaciones simuladas aún no están implementadas.
 - El cálculo de riesgo aplica límites provisionales del 1% del equity para pérdida estimada hasta stop más costes y del 10% del equity como exposición nocional agregada máxima.
 - La petición acepta `round_trip_fee_bps`, `round_trip_spread_bps` y `round_trip_slippage_bps` (puntos básicos estimados de ida y vuelta), además de `existing_exposure`.
+- Cada evaluación se persiste en `risk_assessments`, incluyendo solicitud, resultado, decisión informativa e instante de creación; la migración `0002_risk_assessments` crea la tabla.
+- La auditoría es trazabilidad operativa básica, no un registro inmutable frente a administradores ni una autorización de ejecución.
 - `existing_exposure` lo aporta el llamador: el servicio todavía no consulta posiciones persistidas ni calcula exposición real de cartera.
 - El cálculo redondea las pérdidas estimadas de forma conservadora y no permite apalancamiento.
 - El resultado siempre devuelve `approved_for_simulation=false`; sigue siendo informativo y no es una barrera conectada a un motor de órdenes.
