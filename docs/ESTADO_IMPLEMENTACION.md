@@ -84,3 +84,32 @@ pytest backend/tests engine/tests
 ## Verificación de integración continua
 
 La primera ejecución de GitHub Actions detectó un error de sintaxis en el modelo Pydantic del contrato de estado. Se corrigió el archivo backend/app/schemas/system.py en el commit abd699c2ce3f0e3f11f7084e2930ea496cf519a9. La nueva ejecución automática debe confirmarse antes de considerar cerrada esta verificación.
+
+
+---
+
+## Etapa 2 — Cartera virtual y cálculo inicial de riesgo
+
+Se añadieron los siguientes elementos al backend:
+
+- `POST /api/v1/portfolio`: crea una cartera virtual con 1000 USDT por defecto; el saldo inicial puede configurarse.
+- `GET /api/v1/portfolio`: consulta el saldo y el libro contable.
+- Registro inicial de capital como entrada de libro mayor, con identificador y fecha UTC.
+- Prevención de crear dos carteras en la misma instancia.
+- `POST /api/v1/risk/position-size`: cálculo de cantidad orientativa por distancia al stop.
+- Límite de riesgo de cálculo del 1% del equity y exposición nocional máxima del 10%.
+- Sin apalancamiento y sin aprobación de ejecución; la respuesta siempre indica `approved_for_simulation=false`.
+- Pruebas para creación de cartera, saldo configurable, duplicados, cartera inexistente, límites de riesgo y endpoint de cálculo.
+
+### Limitación importante
+
+La cartera actual usa almacenamiento temporal en memoria. Si el backend se reinicia, el saldo y el libro se pierden. Esto es únicamente una base de desarrollo para validar contratos y lógica. Antes de usarla como cartera de simulación real del proyecto, se debe migrar a PostgreSQL con transacciones, restricciones de unicidad, idempotencia y auditoría persistente.
+
+El cálculo de riesgo tampoco es todavía un control de ejecución: no recibe cotizaciones reales, comisiones, deslizamiento, tamaño mínimo de lote ni restricciones del mercado. No crea órdenes ni permite operar.
+
+### Siguiente etapa técnica
+
+1. Diseñar persistencia PostgreSQL y migraciones.
+2. Implementar movimientos virtuales idempotentes y conciliación del saldo.
+3. Ampliar el gestor de riesgo con costes, límites de cartera y exposición agregada.
+4. Implementar órdenes simuladas únicamente después de validar los controles anteriores.
