@@ -4,11 +4,11 @@ Proyecto de una aplicación Android conectada a un backend y a un motor de anál
 
 ## Estado actual
 
-**Fundamentos iniciales en desarrollo.** El repositorio contiene una API FastAPI, un esqueleto del motor Python, una cartera virtual con persistencia configurable mediante SQLAlchemy y Alembic, y un cálculo informativo de tamaño de posición.
+**Fundamentos iniciales en desarrollo.** El repositorio contiene una API FastAPI, un esqueleto del motor Python, una cartera virtual persistente, un registro inicial de posiciones paper y un cálculo informativo de riesgo que obtiene saldo y exposición desde PostgreSQL/SQLite. GitHub Actions valida migraciones y pruebas contra PostgreSQL 16.
 
-La cartera se guarda en PostgreSQL cuando se configura `DATABASE_URL` con una conexión PostgreSQL y se aplican las migraciones. Sin esa variable, el backend usa SQLite local para desarrollo. Las pruebas actuales usan SQLite; aún falta validar concurrencia y recuperación contra PostgreSQL real.
+El registro de posiciones ya existe en base de datos, pero aún no hay servicio de ejecución que abra/cierre posiciones ni órdenes paper. El saldo disponible del libro se usa como proxy de equity; no incorpora valoración a mercado ni P&L no realizado. El cálculo de riesgo no autoriza ejecución.
 
-Todavía no existe una aplicación Android funcional, conexión de mercado, estrategia operativa ni ejecución de órdenes. El sistema continúa en modo seguro: no opera con dinero real ni envía órdenes a exchanges.
+Todavía no existe una aplicación Android funcional, conexión de mercado ni estrategia operativa. El sistema continúa en modo seguro: no opera con dinero real ni envía órdenes a exchanges.
 
 Consulta el [estado detallado de implementación](docs/ESTADO_IMPLEMENTACION.md) y el [manual del backend](backend/README.md).
 
