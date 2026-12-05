@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "trading-inteligente-backend"
-version = "0.3.0"
+version = "0.6.0"
 description = "API de Trading Inteligente; paper trading únicamente."
 requires-python = ">=3.11"
 dependencies = [
