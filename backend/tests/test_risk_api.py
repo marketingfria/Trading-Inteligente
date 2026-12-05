@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.schemas.risk import RiskCheckRequest
-from app.services.risk_service import calculate_position_size
+from app.services.risk_service import calculate_position_size, risk_assessment_service
 
 
 def test_position_size_obeys_risk_and_exposure_caps():
@@ -118,3 +118,21 @@ def test_risk_endpoint_is_informative_and_never_approves_execution():
     assert response.json()["approved_for_simulation"] is False
     assert response.json()["leverage_allowed"] is False
     assert response.json()["existing_exposure"] == "25"
+
+
+def test_risk_endpoint_persists_audit_record_and_returns_assessment_id():
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+    response = client.post("/api/v1/risk/position-size", json={
+        "side": "LONG", "equity": "1000", "entry_price": "100", "stop_price": "95",
+        "round_trip_fee_bps": "10", "existing_exposure": "25",
+    })
+    assert response.status_code == 200
+    assert response.json()["assessment_id"]
+    assert response.json()["approved_for_simulation"] is False
+    history = client.get("/api/v1/risk/assessments")
+    assert history.status_code == 200
+    assert len(history.json()["assessments"]) == 1
+    assert history.json()["assessments"][0]["decision"] == "INFORMATIONAL_ONLY"
