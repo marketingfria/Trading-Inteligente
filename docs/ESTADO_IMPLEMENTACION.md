@@ -18,10 +18,11 @@ El repositorio contiene una base inicial de backend y motor Python. La API ofrec
 | SQLite | Validación local/CI | Base por defecto cuando no se configura DATABASE_URL. |
 | PostgreSQL | En validación CI | Workflow con servicio PostgreSQL, migración y pruebas de concurrencia. No equivale aún a producción. |
 | Libro contable virtual | Inicial | Capital inicial, depósitos, retiros, idempotencia y conciliación. |
-| Riesgo | Cálculo informativo auditado | Persiste solicitudes/resultados y ofrece historial; no consulta posiciones ni aprueba ejecución. CI de la entrega pendiente. |
+| Riesgo | Cálculo informativo con exposición persistida | Usa saldo del libro y suma posiciones `OPEN`; no crea posiciones ni autoriza ejecución. CI de esta entrega pendiente. |
 | Motor Python | Esqueleto | Snapshot inicial detenido; no consume mercado ni genera órdenes. |
 | Datos de mercado | Pendiente | Sin conexión a Binance ni a otro proveedor. |
-| Órdenes paper | Pendiente | No existen todavía órdenes simuladas ni posiciones. |
+| Registro de posiciones paper | Modelo/migración inicial | Tabla `paper_positions` con estados OPEN/CLOSED; aún no existe flujo de alta/cierre desde el motor. |
+| Órdenes paper | Pendiente | No existen todavía órdenes simuladas ni ejecución paper. |
 | Android | Pendiente | No se ha creado el proyecto móvil. |
 
 ## Endpoints disponibles
@@ -53,8 +54,10 @@ Estado inicial del sistema: `STOPPED`, modo `PAPER`, `live_trading_enabled=false
 - El cálculo utiliza límites provisionales: 1% del equity para pérdida estimada hasta stop más costes y 10% del equity como exposición nocional agregada máxima.
 - Acepta estimaciones de comisión, spread y deslizamiento de ida y vuelta en puntos básicos, más la exposición ya utilizada suministrada por el llamador.
 - Calcula el tamaño más restrictivo entre presupuesto de pérdida y capacidad nocional restante; redondea la pérdida estimada de forma conservadora.
-- La exposición existente todavía no se obtiene de posiciones almacenadas: es un dato de entrada y no debe interpretarse como control de cartera conectado.
-- Faltan cotizaciones verificadas, reglas de lote/tick, cálculo automático de exposición de posiciones, validación de costes reales y conexión del gestor al motor.
+- La exposición nocional se obtiene automáticamente sumando `notional_usdt` de posiciones persistidas con estado `OPEN`; las posiciones `CLOSED` quedan excluidas. La API ya no acepta equity ni exposición como parámetros efectivos del cliente.
+- El equity usado es el saldo disponible derivado del libro contable. Es un proxy de efectivo y todavía no incorpora valoración a mercado ni P&L no realizado.
+- La tabla de posiciones existe, pero no hay aún endpoint ni ejecutor paper que registre aperturas/cierres. La prueba siembra registros directamente en PostgreSQL para validar el cálculo.
+- Faltan cotizaciones verificadas, reglas de lote/tick, valoración mark-to-market, validación de costes reales, escritura transaccional de posiciones y conexión del guard al motor.
 - Los porcentajes siguen siendo provisionales y no constituyen una política de riesgo aprobada definitivamente.
 - No se conectan claves de exchange ni se envían órdenes reales.
 - No se habilita trading real ni custodia de fondos.
@@ -88,8 +91,8 @@ pytest backend/tests engine/tests
 
 ## Próximos pasos — orden obligatorio
 
-1. Confirmar CI de la auditoría persistente de riesgo (migración y pruebas PostgreSQL).
-2. Crear posiciones simuladas persistentes y conectar exposición agregada a ellas y hacer que el motor no pueda omitir la validación.
+1. Confirmar CI de la migración de posiciones y la exposición derivada desde PostgreSQL.
+2. Implementar un servicio transaccional interno para abrir/cerrar posiciones y serializarlo con la evaluación de riesgo; mantener sin endpoint público hasta completar el guard.
 3. Añadir reglas de precisión de precio/cantidad, comisiones reales del mercado y límites por símbolo.
 4. Incorporar datos públicos de mercado en solo lectura y validar calidad/latencia.
 5. Diseñar órdenes simuladas y posiciones solo después de conectar y probar todos los controles de riesgo.
