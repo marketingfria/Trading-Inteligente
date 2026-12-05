@@ -203,7 +203,7 @@ Todavía no hay cliente WebSocket/REST conectado a Binance, bucle de suscripció
 El código y la migración se incorporaron a main. GitHub Actions run #142 terminó en success para el SHA 08f0fc3ccf753b45d3b033c45112fcd988907efa. Se confirmaron instalación, migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL. La validación corresponde al código de la entrega 12; las actualizaciones documentales posteriores no modifican ese código. El siguiente paso es conectar un adaptador WebSocket real de solo lectura y probar desconexión, reconexión y frescura.
 
 
-## Entrega 13 — adaptador WebSocket Binance Spot (en validación CI)
+## Entrega 13 — adaptador WebSocket Binance Spot (CI verificado)
 
 ### Código añadido
 
@@ -222,4 +222,4 @@ El código y la migración se incorporaron a main. GitHub Actions run #142 termi
 
 ### CI
 
-GitHub Actions run #154 (`47461298810`) terminó `success` para el SHA `13eea5db47d2c629c0e3cb31c17a4fe2d06ef06d`, incluyendo instalación, migración SQLite, migración PostgreSQL 16 y suite completa PostgreSQL. Después se endureció el manejo de payload JSON malformado y se añadió una prueba adicional; la validación del SHA más reciente `4b8e939dd607cd0eab33137d25f4736b3a5173af` está en GitHub Actions run #158 (`47461371314`) y aún debe confirmarse. No considerar cerrada la entrega 13 hasta que run #158 termine `success`.
+GitHub Actions run #154 (`47461298810`) terminó `success` para la versión base del adaptador. Después se endureció el manejo de payload JSON malformado y se añadió una prueba adicional. GitHub Actions run #158 (`47461371314`) terminó `success` para el SHA `4b8e939dd607cd0eab33137d25f4736b3a5173af`. Se confirmaron instalación, migración SQLite, migración PostgreSQL 16 y suite completa PostgreSQL. La entrega 13 queda validada en CI. Esto valida el código y las pruebas automatizadas con sockets falsos; no demuestra conectividad real ni un feed en vivo. El adaptador aún no está arrancado por FastAPI ni por un supervisor.
