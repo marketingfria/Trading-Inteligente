@@ -1,19 +1,23 @@
 # Trading Inteligente
 
-Proyecto de una aplicación Android conectada a un motor de análisis y trading desarrollado en Python y ejecutado en un servidor independiente.
+Proyecto de una aplicación Android conectada a un backend y a un motor de análisis/trading desarrollado en Python y ejecutado en un servidor independiente.
 
-## Estado del proyecto
+## Estado actual
 
-**Etapa actual: fundamentos iniciales implementados.** El repositorio contiene una API FastAPI inicial, un esqueleto del motor Python, una cartera virtual temporal de demostración y un cálculo informativo de tamaño de posición. Todavía no existe una aplicación Android funcional, conexión a mercado, base de datos ni ejecución de operaciones. La documentación define el alcance; no demuestra rentabilidad.
+**Fundamentos iniciales en desarrollo.** El repositorio contiene una API FastAPI, un esqueleto del motor Python, una cartera virtual con persistencia configurable mediante SQLAlchemy y Alembic, y un cálculo informativo de tamaño de posición.
 
-Consulta el [estado detallado de implementación](docs/ESTADO_IMPLEMENTACION.md). El saldo inicial de demostración es 1000 USDT por defecto y se puede configurar al crear la cartera.
+La cartera se guarda en PostgreSQL cuando se configura `DATABASE_URL` con una conexión PostgreSQL y se aplican las migraciones. Sin esa variable, el backend usa SQLite local para desarrollo. Las pruebas actuales usan SQLite; aún falta validar concurrencia y recuperación contra PostgreSQL real.
+
+Todavía no existe una aplicación Android funcional, conexión de mercado, estrategia operativa ni ejecución de órdenes. El sistema continúa en modo seguro: no opera con dinero real ni envía órdenes a exchanges.
+
+Consulta el [estado detallado de implementación](docs/ESTADO_IMPLEMENTACION.md) y el [manual del backend](backend/README.md).
 
 ## Decisiones principales
 
 - Proyecto independiente de Dinero Inteligente.
 - Aplicación inicial para Android, con interfaz oscura, minimalista y acentos vibrantes.
 - Motor Python y backend independientes de la aplicación móvil.
-- Mercado inicial propuesto: criptomonedas.
+- Mercado inicial: criptomonedas.
 - Integración inicial propuesta: Binance para datos públicos de mercado.
 - Datos reales de mercado, inicialmente en modo de solo lectura.
 - Primera operativa: saldo virtual y paper trading, sin dinero real.
@@ -51,4 +55,4 @@ Consulta el [estado detallado de implementación](docs/ESTADO_IMPLEMENTACION.md)
 
 ## Gobierno documental
 
-El informe maestro es la autoridad técnica; el catálogo es la autoridad funcional; el informe de estructura describe el repositorio; y DECISIONES_TECNICAS.md registra decisiones transversales. Ninguna característica documentada se considera implementada sin código integrado y pruebas.
+El informe maestro es la autoridad técnica; el catálogo es la autoridad funcional; el informe de estructura describe el repositorio; y `DECISIONES_TECNICAS.md` registra decisiones transversales. Ninguna característica documentada se considera implementada sin código integrado y pruebas.
