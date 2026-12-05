@@ -13,6 +13,7 @@ from app.db.models import (
     PaperOrderEvaluationModel,
     PaperOrderModel,
     PaperPositionModel,
+    PaperTradingRuleModel,
     PortfolioModel,
     PositionAuditModel,
 )
