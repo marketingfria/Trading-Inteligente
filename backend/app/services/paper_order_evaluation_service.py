@@ -45,18 +45,15 @@ class PaperOrderEvaluationService:
         feed_enabled: bool,
         feed_active: bool,
         connected: bool,
+        last_message_at: datetime | None = None,
         now: datetime | None = None,
     ) -> dict:
         current = self._utc(now or datetime.now(timezone.utc))
-        quote = None
-        if not feed_enabled or not feed_active or not connected:
-            decision = "WAITING_FOR_FEED"
-            reason = "El feed de mercado no está habilitado, activo y conectado."
-        else:
-            decision = "WAITING_FOR_PRICE"
-            reason = "No hay una cotización vigente disponible."
+        last_message = self._utc(last_message_at) if last_message_at is not None else None
 
         with self._session_factory.begin() as session:
+            # Keep the global lock order identical to PaperOrderService.cancel():
+            # portfolio first, then order. This serializes evaluation/cancellation.
             portfolio = session.scalar(
                 select(PortfolioModel)
                 .where(PortfolioModel.singleton_key == 1)
@@ -80,12 +77,23 @@ class PaperOrderEvaluationService:
             if order.status == "CANCELLED":
                 decision = "CANCELLED"
                 reason = "La intención fue cancelada antes de la evaluación."
-            elif not feed_enabled or not feed_active or not connected:
+            elif (
+                not feed_enabled
+                or not feed_active
+                or not connected
+                or last_message is None
+            ):
                 decision = "WAITING_FOR_FEED"
-                reason = "El feed de mercado no está habilitado, activo y conectado."
+                reason = (
+                    "El feed no está habilitado, activo, conectado y con al menos "
+                    "un mensaje recibido en esta sesión."
+                )
             else:
                 try:
-                    quote = self._market_data.get_latest_quote(order.symbol, now=current)
+                    # Reuse the transaction that holds the portfolio/order locks.
+                    quote = self._market_data.get_latest_quote(
+                        order.symbol, now=current, session=session
+                    )
                 except MarketQuoteError:
                     decision = "WAITING_FOR_PRICE"
                     reason = "No hay una cotización vigente y válida para el símbolo."
@@ -151,6 +159,8 @@ class PaperOrderEvaluationService:
                 "ask_price": str(quote.ask_price) if quote else None,
                 "reference_price": str(reference_price) if reference_price is not None else None,
                 "limit_price": str(order.limit_price) if order.limit_price is not None else None,
+                "feed_last_message_at": last_message.isoformat() if last_message else None,
+                "market_symbol_health": "FRESH" if quote is not None else "UNAVAILABLE",
                 "risk_policy": "NOT_APPROVED",
                 "execution_authorized": False,
                 "fills_created": False,
