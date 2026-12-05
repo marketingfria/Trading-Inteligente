@@ -151,7 +151,7 @@ class PortfolioService:
         self, session: Session, portfolio: PortfolioModel
     ) -> Decimal:
         rows = session.execute(
-            select(PaperCashReservationModel, PaperOrderModel, PaperCostPolicyModel)
+            select(PaperCashReservationModel, PaperOrderModel, PaperCostPolicyModel, PaperTradingRuleModel)
             .join(
                 PaperOrderModel,
                 PaperOrderModel.id == PaperCashReservationModel.order_id,
@@ -160,6 +160,10 @@ class PortfolioService:
                 PaperCostPolicyModel,
                 PaperCostPolicyModel.id == PaperCashReservationModel.cost_policy_id,
             )
+            .outerjoin(
+                PaperTradingRuleModel,
+                PaperTradingRuleModel.id == PaperCashReservationModel.trading_rule_id,
+            )
             .where(
                 PaperCashReservationModel.portfolio_id == portfolio.id,
                 PaperCashReservationModel.status == "ACTIVE",
@@ -167,7 +171,7 @@ class PortfolioService:
         ).all()
 
         reserved_cash = Decimal("0")
-        for reservation, order, policy in rows:
+        for reservation, order, policy, trading_rule in rows:
             if (
                 reservation.currency != portfolio.currency
                 or order.portfolio_id != portfolio.id
@@ -183,6 +187,21 @@ class PortfolioService:
                 or reservation.fee_allowance is None
                 or reservation.slippage_allowance is None
                 or reservation.amount != reservation.notional + reservation.fee_allowance + reservation.slippage_allowance
+                or trading_rule is None
+                or trading_rule.version != reservation.trading_rule_version
+                or trading_rule.symbol != order.symbol
+                or trading_rule.quote_currency != reservation.currency
+                or trading_rule.status not in {"APPROVED", "RETIRED"}
+                or reservation.tick_size is None
+                or reservation.step_size is None
+                or reservation.min_quantity is None
+                or reservation.max_quantity is None
+                or reservation.min_notional is None
+                or reservation.tick_size != trading_rule.tick_size
+                or reservation.step_size != trading_rule.step_size
+                or reservation.min_quantity != trading_rule.min_quantity
+                or reservation.max_quantity != trading_rule.max_quantity
+                or reservation.min_notional != trading_rule.min_notional
             ):
                 raise PortfolioReservationInvariantError(
                     "Existe una reserva activa incompatible con la cartera o su orden; "
