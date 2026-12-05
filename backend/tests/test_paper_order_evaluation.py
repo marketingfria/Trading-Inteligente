@@ -81,14 +81,14 @@ def test_market_long_uses_ask_and_is_blocked_without_approved_policy(evaluation_
         assert session.scalar(select(func.count()).select_from(LedgerEntryModel)) == 0
 
 
-def test_short_uses_bid_and_limit_long_is_not_met(evaluation_context):
+def test_short_uses_bid_and_short_limit_is_not_met(evaluation_context):
     engine, factory, market, service, order_id, now = evaluation_context
     add_quote(market, now, bid="100", ask="101")
     with factory.begin() as session:
         order = session.get(PaperOrderModel, order_id)
         order.side = "SHORT"
         order.order_type = "LIMIT"
-        order.limit_price = Decimal("99")
+        order.limit_price = Decimal("101")
         order.stop_price = Decimal("102")
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True, now=now
