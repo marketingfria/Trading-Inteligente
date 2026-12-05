@@ -42,3 +42,15 @@ class LedgerEntryModel(Base):
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
     portfolio: Mapped[PortfolioModel] = relationship(back_populates="ledger")
+
+
+class RiskAssessmentModel(Base):
+    __tablename__ = "risk_assessments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    request_payload: Mapped[dict] = mapped_column(__import__("sqlalchemy").JSON, nullable=False)
+    result_payload: Mapped[dict] = mapped_column(__import__("sqlalchemy").JSON, nullable=False)
+    decision: Mapped[str] = mapped_column(String(32), nullable=False, default="INFORMATIONAL_ONLY")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
