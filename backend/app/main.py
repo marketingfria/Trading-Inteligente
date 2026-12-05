@@ -20,10 +20,10 @@ from app.services.system_service import get_system_status
 
 app = FastAPI(
     title="Trading Inteligente API",
-    version="0.4.0",
+    version="0.5.0",
     description=(
         "API inicial de Trading Inteligente. Incluye cartera virtual persistente, "
-        "movimientos contables idempotentes y cálculo informativo de riesgo; "
+        "movimientos contables idempotentes, conciliación de cartera y cálculo informativo de riesgo; "
         "no envía órdenes ni opera con dinero real."
     ),
 )
