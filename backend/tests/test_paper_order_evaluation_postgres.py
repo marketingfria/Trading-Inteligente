@@ -110,3 +110,33 @@ def test_evaluation_audit_prevents_order_deletion_on_postgresql(postgres_order_c
             select(func.count()).select_from(PaperOrderEvaluationModel)
             .where(PaperOrderEvaluationModel.order_id == str(order_id))
         ) == 1
+
+
+
+def test_concurrent_same_quote_evaluation_is_idempotent_on_postgresql(postgres_order_context):
+    order_id, now, evaluator, _ = postgres_order_context
+    barrier = Barrier(2)
+
+    def evaluate():
+        barrier.wait(timeout=10)
+        return evaluator.evaluate(
+            order_id,
+            feed_enabled=True,
+            feed_active=True,
+            connected=True,
+            last_message_at=now,
+            now=now,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_future = pool.submit(evaluate)
+        second_future = pool.submit(evaluate)
+        first = first_future.result(timeout=30)
+        second = second_future.result(timeout=30)
+
+    assert first["evaluation_id"] == second["evaluation_id"]
+    with SessionLocal() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperOrderEvaluationModel)
+            .where(PaperOrderEvaluationModel.order_id == str(order_id))
+        ) == 1
