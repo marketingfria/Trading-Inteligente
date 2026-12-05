@@ -48,14 +48,22 @@ class PaperPositionService:
         try:
             with self._session_factory.begin() as session:
                 portfolio = self._locked_portfolio(session)
+                prior_audit = session.scalar(select(PositionAuditModel).where(
+                    PositionAuditModel.idempotency_key == request.idempotency_key
+                ))
                 existing = session.scalar(select(PaperPositionModel).where(
                     PaperPositionModel.idempotency_key == request.idempotency_key
                 ))
                 if existing is not None:
-                    if not self._same_open_request(existing, request):
+                    if (
+                        prior_audit is None or prior_audit.action != "OPEN"
+                        or not self._same_open_request(existing, prior_audit, request)
+                    ):
                         raise PositionIdempotencyConflictError
                     decision = "ALREADY_OPEN" if existing.status == "OPEN" else "ALREADY_CLOSED"
                     return self._response(existing, decision)
+                if prior_audit is not None:
+                    raise PositionIdempotencyConflictError
 
                 equity_value = session.scalar(select(func.coalesce(
                     func.sum(LedgerEntryModel.amount), 0
@@ -96,10 +104,7 @@ class PaperPositionService:
                     id=str(uuid4()), position_id=position_id, action="OPEN",
                     idempotency_key=request.idempotency_key,
                     payload={
-                        "symbol": request.symbol, "side": request.side,
-                        "quantity": str(request.quantity),
-                        "entry_price": str(request.entry_price),
-                        "stop_price": str(request.stop_price),
+                        "request": request.model_dump(mode="json"),
                         "equity_used": str(equity),
                         "existing_exposure": str(exposure),
                         "suggested_quantity": str(risk.suggested_quantity),
@@ -126,11 +131,10 @@ class PaperPositionService:
             if position is None:
                 raise PositionNotFoundError
             prior_close = session.scalar(select(PositionAuditModel).where(
-                PositionAuditModel.action == "CLOSE",
                 PositionAuditModel.idempotency_key == request.idempotency_key,
             ))
             if prior_close is not None:
-                if prior_close.position_id != position.id:
+                if prior_close.action != "CLOSE" or prior_close.position_id != position.id:
                     raise PositionIdempotencyConflictError
                 return self._response(position, "ALREADY_CLOSED")
             if position.status != "OPEN":
@@ -157,12 +161,15 @@ class PaperPositionService:
         return portfolio
 
     @staticmethod
-    def _same_open_request(position: PaperPositionModel, request: OpenPaperPositionRequest) -> bool:
+    def _same_open_request(
+        position: PaperPositionModel, audit: PositionAuditModel, request: OpenPaperPositionRequest
+    ) -> bool:
         return (
             position.symbol == request.symbol and position.side == request.side
             and position.quantity == request.quantity
             and position.entry_price == request.entry_price
             and position.stop_price == request.stop_price
+            and audit.payload.get("request") == request.model_dump(mode="json")
         )
 
     @staticmethod
