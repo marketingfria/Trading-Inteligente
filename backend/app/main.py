@@ -100,6 +100,21 @@ def withdraw_from_portfolio(request: LedgerMovementRequest) -> PortfolioResponse
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="La clave de idempotencia ya se utilizó con otros datos.")
 
 
+@app.get(
+    "/api/v1/portfolio/reconciliation",
+    response_model=ReconciliationResponse,
+    tags=["Cartera virtual"],
+)
+def reconcile_portfolio() -> ReconciliationResponse:
+    try:
+        return portfolio_service.reconcile()
+    except PortfolioNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Todavía no se ha creado una cartera virtual.",
+        )
+
+
 @app.post(
     "/api/v1/risk/position-size",
     response_model=RiskCheckResponse,
