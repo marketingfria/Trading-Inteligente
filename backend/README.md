@@ -38,6 +38,8 @@ Documentación interactiva: `/docs`.
 - `GET /api/v1/system/status`
 - `POST /api/v1/portfolio`: crea una cartera virtual; saldo inicial por defecto 1000 USDT, configurable.
 - `GET /api/v1/portfolio`: consulta la cartera y su libro de movimientos.
+- `POST /api/v1/portfolio/deposits`: registra un depósito virtual positivo.
+- `POST /api/v1/portfolio/withdrawals`: registra un retiro virtual; rechaza importes superiores al saldo disponible.
 - `POST /api/v1/risk/position-size`: calcula límites informativos de tamaño de posición; no crea órdenes.
 
 ## Base de datos y migraciones
@@ -60,7 +62,11 @@ Las pruebas de persistencia usan SQLite local. Esto comprueba la lógica transac
 
 ## Limitaciones y seguridad
 
-- La cartera y el depósito inicial ya se guardan en la base de datos configurada; los movimientos adicionales, retiros y operaciones simuladas aún no están implementados.
+- La cartera y todos los movimientos virtuales se guardan en el libro contable persistente.
+- Depósitos y retiros requieren una clave de idempotencia (8–128 caracteres); repetir la misma petición no duplica el movimiento y reutilizar la clave con datos diferentes devuelve conflicto.
+- Los retiros se registran como importes negativos y no pueden reducir el saldo por debajo de cero.
+- Los movimientos virtuales no representan transferencias bancarias ni movimientos de criptoactivos reales.
+- Las operaciones simuladas aún no están implementadas.
 - El cálculo de riesgo aplica límites provisionales del 1% del equity por riesgo al stop y del 10% de exposición nocional por posición.
 - No se permite apalancamiento en el cálculo.
 - El resultado de riesgo siempre devuelve `approved_for_simulation=false`.
