@@ -230,3 +230,31 @@ def test_concurrent_position_opens_serialize_risk_capacity():
         positions = session.query(PaperPositionModel).filter_by(status="OPEN").all()
         assert len(positions) == 1
         assert positions[0].notional_usdt == Decimal("60.00000000")
+
+
+def test_open_idempotency_compares_cost_assumptions_and_closed_replay_stays_closed():
+    from app.services.paper_position_service import PositionIdempotencyConflictError
+
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    service = PaperPositionService()
+    original = _open_request("same-costs-idempotency-key")
+    opened = service.open_position(original)
+    with pytest.raises(PositionIdempotencyConflictError):
+        service.open_position(OpenPaperPositionRequest(
+            symbol="BTCUSDT", side="LONG", quantity="0.5",
+            entry_price="100", stop_price="95",
+            round_trip_fee_bps="5", idempotency_key="same-costs-idempotency-key",
+        ))
+    service.close_position(opened.position_id, ClosePaperPositionRequest(
+        idempotency_key="close-costs-test-key"
+    ))
+    replay = service.open_position(original)
+    assert replay.status == "CLOSED"
+    assert replay.decision == "ALREADY_CLOSED"
+
+
+def test_internal_guard_requires_portfolio():
+    from app.services.paper_position_service import PortfolioMissingForPositionError
+
+    with pytest.raises(PortfolioMissingForPositionError):
+        PaperPositionService().open_position(_open_request("requires-portfolio-key"))
