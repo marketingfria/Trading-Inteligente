@@ -6,7 +6,7 @@ from app.schemas.portfolio import (
     PortfolioResponse,
 )
 from app.schemas.reconciliation import ReconciliationResponse
-from app.schemas.risk import RiskCheckRequest, RiskCheckResponse
+from app.schemas.risk import RiskAssessmentHistoryResponse, RiskCheckRequest, RiskCheckResponse
 from app.schemas.system import SystemStatus
 from app.services.portfolio_service import (
     IdempotencyConflictError,
@@ -15,7 +15,7 @@ from app.services.portfolio_service import (
     PortfolioNotFoundError,
     portfolio_service,
 )
-from app.services.risk_service import calculate_position_size
+from app.services.risk_service import risk_assessment_service
 from app.services.system_service import get_system_status
 
 app = FastAPI(
@@ -121,4 +121,16 @@ def reconcile_portfolio() -> ReconciliationResponse:
     tags=["Gestión de riesgo"],
 )
 def risk_position_size(request: RiskCheckRequest) -> RiskCheckResponse:
-    return calculate_position_size(request)
+    try:
+        return risk_assessment_service.assess(request)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="No se pudo guardar la auditoría de riesgo.") from exc
+
+
+@app.get(
+    "/api/v1/risk/assessments",
+    response_model=RiskAssessmentHistoryResponse,
+    tags=["Gestión de riesgo"],
+)
+def risk_assessment_history() -> RiskAssessmentHistoryResponse:
+    return risk_assessment_service.history()
