@@ -209,3 +209,40 @@ class PaperOrderEvaluationModel(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
+
+
+
+class PaperCashReservationModel(Base):
+    """Cash reserved for a paper order; separate from the append-only cash ledger."""
+
+    __tablename__ = "paper_cash_reservations"
+    __table_args__ = (
+        UniqueConstraint("order_id", name="uq_paper_cash_reservations_order_id"),
+        UniqueConstraint("idempotency_key", name="uq_paper_cash_reservations_idempotency_key"),
+        CheckConstraint("amount > 0", name="ck_paper_cash_reservations_amount_positive"),
+        CheckConstraint(
+            "status IN ('ACTIVE', 'RELEASED', 'CONSUMED')",
+            name="ck_paper_cash_reservations_status",
+        ),
+        CheckConstraint(
+            "(status = 'ACTIVE' AND resolved_at IS NULL) OR "
+            "(status IN ('RELEASED', 'CONSUMED') AND resolved_at IS NOT NULL)",
+            name="ck_paper_cash_reservations_resolution",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    portfolio_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    order_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("paper_orders.id", ondelete="RESTRICT"), nullable=False
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE", index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
