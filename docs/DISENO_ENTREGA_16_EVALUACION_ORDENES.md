@@ -1,6 +1,6 @@
 # Diseño técnico — Entrega 16: evaluación previa de órdenes paper
 
-**Estado:** propuesta técnica revisada; no implementada.  
+**Estado:** implementación inicial en rama del PR #1; auditoría técnica y correcciones adicionales en curso.  
 **Base:** entrega 15, rama `feature/market-data-health-monitoring`, PR #1.  
 **Objetivo:** establecer una decisión reproducible y auditable sobre una intención paper, sin crear fills ni posiciones.
 
@@ -97,3 +97,19 @@ El servicio actual `PaperPositionService.close_position()` solo cambia el estado
 ## 9. Criterio de aceptación
 
 La entrega 16 inicial se considerará completa solo cuando el evaluador produzca decisiones deterministas, auditables e idempotentes, pase CI SQLite/PostgreSQL y demuestre que no crea fills, posiciones ni movimientos contables. Mientras no exista política aprobada, sus resultados serán informativos/bloqueados y no elegibles. La ejecución simulada seguirá fuera de alcance hasta aprobar y validar una entrega posterior.
+
+
+## 10. Auditoría de implementación — correcciones adicionales
+
+La revisión de código identificó dos diferencias frente a los criterios de aceptación:
+
+- La evaluación comprobaba enabled/active/connected, pero no exigía evidencia de que el feed hubiera recibido al menos un mensaje en la sesión actual.
+- La consulta de cotización abría una segunda sesión de base de datos, separada de la transacción que bloqueaba cartera y orden.
+
+Corrección aplicada en la rama:
+- La evaluación exige `last_message_at` además de feed habilitado, activo y conectado; registra ese timestamp y el estado de disponibilidad de la cotización en el payload.
+- `MarketDataService.get_latest_quote()` acepta una sesión existente; el evaluador pasa la sesión transaccional que ya bloquea cartera y orden, y registra la evaluación en esa misma transacción.
+- La FK de `paper_order_evaluations.order_id` cambia a `ON DELETE RESTRICT` para impedir que borrar una orden elimine en cascada su historial de evaluación.
+- Se añade una prueba para impedir evaluación saludable si el feed conectado todavía no ha recibido mensajes.
+
+Estas correcciones requieren CI posterior. La carrera evaluación/cancelación está serializada en PostgreSQL por el bloqueo común de cartera y el orden cartera→orden en ambos servicios, pero aún falta una prueba de concurrencia específica ejecutada contra PostgreSQL. Tampoco se considera validada la integración con Binance real.
