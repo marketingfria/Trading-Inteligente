@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.main import app
-from app.db.models import PaperCashReservationModel, PaperCostPolicyModel, PaperOrderModel, PortfolioModel
+from app.db.models import PaperCashReservationModel, PaperCostPolicyModel, PaperOrderModel, PaperTradingRuleModel, PortfolioModel
 from app.schemas.portfolio import LedgerMovementRequest
 from app.services.portfolio_service import (
     InsufficientBalanceError,
@@ -266,7 +266,17 @@ def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
             idempotency_key=f"reserved-order-{uuid4()}",
             created_at=now,
         )
-        session.add_all([policy, order])
+        rule = PaperTradingRuleModel(
+            id=str(uuid4()), symbol=symbol, quote_currency="USDT", version=1,
+            provider="TEST_FIXTURE",
+            source_reference="https://example.invalid/portfolio-market-rule-fixture",
+            captured_at=now, tick_size=Decimal("0.01"), step_size=Decimal("0.001"),
+            min_quantity=Decimal("0.001"), max_quantity=Decimal("100"),
+            min_notional=Decimal("1"), status="APPROVED", created_at=now,
+            approved_at=now, approved_by="portfolio-test-operator",
+            approval_reason="Synthetic test-only market filters.",
+        )
+        session.add_all([policy, rule, order])
         session.flush()
         session.add(
             PaperCashReservationModel(
@@ -278,6 +288,10 @@ def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
                 notional=amount,
                 fee_allowance=Decimal("0"),
                 slippage_allowance=Decimal("0"),
+                trading_rule_id=rule.id, trading_rule_version=rule.version,
+                tick_size=rule.tick_size, step_size=rule.step_size,
+                min_quantity=rule.min_quantity, max_quantity=rule.max_quantity,
+                min_notional=rule.min_notional,
                 amount=amount,
                 currency=currency,
                 status="ACTIVE",
