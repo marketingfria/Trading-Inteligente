@@ -14,7 +14,6 @@ import websockets
 from app.services.market_data_service import (
     InvalidMarketQuoteError,
     MarketDataService,
-    MarketQuote,
     MarketQuoteError,
 )
 
@@ -43,6 +42,7 @@ class BinanceTickerStream:
         connect_factory: Callable[..., Any] | None = None,
         reconnect_initial: float = 1.0,
         reconnect_max: float = 30.0,
+        message_timeout: float = 10.0,
     ) -> None:
         normalized = tuple(sorted({s.upper() for s in symbols if isinstance(s, str)}))
         if not normalized or any(
@@ -52,11 +52,14 @@ class BinanceTickerStream:
             raise ValueError("Se requiere una lista válida de símbolos Binance Spot.")
         if reconnect_initial <= 0 or reconnect_max < reconnect_initial:
             raise ValueError("La política de reconexión no es válida.")
+        if message_timeout <= 0:
+            raise ValueError("El tiempo máximo sin mensajes debe ser positivo.")
         self.symbols = normalized
         self.market_data = market_data
         self._connect = connect_factory or websockets.connect
         self._reconnect_initial = reconnect_initial
         self._reconnect_max = reconnect_max
+        self._message_timeout = message_timeout
         self.connected = False
         self.received_messages = 0
         self.accepted_quotes = 0
@@ -120,12 +123,16 @@ class BinanceTickerStream:
             receive_task = asyncio.create_task(websocket.recv())
             stop_task = asyncio.create_task(stop_event.wait())
             done, pending = await asyncio.wait(
-                {receive_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
+                {receive_task, stop_task},
+                timeout=self._message_timeout,
+                return_when=asyncio.FIRST_COMPLETED,
             )
             for task in pending:
                 task.cancel()
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
+            if not done:
+                raise TimeoutError("No se recibieron eventos de mercado dentro del plazo.")
             if stop_task in done and stop_event.is_set():
                 return
 
@@ -140,7 +147,7 @@ class BinanceTickerStream:
                 symbol = payload.get("s")
                 if symbol not in self.symbols:
                     raise InvalidMarketQuoteError("Símbolo fuera de la suscripción.")
-                quote: MarketQuote = self.market_data.ingest_binance_ticker(payload)
+                self.market_data.ingest_binance_ticker(payload)
                 self.accepted_quotes += 1
                 self.last_error = None
             except (json.JSONDecodeError, TypeError, MarketQuoteError, ValueError) as exc:
