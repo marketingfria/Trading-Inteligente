@@ -484,3 +484,24 @@ El cierre solo cambia el estado de la posición y retira su nocional del agregad
 
 
 La migración `0004_position_execution_guard` y la suite de pruebas del servicio interno quedaron verificadas en GitHub Actions run #118 contra SQLite y PostgreSQL 16. Para el detalle del SHA, alcance y límites de la validación, consultar `docs/ESTADO_IMPLEMENTACION.md`.
+
+
+---
+
+## Actualización del inventario — intenciones de órdenes paper (entrega 11)
+
+Nuevos archivos:
+```text
+backend/
+├── app/
+│   ├── schemas/orders.py
+│   └── services/paper_order_service.py
+├── alembic/versions/
+│   └── 0005_paper_order_intents.py
+└── tests/
+    └── test_risk_api.py  # pruebas del ciclo de vida de intenciones
+```
+
+Nuevos modelos: `PaperOrderModel` y `PaperOrderEventModel`. El servicio registra intenciones MARKET/LIMIT con estado `AWAITING_PRICE`, y permite cancelación local `CANCELLED`. Registra idempotencia y eventos.
+
+No es una ejecución: no evalúa riesgo, no reserva exposición, no crea posiciones, no hace matching, no simula fills y no tiene endpoints públicos. La autorización de riesgo sigue sin evaluarse hasta disponer de una cotización verificable y una ruta de ejecución que invoque el guard transaccional.
