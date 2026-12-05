@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
-from app.db.models import (LedgerEntryModel, PaperPositionModel, PortfolioModel, PositionAuditModel, PaperOrderModel, PaperOrderEventModel)
+from app.db.models import (LedgerEntryModel, PaperPositionModel, PortfolioModel, PositionAuditModel, PaperOrderModel, PaperOrderEventModel, PaperOrderEvaluationModel)
 from app.db.session import SessionLocal, persistence_backend
 from app.schemas.reconciliation import ReconciliationIssue, ReconciliationResponse
 from app.schemas.portfolio import (
@@ -249,6 +249,7 @@ class PortfolioService:
 
         Base.metadata.create_all(bind=engine)
         with self._session_factory.begin() as session:
+            session.query(PaperOrderEvaluationModel).delete()
             session.query(PaperOrderEventModel).delete()
             session.query(PaperOrderModel).delete()
             session.query(PositionAuditModel).delete()
