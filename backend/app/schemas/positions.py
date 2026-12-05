@@ -35,5 +35,4 @@ class PaperPositionResponse(BaseModel):
     status: Literal["OPEN", "CLOSED"]
     opened_at: datetime
     closed_at: datetime | None = None
-    risk_assessment_id: UUID | None = None
     decision: Literal["OPENED", "ALREADY_OPEN", "CLOSED", "ALREADY_CLOSED"]
