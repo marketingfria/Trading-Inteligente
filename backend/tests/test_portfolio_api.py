@@ -6,7 +6,8 @@ from fastapi.testclient import TestClient
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.main import app
-from app.db.models import PortfolioModel\nfrom app.services.portfolio_service import PortfolioService, portfolio_service
+from app.db.models import PortfolioModel
+from app.services.portfolio_service import PortfolioService, portfolio_service
 
 
 client = TestClient(app)
