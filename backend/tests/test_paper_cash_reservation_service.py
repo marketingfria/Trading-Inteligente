@@ -266,6 +266,7 @@ def test_reservation_fails_closed_without_approved_market_rule(reservation_conte
         (Decimal("0.1005"), Decimal("100")),
         (Decimal("0.1"), Decimal("100.005")),
         (Decimal("0.0005"), Decimal("100")),
+        (Decimal("101"), Decimal("100")),
         (Decimal("0.1"), Decimal("10")),
     ],
 )
@@ -364,21 +365,21 @@ def test_database_rejects_reservation_snapshot_that_differs_from_approved_rule(
         rule = session.get(PaperTradingRuleModel, str(rule_id))
     with pytest.raises(DBAPIError):
         with SessionLocal.begin() as write_session:
-                write_session.add(
-                    PaperCashReservationModel(
-                        id=str(uuid4()), portfolio_id=portfolio_id, order_id=order_id,
-                        cost_policy_id=str(policy_id), cost_policy_version=1,
-                        notional=Decimal("10"), fee_allowance=Decimal("0"),
-                        slippage_allowance=Decimal("0"), trading_rule_id=str(rule_id),
-                        trading_rule_version=1, tick_size=Decimal("0.05"),
-                        step_size=rule.step_size, min_quantity=rule.min_quantity,
+            write_session.add(
+                PaperCashReservationModel(
+                    id=str(uuid4()), portfolio_id=portfolio_id, order_id=order_id,
+                    cost_policy_id=str(policy_id), cost_policy_version=1,
+                    notional=Decimal("10"), fee_allowance=Decimal("0"),
+                    slippage_allowance=Decimal("0"), trading_rule_id=str(rule_id),
+                    trading_rule_version=1, tick_size=Decimal("0.05"),
+                    step_size=rule.step_size, min_quantity=rule.min_quantity,
                         max_quantity=rule.max_quantity, min_notional=rule.min_notional,
-                        amount=Decimal("10"), currency="USDT", status="ACTIVE",
-                        idempotency_key=f"mismatched-rule-snapshot-{uuid4()}",
-                        created_at=datetime.now(timezone.utc), resolved_at=None,
-                    )
+                    amount=Decimal("10"), currency="USDT", status="ACTIVE",
+                    idempotency_key=f"mismatched-rule-snapshot-{uuid4()}",
+                    created_at=datetime.now(timezone.utc), resolved_at=None,
                 )
-                write_session.flush()
+            )
+            write_session.flush()
 
 
 def test_reservation_market_rule_snapshot_cannot_be_modified(reservation_context):
