@@ -481,3 +481,6 @@ El servicio interno abre/cierra registros `paper_positions`, serializa escritore
 El cierre solo cambia el estado de la posición y retira su nocional del agregado `OPEN`; no calcula precio de salida, P&L ni movimiento de efectivo. Los futuros escritores deben usar el mismo guard; escribir directamente en la tabla eludiría la protección.
 
 **Estado de verificación:** no declarar esta entrega superada hasta que GitHub Actions confirme migración SQLite, migración PostgreSQL y suite de pruebas PostgreSQL para el SHA final. El estado definitivo se registra en `docs/ESTADO_IMPLEMENTACION.md`.
+
+
+La migración `0004_position_execution_guard` y la suite de pruebas del servicio interno quedaron verificadas en GitHub Actions run #118 contra SQLite y PostgreSQL 16. Para el detalle del SHA, alcance y límites de la validación, consultar `docs/ESTADO_IMPLEMENTACION.md`.
