@@ -7,7 +7,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0010_cost_policy_approval_controls"
+revision = "0010_cost_policy_approval"
 down_revision = "0009_paper_cost_policies"
 branch_labels = None
 depends_on = None
