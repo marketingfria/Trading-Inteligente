@@ -249,6 +249,7 @@ class PortfolioService:
 
         Base.metadata.create_all(bind=engine)
         with self._session_factory.begin() as session:
+            session.query(PositionAuditModel).delete()
             session.query(PaperPositionModel).delete()
             session.query(LedgerEntryModel).delete()
             session.query(PortfolioModel).delete()
