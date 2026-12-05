@@ -190,7 +190,7 @@ def test_reservation_rejects_reusing_key_for_another_order(reservation_context):
 
 
 def test_reservation_rejects_second_reservation_for_same_order(reservation_context):
-    _, order_id, _, _ = reservation_context
+    _, order_id, _, _, _ = reservation_context
     service = PaperCashReservationService()
     service.reserve(order_id, idempotency_key="reserve-first-key-0001")
 
@@ -199,7 +199,7 @@ def test_reservation_rejects_second_reservation_for_same_order(reservation_conte
 
 
 def test_reservation_fails_closed_without_approved_cost_policy(reservation_context):
-    portfolio_id, _, _, _ = reservation_context
+    portfolio_id, _, _, _, _ = reservation_context
     symbol_without_policy = f"ETH{uuid4().hex[:8].upper()}USDT"
     order_id = _add_order(portfolio_id, symbol_without_policy)
 
@@ -287,7 +287,7 @@ def test_reservation_rejects_market_rule_violations_without_creating_hold(
 
 
 def test_reservation_rejects_insufficient_available_cash(reservation_context):
-    portfolio_id, _, symbol, _ = reservation_context
+    portfolio_id, _, symbol, _, _ = reservation_context
     expensive_order = _add_order(
         portfolio_id,
         symbol,
@@ -302,7 +302,7 @@ def test_reservation_rejects_insufficient_available_cash(reservation_context):
 
 
 def test_cancel_releases_reservation_and_audits_in_same_transaction(reservation_context):
-    _, order_id, _, _ = reservation_context
+    _, order_id, _, _, _ = reservation_context
     reservation = PaperCashReservationService().reserve(
         order_id, idempotency_key="reserve-before-cancel-01"
     )
@@ -331,8 +331,46 @@ def test_cancel_releases_reservation_and_audits_in_same_transaction(reservation_
     assert portfolio.available_balance == Decimal("1000.00000000")
 
 
+def test_cancel_releases_reservation_without_changing_market_rule_snapshot(reservation_context):
+    _, order_id, _, _, rule_id = reservation_context
+    reservation = PaperCashReservationService().reserve(
+        order_id, idempotency_key="reserve-market-snapshot-release"
+    )
+    before = (
+        reservation.trading_rule_id, reservation.trading_rule_version,
+        reservation.tick_size, reservation.step_size,
+        reservation.min_quantity, reservation.max_quantity, reservation.min_notional,
+    )
+    PaperOrderService().cancel(
+        order_id, CancelPaperOrderRequest(idempotency_key="cancel-market-snapshot-release")
+    )
+    with SessionLocal() as session:
+        saved = session.get(PaperCashReservationModel, str(reservation.id))
+        after = (
+            saved.trading_rule_id, saved.trading_rule_version, saved.tick_size,
+            saved.step_size, saved.min_quantity, saved.max_quantity, saved.min_notional,
+        )
+        assert saved.status == "RELEASED"
+        assert saved.trading_rule_id == str(rule_id)
+        assert after == tuple(str(v) if isinstance(v, UUID) else v for v in before)
+
+
+def test_reservation_market_rule_snapshot_cannot_be_modified(reservation_context):
+    _, order_id, _, _, _ = reservation_context
+    reservation = PaperCashReservationService().reserve(
+        order_id, idempotency_key="reserve-market-snapshot-immutable"
+    )
+    with pytest.raises(DBAPIError):
+        with SessionLocal.begin() as session:
+            session.execute(
+                update(PaperCashReservationModel)
+                .where(PaperCashReservationModel.id == str(reservation.id))
+                .values(tick_size=Decimal("0.05"))
+            )
+
+
 def test_cancel_without_reservation_still_works(reservation_context):
-    _, order_id, _, _ = reservation_context
+    _, order_id, _, _, _ = reservation_context
     response = PaperOrderService().cancel(
         order_id,
         CancelPaperOrderRequest(idempotency_key="cancel-unreserved-order-01"),
@@ -342,7 +380,7 @@ def test_cancel_without_reservation_still_works(reservation_context):
 
 
 def test_concurrent_orders_cannot_overreserve_portfolio_cash(reservation_context):
-    portfolio_id, _, symbol, _ = reservation_context
+    portfolio_id, _, symbol, _, _ = reservation_context
     first_order = _add_order(
         portfolio_id, symbol, quantity=Decimal("0.6"), limit_price=Decimal("1000")
     )
@@ -378,7 +416,7 @@ def test_concurrent_orders_cannot_overreserve_portfolio_cash(reservation_context
 
 
 def test_reservation_cost_snapshot_cannot_be_modified(reservation_context):
-    _, order_id, _, _ = reservation_context
+    _, order_id, _, _, _ = reservation_context
     reservation = PaperCashReservationService().reserve(
         order_id, idempotency_key="reserve-immutable-snapshot-01"
     )
@@ -400,3 +438,5 @@ def test_reservation_cost_snapshot_cannot_be_modified(reservation_context):
         assert saved.status == "ACTIVE"
         assert saved.trading_rule_id is not None
         assert saved.tick_size == Decimal("0.01000000")
+        assert saved.trading_rule_version == 1
+        assert saved.step_size == Decimal("0.00100000")
