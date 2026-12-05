@@ -7,20 +7,20 @@
 
 ## Resumen ejecutivo
 
-El repositorio contiene una base inicial de backend y motor Python. La API ofrece estado del sistema, cartera virtual persistente, depósitos/retiros virtuales, conciliación contable y cálculo informativo de tamaño de posición. Existen servicios internos para proteger aperturas/cierres de posiciones y registrar intenciones de órdenes paper, pero todavía no hay bot operativo, conexión a mercado, ejecución simulada ni aplicación Android.
+El repositorio contiene una base inicial de backend y motor Python. La API ofrece estado del sistema, cartera virtual persistente, depósitos/retiros virtuales, conciliación contable, cálculo informativo de riesgo y estado de un feed Binance Spot opcional de solo lectura. El adaptador está conectado al ciclo de vida de FastAPI, pero no se ha verificado conectividad real, no consume órdenes y no ejecuta operaciones. No hay bot operativo ni aplicación Android.
 
 ## Componentes y estado real
 
 | Componente | Estado | Alcance |
 |---|---|---|
-| FastAPI | Inicial | Salud, estado, cartera, movimientos, conciliación y cálculo de riesgo. |
+| FastAPI | Inicial + ciclo de vida del feed opcional | Salud, estado, cartera, movimientos, conciliación, riesgo y estado del feed. |
 | SQLAlchemy/Alembic | Implementado inicialmente | Persistencia relacional y migración inicial. |
 | SQLite | Validación local/CI | Base por defecto cuando no se configura DATABASE_URL. |
 | PostgreSQL | Validado en CI | Migración y pruebas automatizadas contra PostgreSQL 16, incluidas aperturas concurrentes del guard. No equivale a producción. |
 | Libro contable virtual | Inicial | Capital inicial, depósitos, retiros, idempotencia y conciliación. |
 | Riesgo | Cálculo informativo + guard transaccional interno | El endpoint informativo deriva saldo/exposición de DB; el servicio interno revalida y puede crear/cerrar registros paper atómicamente. No hay API pública ni ejecución de órdenes. |
 | Motor Python | Esqueleto | Snapshot inicial detenido; no consume mercado ni genera órdenes. |
-| Datos de mercado | Pendiente | Sin conexión a Binance ni a otro proveedor. |
+| Datos de mercado | Adaptador integrado, activación opt-in | Binance Spot público; desactivado por defecto. Sin conexión real verificada ni integración con órdenes. |
 | Registro de posiciones paper | Servicio interno inicial | Apertura/cierre transaccional, idempotencia y auditoría; sin endpoints públicos, sin órdenes ni integración con el motor. |
 | Órdenes paper | Intenciones internas iniciales | Registra MARKET/LIMIT como `AWAITING_PRICE` y permite cancelación local; no evalúa riesgo, no reserva exposición ni ejecuta/fill. |
 | Android | Pendiente | No se ha creado el proyecto móvil. |
@@ -28,7 +28,7 @@ El repositorio contiene una base inicial de backend y motor Python. La API ofrec
 ## Endpoints disponibles
 
 - `GET /health`: comprueba que la API responde; no verifica por sí solo la base de datos.
-- `GET /api/v1/system/status`: devuelve el estado inicial conservador.
+- `GET /api/v1/system/status`: devuelve el estado inicial conservador.\n- `GET /api/v1/market-data/status`: informa el estado y contadores del feed opcional.
 - `POST /api/v1/portfolio`: crea la cartera virtual con 1000 USDT por defecto o un capital inicial configurado.
 - `GET /api/v1/portfolio`: devuelve cartera y libro contable.
 - `POST /api/v1/portfolio/deposits`: registra un depósito virtual idempotente.
@@ -223,3 +223,25 @@ El código y la migración se incorporaron a main. GitHub Actions run #142 termi
 ### CI
 
 GitHub Actions run #154 (`47461298810`) terminó `success` para la versión base del adaptador. Después se endureció el manejo de payload JSON malformado y se añadió una prueba adicional. GitHub Actions [run #158](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47461371314) (`47461371314`) terminó `success` para el SHA `4b8e939dd607cd0eab33137d25f4736b3a5173af`. Se confirmaron instalación, migración SQLite, migración PostgreSQL 16 y suite completa PostgreSQL. La entrega 13 queda validada en CI. Esto valida el código y las pruebas automatizadas con sockets falsos; no demuestra conectividad real ni un feed en vivo. El adaptador aún no está arrancado por FastAPI ni por un supervisor.
+
+
+## Entrega 14 — integración del feed con FastAPI (CI pendiente)
+
+### Código incorporado en main
+
+- `backend/app/main.py`: añade `create_app()` y un lifespan que crea `MarketDataService`/`BinanceTickerStream` cuando el feed está habilitado; la tarea se detiene ordenadamente durante el shutdown.
+- `GET /api/v1/market-data/status`: devuelve enabled/configured, feed_active, connected, símbolos, mensajes recibidos, cotizaciones aceptadas/rechazadas, reconexiones, timestamp del último mensaje y último error.
+- `backend/tests/test_market_data_lifecycle.py`: cubre feed desactivado por defecto, arranque con conector falso, apagado y rechazo de configuración habilitada sin símbolos.
+
+### Configuración y límites
+
+- `MARKET_DATA_ENABLED` acepta true/false y es false por defecto.
+- `MARKET_DATA_SYMBOLS` recibe símbolos separados por comas; si el feed está habilitado y no hay símbolos, FastAPI falla al iniciar.
+- El conector se inyecta en pruebas. La CI no debe depender de Binance externo.
+- El apagado activa el stop event, cancela la tarea y espera su finalización.
+- No se cambia estado de órdenes, no se evalúa riesgo desde el feed, no se reserva exposición y no se crean fills ni posiciones.
+- No se usan API keys ni endpoints privados/de órdenes.
+
+### Verificación
+
+Los commits de código de esta entrega son `e392daf2298e72628caea788fede959e3c22f7df` y `cffbb3ac79c5bcb1a10d87a489a53644b3e96bc8`. En esta revisión no se ha podido confirmar un run de GitHub Actions asociado a esos SHA. Por tanto, la entrega queda **integrada, pero no verificada por CI**. Tampoco se ha probado conectividad real con Binance. No declarar el feed en vivo ni la entrega completa hasta que el workflow ejecute y pase SQLite, PostgreSQL 16 y la suite completa.
