@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.main import app
-from app.db.models import PaperCashReservationModel, PaperOrderModel, PortfolioModel
+from app.db.models import PaperCashReservationModel, PaperCostPolicyModel, PaperOrderModel, PortfolioModel
 from app.schemas.portfolio import LedgerMovementRequest
 from app.services.portfolio_service import (
     InsufficientBalanceError,
@@ -236,28 +236,48 @@ def test_concurrent_duplicate_deposits_are_recorded_once_postgresql():
 def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
     order_id = str(uuid4())
     now = datetime.now(timezone.utc)
+    symbol = f"BTC{uuid4().hex[:8].upper()}USDT"
+    policy_id = str(uuid4())
     with SessionLocal.begin() as session:
         portfolio = session.query(PortfolioModel).one()
+        policy = PaperCostPolicyModel(
+            id=policy_id,
+            symbol=symbol,
+            quote_currency="USDT",
+            version=1,
+            fee_rate=Decimal("0"),
+            slippage_buffer_rate=Decimal("0"),
+            status="APPROVED",
+            created_at=now,
+            approved_at=now,
+            approved_by="portfolio-test-operator",
+            approval_reason="Test fixture policy for cash reservation.",
+        )
         order = PaperOrderModel(
             id=order_id,
             portfolio_id=portfolio.id,
-            symbol="BTCUSDT",
+            symbol=symbol,
             side="LONG",
             order_type="LIMIT",
             quantity=Decimal("1"),
-            limit_price=Decimal("100"),
-            stop_price=Decimal("95"),
+            limit_price=amount,
+            stop_price=Decimal("1"),
             status="AWAITING_PRICE",
             idempotency_key=f"reserved-order-{uuid4()}",
             created_at=now,
         )
-        session.add(order)
+        session.add_all([policy, order])
         session.flush()
         session.add(
             PaperCashReservationModel(
                 id=str(uuid4()),
                 portfolio_id=portfolio.id,
                 order_id=order_id,
+                cost_policy_id=policy_id,
+                cost_policy_version=1,
+                notional=amount,
+                fee_allowance=Decimal("0"),
+                slippage_allowance=Decimal("0"),
                 amount=amount,
                 currency=currency,
                 status="ACTIVE",
@@ -267,7 +287,6 @@ def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
             )
         )
         session.flush()
-
 
 def test_portfolio_separates_ledger_reserved_and_available_cash():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
