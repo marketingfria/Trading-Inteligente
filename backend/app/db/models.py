@@ -184,3 +184,28 @@ class MarketQuoteModel(Base):
     last_price: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     source_event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class PaperOrderEvaluationModel(Base):
+    """Append-only pre-trade evaluation record; never represents a fill."""
+
+    __tablename__ = "paper_order_evaluations"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_paper_order_evaluations_idempotency_key"),
+        CheckConstraint(
+            "decision IN ('WAITING_FOR_FEED', 'WAITING_FOR_PRICE', 'LIMIT_NOT_MET', "
+            "'BLOCKED_RISK_POLICY', 'CANCELLED')",
+            name="ck_paper_order_evaluations_decision",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    order_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("paper_orders.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    decision: Mapped[str] = mapped_column(String(32), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
