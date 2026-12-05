@@ -1,3 +1,4 @@
+from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -47,6 +48,6 @@ class PaperOrderResponse(BaseModel):
     stop_price: Decimal
     status: Literal["AWAITING_PRICE", "CANCELLED"]
     risk_decision: Literal["NOT_EVALUATED"]
-    created_at: object
-    cancelled_at: object | None = None
+    created_at: datetime
+    cancelled_at: datetime | None = None
     decision: Literal["CREATED", "ALREADY_CREATED", "CANCELLED", "ALREADY_CANCELLED"]
