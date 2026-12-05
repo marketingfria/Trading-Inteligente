@@ -390,7 +390,7 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 
 - Se añade `PaperCashEstimateService`, que recibe el identificador de una orden persistida y lee la cartera, orden y política desde la base de datos. No acepta cantidades, precios ni tasas suministradas por el cliente.
 - Solo admite órdenes `LIMIT LONG` Spot con moneda de cotización USDT y cartera USDT. MARKET, SHORT y símbolos que no terminen en USDT se rechazan.
-- Solo utiliza una política `APPROVED` que coincida exactamente con símbolo y moneda. Cero políticas aprobadas bloquea el cálculo; más de una también lo bloquea por ambigüedad.
+- Solo utiliza una política `APPROVED` que coincida exactamente con símbolo y moneda. Cero políticas aprobadas bloquea el cálculo; la Entrega 17B-1 añade una restricción única en base de datos para impedir más de una.
 - Calcula nominal, comisión estimada y colchón de deslizamiento con `Decimal`; cada importe se redondea hacia arriba a 8 decimales para no infravalorar efectivo.
 - El servicio es estrictamente de lectura. No crea registros en `paper_cash_reservations`, no modifica el ledger, órdenes, posiciones ni evaluaciones, y no crea fills.
 - Se añaden pruebas para política ausente/DRAFT, exclusividad de política aprobada por mercado, órdenes no admitidas, cálculo exacto y ausencia de efectos laterales.
@@ -403,9 +403,9 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 
 ### Entrega 17B-1 — aprobación auditable e inmutabilidad de políticas de costes
 
-**Estado: servicio interno y controles de base de datos añadidos; CI pendiente. No activa reservas.**
+**Estado: servicio interno y controles de base de datos añadidos; CI #233 success. No activa reservas.**
 
-- Migración `0010_cost_policy_approval_controls`: añade `approved_by` y `approval_reason`, endurece las restricciones de coherencia y crea un índice único parcial que permite como máximo una política `APPROVED` por símbolo y moneda cotizada.
+- Migración `0010_cost_policy_approval_controls.py` (revision Alembic `0010_cost_policy_approval`): añade `approved_by` y `approval_reason`, endurece las restricciones de coherencia y crea un índice único parcial que permite como máximo una política `APPROVED` por símbolo y moneda cotizada.
 - La base de datos impide actualizar o eliminar políticas, salvo las transiciones controladas `DRAFT → APPROVED` y `APPROVED → RETIRED`. Los campos de mercado, versión y tasas no pueden cambiar durante esas transiciones.
 - Se implementa `PaperCostPolicyApprovalService` como servicio interno, sin endpoint HTTP: crea versiones DRAFT consecutivas y aprueba una versión dentro de una transacción, retirando la anterior en la misma operación.
 - Una nueva versión requiere un nuevo registro. La versión anterior conserva sus tasas, responsable y motivo de aprobación.
@@ -413,3 +413,6 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - El índice único parcial actúa como última barrera ante dos aprobaciones concurrentes para el mismo mercado. Un conflicto revierte toda la transacción.
 - Se añaden pruebas de aprobación, reintento idempotente, sustitución de versión, bloqueo de modificaciones/borrados y validación de entradas.
 - No se crean políticas reales, no se asignan tasas por defecto, no se habilitan reservas ni fills. Antes de usar este mecanismo operativamente habrá que conectar identidad autenticada y un proceso de revisión de costes respaldado por evidencia.
+
+
+**CI Entrega 17B-1:** GitHub Actions [run #233](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47519713227) terminó **success**. Se validaron migraciones SQLite y PostgreSQL 16 y la suite completa de pruebas contra PostgreSQL. El run #230 falló por longitud del identificador de revisión Alembic; se acortó a `0010_cost_policy_approval` y el run #233 confirmó la corrección.
