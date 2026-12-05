@@ -278,3 +278,40 @@ El endpoint devuelve por símbolo el estado, timestamp de origen, edad calculada
 
 ### Validación CI y estado del PR
 GitHub Actions runs #184 (`47469354295`) y #185 (`47469378290`) terminaron **success** para los cambios de código y documentación de esta rama. Ambos ejecutaron instalación, migración SQLite, migración PostgreSQL 16 y la suite completa contra PostgreSQL. El código de la entrega 15 y las correcciones documentales quedaron validados en GitHub Actions run #187 (`47470077924`), con resultado **success**, para el commit `f52afc88cda39f84b36ce78403ccb0d5feff7ea7`. Se confirmaron instalación, migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL. El PR #1 continúa abierto y en borrador; todavía no está incorporado en `main`. No se ha probado conectividad real con Binance.
+
+
+
+## Entrega 16 — evaluación previa de órdenes paper (CI verificado)
+
+### Código incorporado en la rama del PR #1
+
+- `backend/app/db/models.py`: modelo append-only `PaperOrderEvaluationModel`, tabla `paper_order_evaluations`, decisión restringida por CHECK e idempotencia única.
+- `backend/alembic/versions/0007_paper_order_evaluations.py`: migración que crea la tabla, la relación con `paper_orders`, la clave idempotente única y el índice por orden.
+- `backend/app/services/paper_order_evaluation_service.py`: servicio interno que evalúa una intención persistida usando el estado del feed y una cotización vigente obtenida mediante `MarketDataService`.
+- `backend/tests/test_paper_order_evaluation.py`: pruebas de selección de precio LONG/SHORT, límites, bloqueos por feed/precio/política, cancelación, idempotencia y ausencia de efectos laterales.
+
+### Comportamiento verificado
+
+- LONG toma el `ask`; SHORT toma el `bid`.
+- Para LIMIT, LONG solo alcanza el límite cuando `ask <= limit_price`; SHORT cuando `bid >= limit_price`.
+- Si el feed no está habilitado/activo/conectado, la evaluación queda en `WAITING_FOR_FEED`. Si no hay cotización vigente, queda en `WAITING_FOR_PRICE`.
+- Un límite no alcanzado produce `LIMIT_NOT_MET`.
+- MARKET y LIMIT alcanzadas quedan bloqueadas como `BLOCKED_RISK_POLICY`, porque no existe una política de riesgo interna aprobada y versionada.
+- Una intención cancelada se registra como `CANCELLED`.
+- La evaluación se guarda como evento independiente e idempotente. No cambia el estado de la orden original.
+
+### Límites de seguridad — no equivale a ejecución
+
+La Entrega 16 implementa una evaluación previa interna, no un motor de ejecución. No existe endpoint HTTP público para evaluar órdenes; no crea fills, no abre/cierra posiciones, no reserva exposición, no modifica el libro ni el saldo, y no envía órdenes a Binance. Los campos auditados declaran `execution_authorized=false`, `fills_created=false`, `positions_changed=false` y `ledger_changed=false`.
+
+Los límites 1%/10% siguen siendo provisionales y no constituyen una política aprobada. Tampoco se han incorporado todavía reglas verificadas tick-size/step-size/min-notional ni costes internos versionados. El feed Binance permanece desactivado por defecto y no se ha verificado conectividad real ni recepción en vivo. Las pruebas utilizan dependencias controladas/fakes.
+
+**Bloqueo previo a una futura fase de fills:** `PaperPositionService.close_position()` solo cambia el estado del registro; no calcula precio de salida, P&L realizado ni acredita efectivo. No conectar matching/fills hasta diseñar y probar la contabilidad de apertura/cierre, comisiones, P&L, reserva/liberación concurrente de exposición, reglas de mercado y reconciliación.
+
+### Corrección y CI
+
+El run #194 falló por datos contradictorios en una prueba SHORT LIMIT: el test esperaba límite no alcanzado aunque el bid cumplía la condición SHORT. Se corrigió el caso para que el límite fuera 101 con bid 100; la lógica del servicio no necesitó alterarse por ese fallo.
+
+GitHub Actions [run #195](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47471370610) terminó **success** para el commit `f78d5fd32a83aeb511728cbe8c0a8ec4d51a421f`. Se confirmó el job de pruebas completado correctamente, incluidas migraciones SQLite, migraciones PostgreSQL 16 y suite completa contra PostgreSQL.
+
+La validación corresponde al commit de código probado. Este documento actualiza el estado de la rama; no significa que la Entrega 16 esté fusionada en `main`.
