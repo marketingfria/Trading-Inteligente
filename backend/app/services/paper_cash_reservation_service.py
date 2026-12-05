@@ -1,6 +1,6 @@
 """Internal atomic cash reservation service for paper LIMIT LONG orders."""
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -59,6 +59,10 @@ class CashReservationTradingRuleValidationError(Exception):
     pass
 
 
+class CashReservationTradingRuleStaleError(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class PaperCashReservationSnapshot:
     id: UUID
@@ -91,11 +95,15 @@ class PaperCashReservationService:
         session_factory: sessionmaker[Session] = SessionLocal,
         estimate_service: PaperCashEstimateService | None = None,
         trading_rule_validator: PaperTradingRuleValidator | None = None,
+        max_rule_age: timedelta = timedelta(hours=24),
     ) -> None:
+        if max_rule_age <= timedelta(0):
+            raise ValueError("La antigüedad máxima de reglas debe ser positiva.")
         self._session_factory = session_factory
         self._estimate_service = estimate_service or PaperCashEstimateService(session_factory)
         self._portfolio_service = PortfolioService(session_factory)
         self._trading_rule_validator = trading_rule_validator or PaperTradingRuleValidator()
+        self._max_rule_age = max_rule_age
 
     def reserve(
         self, order_id: UUID, *, idempotency_key: str
@@ -169,6 +177,12 @@ class PaperCashReservationService:
                         "No existe una única regla de mercado APPROVED para el símbolo."
                     )
                 rule = rule_rows[0]
+                captured_at = self._utc(rule.captured_at)
+                rule_age = datetime.now(timezone.utc) - captured_at
+                if rule_age < timedelta(seconds=-2) or rule_age > self._max_rule_age:
+                    raise CashReservationTradingRuleStaleError(
+                        "La captura de reglas de mercado es futura o demasiado antigua."
+                    )
                 try:
                     rule_snapshot = PaperTradingRuleApprovalService._snapshot(rule)
                     self._trading_rule_validator.validate(order, rule_snapshot)
@@ -223,6 +237,12 @@ class PaperCashReservationService:
             raise CashReservationIdempotencyConflictError(
                 "Conflicto de unicidad al reservar efectivo; consulta el estado y reintenta."
             ) from exc
+
+    @staticmethod
+    def _utc(value: datetime) -> datetime:
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
     @staticmethod
     def _snapshot(
