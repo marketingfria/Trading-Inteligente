@@ -32,4 +32,4 @@ class PortfolioResponse(BaseModel):
     initial_balance: Decimal
     available_balance: Decimal
     ledger: tuple[LedgerEntry, ...]
-    persistence: Literal["IN_MEMORY_DEMO"]
+    persistence: Literal["POSTGRESQL", "SQLITE_LOCAL"]
