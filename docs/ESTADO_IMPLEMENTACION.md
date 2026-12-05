@@ -232,6 +232,7 @@ GitHub Actions run #154 (`47461298810`) terminó `success` para la versión base
 - `backend/app/main.py`: añade `create_app()` y un lifespan que crea `MarketDataService`/`BinanceTickerStream` cuando el feed está habilitado; la tarea se detiene ordenadamente durante el shutdown.
 - `GET /api/v1/market-data/status`: devuelve enabled/configured, feed_active, connected, símbolos, mensajes recibidos, cotizaciones aceptadas/rechazadas, reconexiones, timestamp del último mensaje y último error.
 - `backend/tests/test_market_data_lifecycle.py`: cubre feed desactivado por defecto, arranque con conector falso, apagado y rechazo de configuración habilitada sin símbolos.
+- `backend/app/services/binance_ticker_stream.py` y `backend/tests/test_binance_ticker_stream.py`: al cancelar el servicio, se cancelan y esperan también las tareas internas de recepción/espera; una prueba específica verifica que no quede una recepción colgada.
 
 ### Configuración y límites
 
