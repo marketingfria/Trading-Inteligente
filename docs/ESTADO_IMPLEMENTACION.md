@@ -431,3 +431,20 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - Se añadieron pruebas de cálculo, retiro rechazado por fondos reservados, retiro permitido dentro del efectivo libre, retiros concurrentes, conciliación y fallo cerrado por moneda incompatible.
 - GitHub Actions [run #240](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47520174933) terminó **success**: migraciones SQLite/PostgreSQL 16 y **133 pruebas** PostgreSQL aprobadas.
 - Esta entrega reconoce reservas que ya existan en base de datos, pero todavía no implementa el servicio que las crea/libera ni guarda la referencia a la política de costes en cada reserva. No hay reservas activas generadas por el sistema.
+
+
+### Entrega 17B-3 — reserva paper atómica y liberación al cancelar
+
+**Estado: implementado y validado en CI #257. Servicio interno; sin endpoint ni ejecución.**
+
+- Migración `0011_paper_reservation_cost_snapshot.py`: cada reserva nueva guarda FK a la política de costes, versión, nominal, comisión estimada y colchón de deslizamiento. La base verifica que el importe reservado sea exactamente la suma de esos componentes.
+- `PaperCashReservationService` crea reservas únicamente para órdenes LIMIT LONG pendientes, cotizadas en USDT y pertenecientes a la cartera. Usa el cálculo interno y la política APPROVED bloqueada dentro de la misma transacción.
+- El orden de bloqueos es cartera → orden → política/reserva. Revalida el ledger y todas las reservas activas antes de inmovilizar efectivo.
+- La reserva es idempotente por clave y única por orden. Rechaza políticas ausentes, órdenes SHORT/MARKET/canceladas, claves conflictivas y efectivo insuficiente.
+- La reserva conserva una instantánea inmutable de costes. Triggers SQLite/PostgreSQL solo permiten las transiciones ACTIVE → RELEASED o ACTIVE → CONSUMED, sin cambiar importe, moneda, orden ni política.
+- `PaperOrderService.cancel()` libera la reserva ACTIVE, cambia la orden a CANCELLED y registra el evento de cancelación dentro de una única transacción. Si la reserva no está ACTIVE, la cancelación falla y revierte.
+- La cartera y los retiros descuentan las reservas activas; la conciliación valida la referencia a la política y el cálculo de la instantánea.
+- Pruebas nuevas: reserva exitosa, idempotencia, conflicto de clave, segunda reserva por orden, política ausente, SHORT/MARKET/cancelada, efectivo insuficiente, cancelación/liberación atómica, y dos órdenes concurrentes que no pueden sobre-reservar.
+- GitHub Actions [run #257](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47521146814) terminó **success**: migraciones SQLite/PostgreSQL 16 y **146 pruebas** PostgreSQL aprobadas.
+- El servicio sigue siendo interno y no está conectado al motor ni expuesto por HTTP. No hay políticas de costes aprobadas en el entorno de uso; sin ellas no se crean reservas.
+- Esta entrega no implementa filtros de mercado tick/step/min-notional, matching, fills, P&L ni ejecución. No debe conectarse al motor como autorización de operación hasta cerrar esos controles.
