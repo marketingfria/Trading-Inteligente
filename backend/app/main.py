@@ -13,9 +13,9 @@ from app.services.system_service import get_system_status
 
 app = FastAPI(
     title="Trading Inteligente API",
-    version="0.2.0",
+    version="0.3.0",
     description=(
-        "API inicial de Trading Inteligente. Incluye cartera virtual temporal "
+        "API inicial de Trading Inteligente. Incluye cartera virtual persistente mediante SQLAlchemy "
         "y cálculo informativo de riesgo; no envía órdenes ni opera con dinero real."
     ),
 )
