@@ -141,6 +141,8 @@ class BinanceTickerStream:
             self.last_message_at = datetime.now(timezone.utc)
             try:
                 envelope = json.loads(raw_message)
+                if not isinstance(envelope, dict):
+                    raise InvalidMarketQuoteError("Formato de evento no admitido.")
                 payload = envelope.get("data", envelope)
                 if not isinstance(payload, dict):
                     raise InvalidMarketQuoteError("Formato de evento no admitido.")
