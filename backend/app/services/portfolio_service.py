@@ -1,7 +1,7 @@
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
@@ -103,9 +103,9 @@ class PortfolioService:
                     return self._response_from_session(session, portfolio)
 
                 current_balance = session.scalar(
-                    select(__import__("sqlalchemy").func.coalesce(
-                        __import__("sqlalchemy").func.sum(LedgerEntryModel.amount), 0
-                    )).where(LedgerEntryModel.portfolio_id == portfolio.id)
+                    select(func.coalesce(func.sum(LedgerEntryModel.amount), 0)).where(
+                        LedgerEntryModel.portfolio_id == portfolio.id
+                    )
                 )
                 current_balance = Decimal(str(current_balance or 0))
                 if entry_type == "WITHDRAWAL" and request.amount > current_balance:
