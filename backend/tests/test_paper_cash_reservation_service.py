@@ -9,6 +9,7 @@ from sqlalchemy import select, func
 
 from app.db.base import Base
 from app.db.models import (
+    LedgerEntryModel,
     PaperCashReservationModel,
     PaperOrderEventModel,
     PaperOrderModel,
@@ -49,6 +50,18 @@ def reservation_context():
         )
         session.add(portfolio)
         session.flush()
+        session.add(
+            LedgerEntryModel(
+                id=str(uuid4()),
+                portfolio_id=portfolio_id,
+                entry_type="INITIAL_DEPOSIT",
+                amount=Decimal("1000"),
+                currency="USDT",
+                description="Initial test capital",
+                idempotency_key=f"reservation-test-initial-{uuid4()}",
+                created_at=now,
+            )
+        )
         order = PaperOrderModel(
             id=str(uuid4()),
             portfolio_id=portfolio_id,
