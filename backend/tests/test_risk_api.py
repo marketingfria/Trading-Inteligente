@@ -7,6 +7,11 @@ from pydantic import ValidationError
 
 from app.db.base import Base
 from app.db.models import PaperPositionModel
+from app.schemas.positions import ClosePaperPositionRequest, OpenPaperPositionRequest
+from app.services.paper_position_service import (
+    PaperPositionService, PositionRiskRejectedError, PositionIdempotencyConflictError,
+    PositionAlreadyClosedError,
+)
 from app.db.session import SessionLocal, engine
 from app.main import app
 from app.schemas.risk import RiskCheckRequest
@@ -130,3 +135,98 @@ def test_risk_endpoint_persists_audit_record_and_returns_assessment_id():
     matching = [item for item in records if item["assessment_id"] == response.json()["assessment_id"]]
     assert len(matching) == 1
     assert matching[0]["decision"] == "INFORMATIONAL_ONLY"
+
+
+
+def _open_request(key: str, quantity: str = "0.5") -> OpenPaperPositionRequest:
+    return OpenPaperPositionRequest(
+        symbol="BTCUSDT", side="LONG", quantity=quantity,
+        entry_price="100", stop_price="95", idempotency_key=key,
+    )
+
+
+def test_internal_guard_opens_position_and_exposure_is_used_by_risk_endpoint():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    service = PaperPositionService()
+    opened = service.open_position(_open_request("open-position-key-1"))
+    assert opened.decision == "OPENED"
+    assert opened.status == "OPEN"
+    assert opened.notional_usdt == Decimal("50.00000000")
+    risk = client.post("/api/v1/risk/position-size", json={
+        "side": "LONG", "entry_price": "100", "stop_price": "95",
+    })
+    assert risk.status_code == 200
+    assert Decimal(risk.json()["existing_exposure"]) == Decimal("50.00000000")
+    assert Decimal(risk.json()["remaining_exposure_capacity"]) == Decimal("50.00")
+
+
+def test_internal_guard_rejects_quantity_above_risk_limit():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    service = PaperPositionService()
+    with pytest.raises(PositionRiskRejectedError) as error:
+        service.open_position(_open_request("too-large-position-key", "1.1"))
+    assert error.value.suggested_quantity == Decimal("1.00000000")
+
+
+def test_open_position_is_idempotent_and_conflicting_reuse_is_rejected():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    service = PaperPositionService()
+    first = service.open_position(_open_request("same-open-key-0001", "0.5"))
+    second = service.open_position(_open_request("same-open-key-0001", "0.5"))
+    assert first.position_id == second.position_id
+    assert second.decision == "ALREADY_OPEN"
+    with pytest.raises(PositionIdempotencyConflictError):
+        service.open_position(_open_request("same-open-key-0001", "0.4"))
+
+
+def test_close_position_removes_exposure_and_is_idempotent():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    service = PaperPositionService()
+    opened = service.open_position(_open_request("open-to-close-key-001", "0.5"))
+    close_request = ClosePaperPositionRequest(idempotency_key="close-position-key-01")
+    closed = service.close_position(opened.position_id, close_request)
+    repeated = service.close_position(opened.position_id, close_request)
+    assert closed.status == "CLOSED"
+    assert repeated.decision == "ALREADY_CLOSED"
+    risk = client.post("/api/v1/risk/position-size", json={
+        "side": "LONG", "entry_price": "100", "stop_price": "95",
+    })
+    assert Decimal(risk.json()["existing_exposure"]) == Decimal("0")
+
+
+def test_close_rejects_a_different_key_after_position_is_closed():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    service = PaperPositionService()
+    opened = service.open_position(_open_request("open-close-state-key-01", "0.5"))
+    service.close_position(opened.position_id, ClosePaperPositionRequest(
+        idempotency_key="first-close-position-key"
+    ))
+    with pytest.raises(PositionAlreadyClosedError):
+        service.close_position(opened.position_id, ClosePaperPositionRequest(
+            idempotency_key="second-close-position-key"
+        ))
+
+
+def test_concurrent_position_opens_serialize_risk_capacity():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    barrier = Barrier(2)
+
+    def attempt(key: str):
+        service = PaperPositionService()
+        barrier.wait()
+        try:
+            return service.open_position(_open_request(key, "0.6"))
+        except PositionRiskRejectedError:
+            return "REJECTED"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(attempt, ["concurrent-open-key-0001", "concurrent-open-key-0002"]))
+    assert sum(result == "REJECTED" for result in results) == 1
+    assert sum(getattr(result, "status", None) == "OPEN" for result in results) == 1
+    with SessionLocal() as session:
+        positions = session.query(PaperPositionModel).filter_by(status="OPEN").all()
+        assert len(positions) == 1
+        assert positions[0].notional_usdt == Decimal("60.00000000")
