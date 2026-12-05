@@ -84,7 +84,7 @@ def test_estimate_uses_exactly_one_approved_policy_and_rounds_up(cash_estimate_s
 
 
 def test_estimate_fails_closed_without_approved_policy(cash_estimate_state):
-    _, order_id = cash_estimate_state
+    _, order_id, symbol = cash_estimate_state
     with SessionLocal.begin() as session:
         session.add(_policy(symbol, status="DRAFT", approved_at=None, approved_by=None, approval_reason=None))
 
@@ -92,14 +92,15 @@ def test_estimate_fails_closed_without_approved_policy(cash_estimate_state):
         PaperCashEstimateService().estimate_for_order(__import__("uuid").UUID(order_id))
 
 
-def test_estimate_fails_closed_when_approved_policy_is_ambiguous(cash_estimate_state):
-    _, order_id = cash_estimate_state
+def test_database_rejects_two_approved_policies_for_same_market(cash_estimate_state):
+    from sqlalchemy.exc import IntegrityError
+
+    _, _, symbol = cash_estimate_state
     with SessionLocal.begin() as session:
         session.add(_policy(symbol, version=1))
-        session.add(_policy(symbol, version=2))
-
-    with pytest.raises(AmbiguousApprovedCostPolicyError):
-        PaperCashEstimateService().estimate_for_order(__import__("uuid").UUID(order_id))
+    with pytest.raises(IntegrityError):
+        with SessionLocal.begin() as session:
+            session.add(_policy(symbol, version=2))
 
 
 @pytest.mark.parametrize(
@@ -111,7 +112,7 @@ def test_estimate_fails_closed_when_approved_policy_is_ambiguous(cash_estimate_s
     ],
 )
 def test_estimate_rejects_non_long_limit_usdt_orders(cash_estimate_state, changes):
-    _, order_id = cash_estimate_state
+    _, order_id, _ = cash_estimate_state
     with SessionLocal.begin() as session:
         order = session.scalar(select(PaperOrderModel).where(PaperOrderModel.id == order_id))
         for key, value in changes.items():
@@ -122,7 +123,7 @@ def test_estimate_rejects_non_long_limit_usdt_orders(cash_estimate_state, change
 
 
 def test_estimate_is_read_only_and_creates_no_reservation_or_ledger_entry(cash_estimate_state):
-    _, order_id = cash_estimate_state
+    _, order_id, symbol = cash_estimate_state
     with SessionLocal.begin() as session:
         session.add(_policy(symbol))
 
