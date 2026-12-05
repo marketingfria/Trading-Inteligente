@@ -5,6 +5,7 @@ from app.schemas.portfolio import (
     LedgerMovementRequest,
     PortfolioResponse,
 )
+from app.schemas.reconciliation import ReconciliationResponse
 from app.schemas.risk import RiskCheckRequest, RiskCheckResponse
 from app.schemas.system import SystemStatus
 from app.services.portfolio_service import (
