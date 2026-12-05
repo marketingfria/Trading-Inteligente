@@ -193,6 +193,7 @@ class PortfolioService:
                 select(PortfolioModel)
                 .options(selectinload(PortfolioModel.ledger))
                 .where(PortfolioModel.singleton_key == 1)
+                .with_for_update()
             )
             if portfolio is None:
                 raise PortfolioNotFoundError
@@ -235,7 +236,9 @@ class PortfolioService:
         """Check ledger and active-reservation invariants without changing data."""
         with self._session_factory() as session:
             portfolio = session.scalar(
-                select(PortfolioModel).where(PortfolioModel.singleton_key == 1)
+                select(PortfolioModel)
+                .where(PortfolioModel.singleton_key == 1)
+                .with_for_update()
             )
             if portfolio is None:
                 raise PortfolioNotFoundError
