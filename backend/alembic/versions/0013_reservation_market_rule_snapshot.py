@@ -67,7 +67,7 @@ def _create_postgresql_insert_guard() -> None:
         CREATE FUNCTION validate_paper_cash_reservation_market_rule()
         RETURNS trigger AS $fn$
         DECLARE rule_row paper_trading_rules%ROWTYPE;
-        DECLARE order_symbol varchar(32);
+        order_symbol varchar(32);
         BEGIN
             IF NEW.trading_rule_id IS NULL THEN
                 RETURN NEW;
