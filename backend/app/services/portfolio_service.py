@@ -5,7 +5,16 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
-from app.db.models import (LedgerEntryModel, PaperPositionModel, PortfolioModel, PositionAuditModel, PaperOrderModel, PaperOrderEventModel, PaperOrderEvaluationModel, PaperCashReservationModel)
+from app.db.models import (
+    LedgerEntryModel,
+    PaperCashReservationModel,
+    PaperOrderEventModel,
+    PaperOrderEvaluationModel,
+    PaperOrderModel,
+    PaperPositionModel,
+    PortfolioModel,
+    PositionAuditModel,
+)
 from app.db.session import SessionLocal, persistence_backend
 from app.schemas.reconciliation import ReconciliationIssue, ReconciliationResponse
 from app.schemas.portfolio import (
@@ -32,8 +41,12 @@ class IdempotencyConflictError(Exception):
     pass
 
 
+class PortfolioReservationInvariantError(Exception):
+    pass
+
+
 class PortfolioService:
-    """Transactional virtual portfolio ledger backed by SQLAlchemy."""
+    """Transactional virtual portfolio ledger and active cash reservations."""
 
     def __init__(self, session_factory: sessionmaker[Session] = SessionLocal) -> None:
         self._session_factory = session_factory
@@ -77,6 +90,8 @@ class PortfolioService:
     ) -> PortfolioResponse:
         try:
             with self._session_factory.begin() as session:
+                # All cash-changing services must lock the portfolio first.
+                # Reservation creation/cancellation will use this same root lock.
                 portfolio = session.scalar(
                     select(PortfolioModel)
                     .where(PortfolioModel.singleton_key == 1)
@@ -108,8 +123,10 @@ class PortfolioService:
                         LedgerEntryModel.portfolio_id == portfolio.id
                     )
                 )
-                current_balance = Decimal(str(current_balance or 0))
-                if entry_type == "WITHDRAWAL" and request.amount > current_balance:
+                ledger_cash = Decimal(str(current_balance or 0))
+                reserved_cash = self._active_reserved_cash(session, portfolio)
+                available_cash = ledger_cash - reserved_cash
+                if entry_type == "WITHDRAWAL" and request.amount > available_cash:
                     raise InsufficientBalanceError
 
                 session.add(
@@ -129,6 +146,37 @@ class PortfolioService:
             raise IdempotencyConflictError from exc
         return self.get()
 
+    def _active_reserved_cash(
+        self, session: Session, portfolio: PortfolioModel
+    ) -> Decimal:
+        rows = session.execute(
+            select(PaperCashReservationModel, PaperOrderModel)
+            .join(
+                PaperOrderModel,
+                PaperOrderModel.id == PaperCashReservationModel.order_id,
+            )
+            .where(
+                PaperCashReservationModel.portfolio_id == portfolio.id,
+                PaperCashReservationModel.status == "ACTIVE",
+            )
+        ).all()
+
+        reserved_cash = Decimal("0")
+        for reservation, order in rows:
+            if (
+                reservation.currency != portfolio.currency
+                or order.portfolio_id != portfolio.id
+                or order.side != "LONG"
+                or order.order_type != "LIMIT"
+                or order.status != "AWAITING_PRICE"
+            ):
+                raise PortfolioReservationInvariantError(
+                    "Existe una reserva activa incompatible con la cartera o su orden; "
+                    "se bloquea el cálculo de efectivo disponible."
+                )
+            reserved_cash += reservation.amount
+        return reserved_cash
+
     def _response_from_session(
         self, session: Session, portfolio: PortfolioModel
     ) -> PortfolioResponse:
@@ -137,7 +185,7 @@ class PortfolioService:
             .where(LedgerEntryModel.portfolio_id == portfolio.id)
             .order_by(LedgerEntryModel.created_at, LedgerEntryModel.id)
         ).all()
-        return self._build_response(portfolio, entries)
+        return self._build_response(session, portfolio, entries)
 
     def get(self) -> PortfolioResponse:
         with self._session_factory() as session:
@@ -151,10 +199,13 @@ class PortfolioService:
             entries = sorted(
                 portfolio.ledger, key=lambda item: (item.created_at, item.id)
             )
-            return self._build_response(portfolio, entries)
+            return self._build_response(session, portfolio, entries)
 
     def _build_response(
-        self, portfolio: PortfolioModel, entries: list[LedgerEntryModel]
+        self,
+        session: Session,
+        portfolio: PortfolioModel,
+        entries: list[LedgerEntryModel],
     ) -> PortfolioResponse:
         ledger = tuple(
             LedgerEntry(
@@ -167,19 +218,21 @@ class PortfolioService:
             )
             for entry in entries
         )
-        balance = sum((entry.amount for entry in ledger), Decimal("0"))
+        ledger_balance = sum((entry.amount for entry in ledger), Decimal("0"))
+        reserved_cash = self._active_reserved_cash(session, portfolio)
         return PortfolioResponse(
             id=UUID(portfolio.id),
             currency=portfolio.currency,
             initial_balance=portfolio.initial_balance,
-            available_balance=balance,
+            ledger_balance=ledger_balance,
+            reserved_cash=reserved_cash,
+            available_balance=ledger_balance - reserved_cash,
             ledger=ledger,
             persistence=persistence_backend(),
         )
 
-
     def reconcile(self) -> ReconciliationResponse:
-        """Check ledger invariants without changing portfolio data."""
+        """Check ledger and active-reservation invariants without changing data."""
         with self._session_factory() as session:
             portfolio = session.scalar(
                 select(PortfolioModel).where(PortfolioModel.singleton_key == 1)
@@ -193,44 +246,97 @@ class PortfolioService:
             ).all()
 
             issues: list[ReconciliationIssue] = []
-            initial_entries = [entry for entry in entries if entry.entry_type == "INITIAL_DEPOSIT"]
+            initial_entries = [
+                entry for entry in entries if entry.entry_type == "INITIAL_DEPOSIT"
+            ]
             if len(initial_entries) != 1:
-                issues.append(ReconciliationIssue(
-                    code="INITIAL_DEPOSIT_COUNT",
-                    description="Debe existir exactamente un asiento de capital inicial.",
-                ))
+                issues.append(
+                    ReconciliationIssue(
+                        code="INITIAL_DEPOSIT_COUNT",
+                        description="Debe existir exactamente un asiento de capital inicial.",
+                    )
+                )
             elif initial_entries[0].amount != portfolio.initial_balance:
-                issues.append(ReconciliationIssue(
-                    code="INITIAL_BALANCE_MISMATCH",
-                    description="El asiento inicial no coincide con el capital inicial configurado.",
-                ))
+                issues.append(
+                    ReconciliationIssue(
+                        code="INITIAL_BALANCE_MISMATCH",
+                        description="El asiento inicial no coincide con el capital inicial configurado.",
+                    )
+                )
 
             running_balance = Decimal("0")
             for entry in entries:
                 if entry.currency != portfolio.currency:
-                    issues.append(ReconciliationIssue(
-                        code="CURRENCY_MISMATCH",
-                        description=f"El movimiento {entry.id} tiene una moneda distinta a la cartera.",
-                    ))
-                if entry.entry_type == "INITIAL_DEPOSIT":
-                    valid_sign = entry.amount > 0
-                elif entry.entry_type == "DEPOSIT":
+                    issues.append(
+                        ReconciliationIssue(
+                            code="CURRENCY_MISMATCH",
+                            description=f"El movimiento {entry.id} tiene una moneda distinta a la cartera.",
+                        )
+                    )
+                if entry.entry_type in {"INITIAL_DEPOSIT", "DEPOSIT"}:
                     valid_sign = entry.amount > 0
                 elif entry.entry_type == "WITHDRAWAL":
                     valid_sign = entry.amount < 0
                 else:
                     valid_sign = False
                 if not valid_sign:
-                    issues.append(ReconciliationIssue(
-                        code="INVALID_ENTRY",
-                        description=f"El movimiento {entry.id} tiene tipo o signo inválido.",
-                    ))
+                    issues.append(
+                        ReconciliationIssue(
+                            code="INVALID_ENTRY",
+                            description=f"El movimiento {entry.id} tiene tipo o signo inválido.",
+                        )
+                    )
                 running_balance += entry.amount
                 if running_balance < 0:
-                    issues.append(ReconciliationIssue(
-                        code="NEGATIVE_RUNNING_BALANCE",
-                        description=f"El libro registra saldo negativo tras el movimiento {entry.id}.",
-                    ))
+                    issues.append(
+                        ReconciliationIssue(
+                            code="NEGATIVE_RUNNING_BALANCE",
+                            description=f"El libro registra saldo negativo tras el movimiento {entry.id}.",
+                        )
+                    )
+
+            reservation_rows = session.execute(
+                select(PaperCashReservationModel, PaperOrderModel)
+                .join(
+                    PaperOrderModel,
+                    PaperOrderModel.id == PaperCashReservationModel.order_id,
+                )
+                .where(
+                    PaperCashReservationModel.portfolio_id == portfolio.id,
+                    PaperCashReservationModel.status == "ACTIVE",
+                )
+            ).all()
+            active_reserved_cash = Decimal("0")
+            for reservation, order in reservation_rows:
+                active_reserved_cash += reservation.amount
+                if reservation.currency != portfolio.currency:
+                    issues.append(
+                        ReconciliationIssue(
+                            code="RESERVATION_CURRENCY_MISMATCH",
+                            description=f"La reserva {reservation.id} usa una moneda distinta a la cartera.",
+                        )
+                    )
+                if (
+                    order.portfolio_id != portfolio.id
+                    or order.side != "LONG"
+                    or order.order_type != "LIMIT"
+                    or order.status != "AWAITING_PRICE"
+                ):
+                    issues.append(
+                        ReconciliationIssue(
+                            code="INVALID_ACTIVE_RESERVATION",
+                            description=f"La reserva {reservation.id} no corresponde a una orden LIMIT LONG pendiente de la cartera.",
+                        )
+                    )
+
+            available_cash = running_balance - active_reserved_cash
+            if active_reserved_cash > running_balance:
+                issues.append(
+                    ReconciliationIssue(
+                        code="RESERVATIONS_EXCEED_LEDGER_CASH",
+                        description="Las reservas activas superan el efectivo contable disponible.",
+                    )
+                )
 
             return ReconciliationResponse(
                 status="INCONSISTENT" if issues else "CONSISTENT",
@@ -239,6 +345,8 @@ class PortfolioService:
                 ledger_entries=len(entries),
                 initial_balance=portfolio.initial_balance,
                 calculated_balance=running_balance,
+                active_reserved_cash=active_reserved_cash,
+                available_cash=available_cash,
                 issues=tuple(issues),
             )
 
