@@ -182,3 +182,12 @@ Antes de cualquier fill deben resolverse política de riesgo, costes, reglas del
 La evaluación exige ahora `last_message_at` además de feed habilitado/activo/conectado. La lectura de cotización acepta la sesión transaccional del evaluador para que el bloqueo de cartera/orden, la lectura del snapshot y la escritura de auditoría compartan transacción. La FK del historial de evaluaciones impide borrar órdenes con auditorías asociadas mediante `ON DELETE RESTRICT`.
 
 Estas correcciones son posteriores al commit probado por CI #195 y están pendientes de una nueva ejecución de GitHub Actions. Aunque evaluación y cancelación bloquean cartera→orden en el mismo orden, falta todavía una prueba específica de carrera contra PostgreSQL.
+
+
+### Verificación adicional tras CI #201
+
+GitHub Actions [run #201](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47472398496) terminó success para el commit `c7a21f83cddca9ae92af65be3895a88140853105`; incluyó pruebas PostgreSQL de carrera evaluación/cancelación y retención de auditoría con `ON DELETE RESTRICT`.
+
+La revisión siguiente exige que `last_message_at` no supere 10 segundos de antigüedad ni 2 segundos hacia el futuro. Añade pruebas para ambos límites y una prueba PostgreSQL de idempotencia con dos evaluaciones concurrentes de la misma cotización. Estos últimos cambios están pendientes de CI para el SHA `eb8f73e11809545d074c551d218881b775716136`.
+
+El feed real Binance sigue sin verificarse; la evaluación no ejecuta órdenes ni genera fills.
