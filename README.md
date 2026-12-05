@@ -4,9 +4,9 @@ Proyecto de una aplicación Android conectada a un motor de análisis y trading 
 
 ## Estado del proyecto
 
-**Etapa actual: fundamentos iniciales implementados.** El repositorio contiene una API FastAPI mínima, un esqueleto del motor Python y pruebas iniciales. Todavía no existe una aplicación Android funcional, conexión a mercado, base de datos ni ejecución de operaciones. La documentación define el alcance; no demuestra rentabilidad.
+**Etapa actual: fundamentos iniciales implementados.** El repositorio contiene una API FastAPI inicial, un esqueleto del motor Python, una cartera virtual temporal de demostración y un cálculo informativo de tamaño de posición. Todavía no existe una aplicación Android funcional, conexión a mercado, base de datos ni ejecución de operaciones. La documentación define el alcance; no demuestra rentabilidad.
 
-Consulta el [estado detallado de implementación](docs/ESTADO_IMPLEMENTACION.md).
+Consulta el [estado detallado de implementación](docs/ESTADO_IMPLEMENTACION.md). El saldo inicial de demostración es 1000 USDT por defecto y se puede configurar al crear la cartera.
 
 ## Decisiones principales
 
