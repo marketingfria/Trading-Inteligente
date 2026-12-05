@@ -162,3 +162,25 @@ class PaperOrderEventModel(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
+
+
+class MarketQuoteModel(Base):
+    """Validated read-only market snapshot; never represents an executable order."""
+
+    __tablename__ = "market_quotes"
+    __table_args__ = (
+        UniqueConstraint("symbol", "provider", "source_event_at", name="uq_market_quotes_source_event"),
+        CheckConstraint("bid_price > 0", name="ck_market_quotes_bid_positive"),
+        CheckConstraint("ask_price > 0", name="ck_market_quotes_ask_positive"),
+        CheckConstraint("last_price > 0", name="ck_market_quotes_last_positive"),
+        CheckConstraint("bid_price <= ask_price", name="ck_market_quotes_spread_valid"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    bid_price: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    ask_price: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    last_price: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    source_event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
