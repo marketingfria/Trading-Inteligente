@@ -6,8 +6,13 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.db.base import Base
-from app.db.models import PaperPositionModel
+from app.db.models import PaperPositionModel, PaperOrderModel, PaperOrderEventModel
 from app.schemas.positions import ClosePaperPositionRequest, OpenPaperPositionRequest
+from app.schemas.orders import CreatePaperOrderRequest, CancelPaperOrderRequest
+from app.services.paper_order_service import (
+    PaperOrderService, PaperOrderIdempotencyConflictError,
+    PaperOrderAlreadyCancelledError, PortfolioMissingForOrderError,
+)
 from app.services.paper_position_service import (
     PaperPositionService, PositionRiskRejectedError, PositionIdempotencyConflictError,
     PositionAlreadyClosedError,
@@ -258,3 +263,106 @@ def test_internal_guard_requires_portfolio():
 
     with pytest.raises(PortfolioMissingForPositionError):
         PaperPositionService().open_position(_open_request("requires-portfolio-key"))
+
+
+
+def _paper_order_request(key: str, order_type: str = "MARKET") -> CreatePaperOrderRequest:
+    return CreatePaperOrderRequest(
+        symbol="BTCUSDT", side="LONG", order_type=order_type,
+        quantity="0.5", stop_price="95",
+        limit_price="100" if order_type == "LIMIT" else None,
+        idempotency_key=key,
+    )
+
+
+def test_paper_order_intent_is_persisted_without_risk_approval_or_exposure_reservation():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    service = PaperOrderService()
+    order = service.create(_paper_order_request("paper-order-create-key"))
+    assert order.status == "AWAITING_PRICE"
+    assert order.risk_decision == "NOT_EVALUATED"
+    assert order.decision == "CREATED"
+    risk = client.post("/api/v1/risk/position-size", json={
+        "side": "LONG", "entry_price": "100", "stop_price": "95",
+    })
+    assert risk.status_code == 200
+    assert Decimal(risk.json()["existing_exposure"]) == Decimal("0")
+    with SessionLocal() as session:
+        persisted = session.query(PaperOrderModel).one()
+        events = session.query(PaperOrderEventModel).all()
+        assert persisted.status == "AWAITING_PRICE"
+        assert len(events) == 1
+        assert events[0].action == "CREATED"
+
+
+def test_paper_order_creation_is_idempotent_and_rejects_changed_payload():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    service = PaperOrderService()
+    request = _paper_order_request("paper-order-idempotency-key")
+    first = service.create(request)
+    second = service.create(request)
+    assert first.order_id == second.order_id
+    assert second.decision == "ALREADY_CREATED"
+    with pytest.raises(PaperOrderIdempotencyConflictError):
+        service.create(CreatePaperOrderRequest(
+            symbol="BTCUSDT", side="LONG", order_type="MARKET",
+            quantity="0.4", stop_price="95",
+            idempotency_key="paper-order-idempotency-key",
+        ))
+
+
+def test_paper_order_cancel_is_idempotent_and_does_not_create_position():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    service = PaperOrderService()
+    order = service.create(_paper_order_request("paper-order-to-cancel"))
+    cancel_request = CancelPaperOrderRequest(idempotency_key="paper-order-cancel-key")
+    cancelled = service.cancel(order.order_id, cancel_request)
+    repeated = service.cancel(order.order_id, cancel_request)
+    assert cancelled.status == "CANCELLED"
+    assert repeated.decision == "ALREADY_CANCELLED"
+    with SessionLocal() as session:
+        assert session.query(PaperPositionModel).count() == 0
+        assert session.query(PaperOrderEventModel).count() == 2
+
+
+def test_paper_order_rejects_second_cancel_key_and_cross_action_key_reuse():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    service = PaperOrderService()
+    order = service.create(_paper_order_request("paper-order-cross-action"))
+    with pytest.raises(PaperOrderIdempotencyConflictError):
+        service.cancel(order.order_id, CancelPaperOrderRequest(
+            idempotency_key="paper-order-cross-action"
+        ))
+    service.cancel(order.order_id, CancelPaperOrderRequest(
+        idempotency_key="first-paper-order-cancel"
+    ))
+    with pytest.raises(PaperOrderAlreadyCancelledError):
+        service.cancel(order.order_id, CancelPaperOrderRequest(
+            idempotency_key="second-paper-order-cancel"
+        ))
+
+
+def test_limit_order_requires_limit_price_and_market_order_rejects_it():
+    with pytest.raises(ValidationError):
+        CreatePaperOrderRequest(
+            symbol="BTCUSDT", side="LONG", order_type="LIMIT",
+            quantity="0.5", stop_price="95",
+            idempotency_key="limit-order-needs-price",
+        )
+    with pytest.raises(ValidationError):
+        CreatePaperOrderRequest(
+            symbol="BTCUSDT", side="LONG", order_type="MARKET",
+            quantity="0.5", stop_price="95", limit_price="100",
+            idempotency_key="market-order-no-limit",
+        )
+    with pytest.raises(ValidationError):
+        CreatePaperOrderRequest(
+            symbol="BTCUSDT", side="LONG", order_type="LIMIT",
+            quantity="0.5", stop_price="101", limit_price="100",
+            idempotency_key="limit-order-bad-stop",
+        )
+
+
+def test_paper_order_service_requires_portfolio():
+    with pytest.raises(PortfolioMissingForOrderError):
+        PaperOrderService().create(_paper_order_request("paper-order-no-portfolio"))
