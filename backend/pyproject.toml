@@ -4,12 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "trading-inteligente-backend"
-version = "0.1.0"
-description = "API inicial de Trading Inteligente; simulación únicamente."
+version = "0.3.0"
+description = "API de Trading Inteligente; paper trading únicamente."
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115,<1.0",
   "uvicorn[standard]>=0.30,<1.0",
+  "SQLAlchemy>=2.0,<3.0",
+  "alembic>=1.13,<2.0",
+  "psycopg[binary]>=3.2,<4.0",
 ]
 
 [project.optional-dependencies]
