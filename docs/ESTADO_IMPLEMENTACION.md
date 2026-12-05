@@ -118,3 +118,42 @@ El cálculo de riesgo tampoco es todavía un control de ejecución: no recibe co
 ### Verificación de la etapa 2
 
 Los archivos y endpoints de cartera y cálculo de riesgo están incorporados en main. Se añadieron pruebas automatizadas para los escenarios principales. La consulta de ejecuciones de GitHub Actions no devolvió una ejecución asociada a los últimos commits, por lo que **la nueva suite todavía no se considera verificada en CI**. La ejecución inicial de CI anterior había fallado por un error de sintaxis ya corregido en el contrato de estado; no se debe confundir esa ejecución con una validación satisfactoria de esta etapa.
+
+
+---
+
+## Etapa 3 — Persistencia de cartera y libro contable
+
+**Alcance incorporado en código:**
+
+- SQLAlchemy 2.x como capa de persistencia.
+- Modelos relacionales para cartera virtual y movimientos del libro contable.
+- Migración inicial Alembic: `0001_portfolio_ledger`.
+- Restricción única para permitir una sola cartera por instancia.
+- Clave de idempotencia única en cada movimiento contable.
+- Creación de cartera y depósito inicial dentro de una transacción.
+- Conexión configurable mediante `DATABASE_URL`.
+- PostgreSQL con driver Psycopg 3 como destino de despliegue.
+- SQLite local como alternativa de desarrollo y base de las pruebas automatizadas.
+- Prueba añadida para comprobar que una nueva instancia del servicio recupera la cartera almacenada.
+
+**Configuración PostgreSQL:**
+
+```bash
+export DATABASE_URL="postgresql+psycopg://usuario:contraseña@localhost:5432/trading_inteligente"
+cd backend
+pip install -e ".[dev]"
+alembic upgrade head
+uvicorn app.main:app --reload
+```
+
+**Límites de esta entrega:**
+
+- La persistencia PostgreSQL está implementada mediante configuración y modelos, pero no se ha conectado a un servidor PostgreSQL real en esta ejecución.
+- Las pruebas locales/CI usan SQLite y no demuestran todavía el comportamiento de concurrencia específico de PostgreSQL.
+- No se han implementado depósitos adicionales, retiros, órdenes, posiciones ni P&L.
+- La API no ejecuta operaciones reales ni simuladas.
+- La migración debe aplicarse explícitamente antes de iniciar una instalación PostgreSQL nueva.
+- No se crean tablas automáticamente al arrancar la API.
+
+**Verificación:** pendiente de la ejecución de GitHub Actions correspondiente a los commits de esta etapa. No declarar esta etapa validada hasta que el workflow termine correctamente.
