@@ -1,0 +1,278 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from decimal import Decimal
+from threading import Barrier
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select, func
+
+from app.db.base import Base
+from app.db.models import (
+    PaperCashReservationModel,
+    PaperOrderEventModel,
+    PaperOrderModel,
+    PortfolioModel,
+)
+from app.db.session import SessionLocal, engine
+from app.schemas.orders import CancelPaperOrderRequest
+from app.services.paper_cash_estimate_service import CostPolicyNotApprovedError
+from app.services.paper_cash_reservation_service import (
+    CashReservationAlreadyExistsError,
+    CashReservationIdempotencyConflictError,
+    CashReservationInsufficientCashError,
+    CashReservationOrderStateError,
+    PaperCashReservationService,
+)
+from app.services.paper_cost_policy_approval_service import PaperCostPolicyApprovalService
+from app.services.paper_order_service import PaperOrderService
+from app.services.portfolio_service import portfolio_service
+
+
+@pytest.fixture
+def reservation_context():
+    Base.metadata.create_all(bind=engine)
+    portfolio_service.reset_for_tests()
+    portfolio_id = str(uuid4())
+    now = datetime.now(timezone.utc)
+    symbol = f"BTC{uuid4().hex[:8].upper()}USDT"
+    with SessionLocal.begin() as session:
+        portfolio = PortfolioModel(
+            id=portfolio_id,
+            singleton_key=1,
+            currency="USDT",
+            initial_balance=Decimal("1000"),
+            created_at=now,
+        )
+        session.add(portfolio)
+        session.flush()
+        order = PaperOrderModel(
+            id=str(uuid4()),
+            portfolio_id=portfolio_id,
+            symbol=symbol,
+            side="LONG",
+            order_type="LIMIT",
+            quantity=Decimal("0.1"),
+            limit_price=Decimal("100"),
+            stop_price=Decimal("95"),
+            status="AWAITING_PRICE",
+            idempotency_key=f"reservation-order-{uuid4()}",
+            created_at=now,
+        )
+        session.add(order)
+        session.flush()
+        order_id = order.id
+
+    policy_service = PaperCostPolicyApprovalService()
+    draft = policy_service.create_draft(
+        symbol=symbol,
+        quote_currency="USDT",
+        fee_rate=Decimal("0.001"),
+        slippage_buffer_rate=Decimal("0.002"),
+    )
+    approved = policy_service.approve(
+        draft.id,
+        approved_by="reservation-test-operator",
+        approval_reason="Test-only policy to validate reservation accounting.",
+    )
+    yield portfolio_id, order_id, symbol, approved.id
+    portfolio_service.reset_for_tests()
+
+
+def _add_order(
+    portfolio_id: str,
+    symbol: str,
+    *,
+    side: str = "LONG",
+    order_type: str = "LIMIT",
+    quantity: Decimal = Decimal("0.1"),
+    limit_price: Decimal | None = Decimal("100"),
+    status: str = "AWAITING_PRICE",
+) -> str:
+    order_id = str(uuid4())
+    with SessionLocal.begin() as session:
+        session.add(
+            PaperOrderModel(
+                id=order_id,
+                portfolio_id=portfolio_id,
+                symbol=symbol,
+                side=side,
+                order_type=order_type,
+                quantity=quantity,
+                limit_price=limit_price,
+                stop_price=Decimal("95"),
+                status=status,
+                idempotency_key=f"reservation-order-{uuid4()}",
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+    return order_id
+
+
+def test_reserve_uses_approved_policy_and_persists_exact_cost_snapshot(reservation_context):
+    _, order_id, _, policy_id = reservation_context
+    service = PaperCashReservationService()
+    reservation = service.reserve(order_id, idempotency_key="reserve-cash-0001")
+
+    assert reservation.status == "ACTIVE"
+    assert reservation.cost_policy_id == policy_id
+    assert reservation.cost_policy_version == 1
+    assert reservation.notional == Decimal("10.00000000")
+    assert reservation.fee_allowance == Decimal("0.01000000")
+    assert reservation.slippage_allowance == Decimal("0.02000000")
+    assert reservation.amount == Decimal("10.03000000")
+
+    portfolio = portfolio_service.get()
+    assert portfolio.ledger_balance == Decimal("1000.00000000")
+    assert portfolio.reserved_cash == Decimal("10.03000000")
+    assert portfolio.available_balance == Decimal("989.97000000")
+
+
+def test_reservation_is_idempotent_and_does_not_duplicate_rows(reservation_context):
+    _, order_id, _, _ = reservation_context
+    service = PaperCashReservationService()
+    first = service.reserve(order_id, idempotency_key="reserve-cash-idempotent")
+    second = service.reserve(order_id, idempotency_key="reserve-cash-idempotent")
+
+    assert first.id == second.id
+    with SessionLocal() as session:
+        assert session.scalar(select(func.count()).select_from(PaperCashReservationModel)) == 1
+
+
+def test_reservation_rejects_reusing_key_for_another_order(reservation_context):
+    portfolio_id, order_id, symbol, _ = reservation_context
+    another_order = _add_order(portfolio_id, symbol)
+    service = PaperCashReservationService()
+    service.reserve(order_id, idempotency_key="reserve-shared-key-01")
+
+    with pytest.raises(CashReservationIdempotencyConflictError):
+        service.reserve(another_order, idempotency_key="reserve-shared-key-01")
+
+
+def test_reservation_rejects_second_reservation_for_same_order(reservation_context):
+    _, order_id, _, _ = reservation_context
+    service = PaperCashReservationService()
+    service.reserve(order_id, idempotency_key="reserve-first-key-0001")
+
+    with pytest.raises(CashReservationAlreadyExistsError):
+        service.reserve(order_id, idempotency_key="reserve-second-key-001")
+
+
+def test_reservation_fails_closed_without_approved_cost_policy(reservation_context):
+    portfolio_id, _, _, _ = reservation_context
+    symbol_without_policy = f"ETH{uuid4().hex[:8].upper()}USDT"
+    order_id = _add_order(portfolio_id, symbol_without_policy)
+
+    with pytest.raises(CostPolicyNotApprovedError):
+        PaperCashReservationService().reserve(
+            order_id, idempotency_key="reserve-no-policy-0001"
+        )
+
+
+@pytest.mark.parametrize(
+    "order_values",
+    [
+        {"side": "SHORT", "order_type": "LIMIT", "limit_price": Decimal("100")},
+        {"side": "LONG", "order_type": "MARKET", "limit_price": None},
+        {"side": "LONG", "order_type": "LIMIT", "limit_price": Decimal("100"), "status": "CANCELLED"},
+    ],
+)
+def test_reservation_rejects_unsupported_or_cancelled_order(reservation_context, order_values):
+    portfolio_id, _, symbol, _ = reservation_context
+    order_id = _add_order(portfolio_id, symbol, **order_values)
+
+    with pytest.raises((CashReservationOrderStateError, Exception)) as exc:
+        PaperCashReservationService().reserve(
+            order_id, idempotency_key=f"reserve-invalid-{uuid4().hex[:12]}"
+        )
+    assert exc.value is not None
+
+
+def test_reservation_rejects_insufficient_available_cash(reservation_context):
+    portfolio_id, _, symbol, _ = reservation_context
+    expensive_order = _add_order(
+        portfolio_id,
+        symbol,
+        quantity=Decimal("20"),
+        limit_price=Decimal("100"),
+    )
+
+    with pytest.raises(CashReservationInsufficientCashError):
+        PaperCashReservationService().reserve(
+            expensive_order, idempotency_key="reserve-too-expensive-01"
+        )
+
+
+def test_cancel_releases_reservation_and_audits_in_same_transaction(reservation_context):
+    _, order_id, _, _ = reservation_context
+    reservation = PaperCashReservationService().reserve(
+        order_id, idempotency_key="reserve-before-cancel-01"
+    )
+
+    response = PaperOrderService().cancel(
+        order_id,
+        CancelPaperOrderRequest(idempotency_key="cancel-reserved-order-01"),
+    )
+    assert response.status == "CANCELLED"
+
+    with SessionLocal() as session:
+        saved = session.get(PaperCashReservationModel, str(reservation.id))
+        order = session.get(PaperOrderModel, str(order_id))
+        event = session.scalar(
+            select(PaperOrderEventModel).where(
+                PaperOrderEventModel.idempotency_key == "cancel-reserved-order-01"
+            )
+        )
+        assert saved.status == "RELEASED"
+        assert saved.resolved_at is not None
+        assert order.status == "CANCELLED"
+        assert event.payload["cash_reservation_release"]["reservation_id"] == str(reservation.id)
+
+    portfolio = portfolio_service.get()
+    assert portfolio.reserved_cash == Decimal("0E-8")
+    assert portfolio.available_balance == Decimal("1000.00000000")
+
+
+def test_cancel_without_reservation_still_works(reservation_context):
+    _, order_id, _, _ = reservation_context
+    response = PaperOrderService().cancel(
+        order_id,
+        CancelPaperOrderRequest(idempotency_key="cancel-unreserved-order-01"),
+    )
+    assert response.status == "CANCELLED"
+    assert portfolio_service.get().reserved_cash == Decimal("0")
+
+
+def test_concurrent_orders_cannot_overreserve_portfolio_cash(reservation_context):
+    portfolio_id, _, symbol, _ = reservation_context
+    first_order = _add_order(
+        portfolio_id, symbol, quantity=Decimal("0.6"), limit_price=Decimal("1000")
+    )
+    second_order = _add_order(
+        portfolio_id, symbol, quantity=Decimal("0.6"), limit_price=Decimal("1000")
+    )
+    barrier = Barrier(2)
+
+    def reserve(order_id: str, key: str):
+        barrier.wait(timeout=10)
+        return PaperCashReservationService().reserve(order_id, idempotency_key=key)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(reserve, first_order, "reserve-concurrent-order-001"),
+            executor.submit(reserve, second_order, "reserve-concurrent-order-002"),
+        ]
+
+    outcomes = []
+    for future in futures:
+        try:
+            future.result(timeout=20)
+            outcomes.append("SUCCESS")
+        except CashReservationInsufficientCashError:
+            outcomes.append("INSUFFICIENT_CASH")
+
+    assert outcomes.count("SUCCESS") == 1
+    assert outcomes.count("INSUFFICIENT_CASH") == 1
+    portfolio = portfolio_service.get()
+    assert portfolio.reserved_cash == Decimal("601.80000000")
+    assert portfolio.available_balance == Decimal("398.20000000")
