@@ -18,10 +18,10 @@ El repositorio contiene una base inicial de backend y motor Python. La API ofrec
 | SQLite | Validación local/CI | Base por defecto cuando no se configura DATABASE_URL. |
 | PostgreSQL | En validación CI | Workflow con servicio PostgreSQL, migración y pruebas de concurrencia. No equivale aún a producción. |
 | Libro contable virtual | Inicial | Capital inicial, depósitos, retiros, idempotencia y conciliación. |
-| Riesgo | Cálculo informativo con exposición persistida | Usa saldo del libro y suma posiciones `OPEN`; no crea posiciones ni autoriza ejecución. CI de esta entrega pendiente. |
+| Riesgo | Cálculo informativo + guard transaccional interno | El endpoint informativo deriva saldo/exposición de DB; el servicio interno revalida y puede crear/cerrar registros paper atómicamente. No hay API pública ni ejecución de órdenes. |
 | Motor Python | Esqueleto | Snapshot inicial detenido; no consume mercado ni genera órdenes. |
 | Datos de mercado | Pendiente | Sin conexión a Binance ni a otro proveedor. |
-| Registro de posiciones paper | Modelo/migración inicial | Tabla `paper_positions` con estados OPEN/CLOSED; aún no existe flujo de alta/cierre desde el motor. |
+| Registro de posiciones paper | Servicio interno inicial | Apertura/cierre transaccional, idempotencia y auditoría; sin endpoints públicos, sin órdenes ni integración con el motor. |
 | Órdenes paper | Pendiente | No existen todavía órdenes simuladas ni ejecución paper. |
 | Android | Pendiente | No se ha creado el proyecto móvil. |
 
@@ -56,8 +56,8 @@ Estado inicial del sistema: `STOPPED`, modo `PAPER`, `live_trading_enabled=false
 - Calcula el tamaño más restrictivo entre presupuesto de pérdida y capacidad nocional restante; redondea la pérdida estimada de forma conservadora.
 - La exposición nocional se obtiene automáticamente sumando `notional_usdt` de posiciones persistidas con estado `OPEN`; las posiciones `CLOSED` quedan excluidas. La API ya no acepta equity ni exposición como parámetros efectivos del cliente.
 - El equity usado es el saldo disponible derivado del libro contable. Es un proxy de efectivo y todavía no incorpora valoración a mercado ni P&L no realizado.
-- La tabla de posiciones existe, pero no hay aún endpoint ni ejecutor paper que registre aperturas/cierres. La prueba siembra registros directamente en PostgreSQL para validar el cálculo.
-- Faltan cotizaciones verificadas, reglas de lote/tick, valoración mark-to-market, validación de costes reales, escritura transaccional de posiciones y conexión del guard al motor.
+- La tabla de posiciones dispone ahora de un servicio interno que abre/cierra registros de forma transaccional. No hay endpoint público ni ejecutor paper. La prueba de concurrencia usa el servicio interno para validar el bloqueo de la cartera.
+- Faltan cotizaciones verificadas, reglas de lote/tick, valoración mark-to-market, validación de costes reales, P&L de cierre, órdenes simuladas y conexión del guard al motor.
 - Los porcentajes siguen siendo provisionales y no constituyen una política de riesgo aprobada definitivamente.
 - No se conectan claves de exchange ni se envían órdenes reales.
 - No se habilita trading real ni custodia de fondos.
@@ -92,10 +92,46 @@ pytest backend/tests engine/tests
 ## Próximos pasos — orden obligatorio
 
 1. Confirmar CI de la migración de posiciones y la exposición derivada desde PostgreSQL.
-2. Implementar un servicio transaccional interno para abrir/cerrar posiciones y serializarlo con la evaluación de riesgo; mantener sin endpoint público hasta completar el guard.
+2. Validar CI PostgreSQL de la migración 0004 y del servicio transaccional de apertura/cierre; mantener el servicio sin endpoint público ni conexión al motor.
 3. Añadir reglas de precisión de precio/cantidad, comisiones reales del mercado y límites por símbolo.
 4. Incorporar datos públicos de mercado en solo lectura y validar calidad/latencia.
 5. Diseñar órdenes simuladas y posiciones solo después de conectar y probar todos los controles de riesgo.
 6. Crear la aplicación Android y conectarla al backend.
 
 **Regla de estado:** no marcar un componente como funcional por estar documentado o tener estructura. Solo se considera verificado cuando el código está integrado y las pruebas correspondientes pasan.
+
+
+## Entrega 10 — guard transaccional interno de posiciones
+
+### Código incorporado
+
+- `backend/app/schemas/positions.py`: contratos internos para apertura, cierre y respuesta.
+- `backend/app/services/paper_position_service.py`: servicio de apertura/cierre.
+- `backend/app/db/models.py`: stop de la posición, claves idempotentes y modelo `PositionAuditModel`.
+- `backend/alembic/versions/0004_position_execution_guard.py`: migración de campos y tabla de auditoría.
+- `backend/tests/test_risk_api.py`: pruebas de apertura, rechazo por exceso de tamaño, idempotencia, cierre, exclusión de exposición y concurrencia.
+
+### Invariantes de apertura
+
+1. Bloquea la fila singleton de cartera.
+2. Lee el saldo del libro y el nocional de posiciones `OPEN` desde la base de datos.
+3. Recalcula el tamaño con el gestor de riesgo central.
+4. Rechaza una cantidad solicitada superior al máximo sugerido.
+5. Inserta posición y auditoría en la misma transacción.
+6. Requiere clave idempotente y no acepta equity ni exposición desde el llamador.
+
+### Invariantes de cierre
+
+- Bloquea la misma fila de cartera.
+- Comprueba que la posición pertenezca a la cartera y esté `OPEN`.
+- Cambia a `CLOSED` y registra auditoría dentro de la misma transacción.
+- No calcula precio de salida, P&L ni acredita efectivo; cierre aquí solo retira la exposición del agregado de posiciones abiertas.
+
+### Límites
+
+- El servicio es interno y no tiene endpoints públicos.
+- No crea órdenes paper ni conecta con el motor.
+- El control solo serializa escritores que usen este servicio y bloqueen la misma fila de cartera. Los futuros componentes no deben insertar directamente en `paper_positions`.
+- Los límites del 1% y 10% siguen siendo provisionales.
+- La verificación de CI de esta entrega queda pendiente hasta comprobar el run de GitHub Actions asociado al último commit.
+
