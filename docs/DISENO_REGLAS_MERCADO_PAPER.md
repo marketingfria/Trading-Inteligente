@@ -2,7 +2,7 @@
 
 ## Estado
 
-Diseño de la Entrega 17B-4. Este documento no crea reglas, no aprueba parámetros de ningún símbolo y no habilita reservas, matching, fills ni ejecución.
+Contrato de diseño e implementación de la Entrega 17B-4. El modelo, la migración de reglas, el servicio de aprobación, el validador Decimal y la integración fail-closed con reservas están implementados en la rama de trabajo. No existen filtros reales cargados ni se habilitan matching, fills o ejecución.
 
 ## Objetivo
 
@@ -80,7 +80,7 @@ Los límites dinámicos o filtros adicionales del proveedor que no estén repres
 
 ## Integración transaccional con reservas
 
-La reserva debe bloquear y comprobar, en una sola transacción:
+**Implementado parcialmente en la rama; sujeto a CI completo.** `PaperCashReservationService.reserve()` bloquea y comprueba, en una sola transacción:
 1. cartera;
 2. orden;
 3. política de costes aprobada;
@@ -94,7 +94,7 @@ Cada reserva nueva debe guardar:
 - `trading_rule_version`;
 - snapshot de tick size, step size, min/max quantity y min notional.
 
-La base debe verificar que el snapshot está completo y que sus valores coinciden con la regla referenciada en el momento de crear la reserva. Los campos del snapshot serán inmutables. La liberación ACTIVE → RELEASED/CONSUMED no puede alterar el snapshot.
+La base verifica que el snapshot está completo y coincide con una regla APPROVED, símbolo y moneda mediante un trigger de inserción en SQLite/PostgreSQL. La FK es RESTRICT. Los campos del snapshot son inmutables. La liberación ACTIVE → RELEASED/CONSUMED no puede alterar el snapshot. La conciliación también compara el snapshot con la regla referenciada.
 
 La cancelación seguirá liberando la reserva y cancelando la orden en la misma transacción. No se cambiará el orden de locks.
 
@@ -132,17 +132,17 @@ Cada rechazo debe dejar la orden y el ledger sin cambios y no crear reserva. La 
 
 ## Secuencia de implementación
 
-1. Añadir modelo y migración versionada de reglas con restricciones e inmutabilidad.
-2. Implementar servicio interno de creación DRAFT, aprobación, consulta y retirada.
-3. Implementar validador Decimal puro y sus pruebas de límites.
-4. Añadir FK y snapshot inmutable de reglas a reservas.
-5. Integrar la validación en `PaperCashReservationService.reserve()`, bloqueando sin regla aprobada.
-6. Extender conciliación y pruebas de cancelación/concurrencia.
-7. Ejecutar CI en SQLite y PostgreSQL 16; corregir cualquier fallo antes de declarar éxito.
-8. Actualizar estado del proyecto y PR. Mantener el PR en draft y sin merge.
+1. Modelo y migración versionada de reglas con restricciones e inmutabilidad: implementado.
+2. Servicio interno de creación DRAFT, aprobación y consulta: implementado.
+3. Validador Decimal y pruebas de límites: implementado.
+4. FK y snapshot inmutable de reglas en reservas: implementado en migración `0013_resv_market_rules`.
+5. Integración fail-closed en `PaperCashReservationService.reserve()`: implementada.
+6. Conciliación, cancelación, pruebas de snapshot y validación de base de datos: implementadas.
+7. CI SQLite/PostgreSQL 16: pendiente de confirmación final para el commit actual.
+8. Actualizar estado y PR; mantener el PR en draft y sin merge.
 
 ## Criterio de salida
 
-La entrega solo se considera completa cuando las reglas aprobadas proceden de una captura verificable, todas las pruebas de ambos motores pasan y cada reserva conserva el snapshot exacto utilizado. Hasta entonces, el servicio de reservas debe fallar de forma cerrada.
+La implementación de software está integrada, pero la entrega solo se considera validada cuando las migraciones y todas las pruebas de ambos motores pasan. No se han importado filtros reales; por tanto, el sistema no dispone de reglas operativas y la reserva falla de forma cerrada para cualquier símbolo sin regla aprobada. Antes de desplegar esta migración deben cancelarse/resolverse las reservas ACTIVE heredadas, ya que no es posible reconstruir sus filtros históricos sin evidencia.
 
 Incluso completada esta entrega, una reserva seguirá siendo únicamente una inmovilización interna de efectivo. No autoriza matching, fills, P&L, liquidación ni ejecución.
