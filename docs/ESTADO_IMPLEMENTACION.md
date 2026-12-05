@@ -2,7 +2,7 @@
 
 **Actualizado:** 4 de diciembre de 2026  
 **Rama:** main  
-**Alcance del repositorio:** fundamentos del backend y motor Python, cartera virtual persistente y cálculo informativo de riesgo.
+**Alcance del repositorio:** fundamentos del backend y motor Python, cartera virtual persistente con depósitos/retiros y cálculo informativo de riesgo.
 
 ## Resumen
 
@@ -21,6 +21,7 @@ El repositorio contiene una base inicial de código Python. La API incorpora car
 | Android | Pendiente | No se ha creado todavía el proyecto móvil. |
 | Datos de mercado | Pendiente | No hay conexión a Binance ni a otro proveedor. |
 | Persistencia | Inicial | SQLAlchemy/Alembic; PostgreSQL se configura mediante `DATABASE_URL`; CI valida migración en SQLite. Falta prueba contra PostgreSQL real. |
+| Libro virtual | Inicial | Depósitos/retiros persistentes, idempotencia y protección contra saldo negativo; sin transferencias reales. |
 
 ## Endpoints disponibles
 
@@ -28,6 +29,8 @@ El repositorio contiene una base inicial de código Python. La API incorpora car
 - GET /api/v1/system/status: devuelve el estado inicial del sistema.
 - POST /api/v1/portfolio: crea la cartera virtual y registra el capital inicial.
 - GET /api/v1/portfolio: consulta cartera y libro contable.
+- POST /api/v1/portfolio/deposits: registra depósitos virtuales idempotentes.
+- POST /api/v1/portfolio/withdrawals: registra retiros virtuales idempotentes y bloquea saldo negativo.
 - POST /api/v1/risk/position-size: cálculo informativo de tamaño; nunca aprueba ejecución.
 
 El estado inicial es deliberadamente conservador:
@@ -70,7 +73,7 @@ pytest backend/tests engine/tests
 
 ## Siguiente etapa
 
-1. Añadir movimientos virtuales idempotentes (depósitos y retiros) y conciliación del saldo.
+1. Ejecutar y revisar CI de esta entrega; añadir conciliación explícita del libro contable.
 2. Probar PostgreSQL real, incluidas concurrencia, migraciones y recuperación.
 3. Ampliar el gestor de riesgo con costes, límites de cartera y exposición agregada.
 4. Conectar datos públicos de mercado en solo lectura y validar su calidad.
@@ -160,3 +163,22 @@ uvicorn app.main:app --reload
 - No se crean tablas automáticamente al arrancar la API.
 
 **Verificación:** GitHub Actions ejecutó correctamente la instalación, la migración Alembic sobre SQLite y la suite de pruebas Python. No equivale a una validación con PostgreSQL real.
+
+
+---
+
+## Etapa 4 — Movimientos de cartera virtual
+
+**Implementado en código:**
+
+- `POST /api/v1/portfolio/deposits` registra depósitos virtuales.
+- `POST /api/v1/portfolio/withdrawals` registra retiros virtuales.
+- Cada movimiento exige una clave de idempotencia única.
+- Repetir exactamente la misma operación devuelve el estado actual sin duplicar el asiento.
+- Reutilizar la misma clave con datos diferentes devuelve HTTP 409.
+- Los depósitos se registran como importes positivos; los retiros, como importes negativos.
+- Se rechazan importes no positivos, importes fuera del rango decimal admitido y retiros superiores al saldo disponible.
+- La actualización del libro se realiza dentro de una transacción SQLAlchemy y bloquea la fila de cartera con `SELECT FOR UPDATE` en bases de datos que lo soportan.
+- Se añadieron pruebas para depósitos, retiros, repetición idempotente, conflictos, saldo insuficiente, cartera inexistente y validación de importes.
+
+**Límites de validación:** esta entrega debe pasar el workflow CI antes de considerarse verificada. Las pruebas SQLite no demuestran todavía bloqueo concurrente ni aislamiento en PostgreSQL. No hay transferencias bancarias, depósitos de exchange ni movimientos de dinero real.
