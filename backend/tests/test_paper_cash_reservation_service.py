@@ -5,7 +5,8 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select, func
+from sqlalchemy import select, func, update
+from sqlalchemy.exc import DBAPIError
 
 from app.db.base import Base
 from app.db.models import (
@@ -302,3 +303,24 @@ def test_concurrent_orders_cannot_overreserve_portfolio_cash(reservation_context
     portfolio = portfolio_service.get()
     assert portfolio.reserved_cash == Decimal("601.80000000")
     assert portfolio.available_balance == Decimal("398.20000000")
+
+
+
+def test_reservation_cost_snapshot_cannot_be_modified(reservation_context):
+    _, order_id, _, _ = reservation_context
+    reservation = PaperCashReservationService().reserve(
+        order_id, idempotency_key="reserve-immutable-snapshot-01"
+    )
+
+    with pytest.raises(DBAPIError):
+        with SessionLocal.begin() as session:
+            session.execute(
+                update(PaperCashReservationModel)
+                .where(PaperCashReservationModel.id == str(reservation.id))
+                .values(amount=Decimal("11"))
+            )
+
+    with SessionLocal() as session:
+        saved = session.get(PaperCashReservationModel, str(reservation.id))
+        assert saved.amount == Decimal("10.03000000")
+        assert saved.status == "ACTIVE"
