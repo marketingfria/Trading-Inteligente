@@ -468,3 +468,18 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - No se han cargado reglas reales ni se han inventado valores. Los fixtures son sintéticos y solo sirven para pruebas.
 - El servicio sigue siendo interno y no está conectado al motor. Una reserva sigue siendo una inmovilización de efectivo, no un fill ni una autorización de ejecución.
 - CI: los runs iniciales #276–#285 detectaron y permitieron corregir el identificador Alembic de 32 caracteres y un fixture que ahora es rechazado correctamente por el trigger de integridad. El run final [#286](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47524252397) terminó **success**: migraciones SQLite y PostgreSQL 16 correctas; **174 pruebas aprobadas**.
+
+
+## Entrega 17B-5 — capturador público de reglas Binance Spot
+
+- Añadido `backend/app/services/binance_spot_rule_capture_service.py`.
+- Captura individual de `exchangeInfo` por símbolo mediante endpoint público, sin claves ni autenticación.
+- Verifica símbolo `TRADING`, quote asset USDT y permiso Spot cuando está presente.
+- Convierte filtros compatibles a Decimal y conserva SHA-256 de la respuesta en la referencia de fuente.
+- Rechaza filtros desconocidos/no soportados, filtros duplicados, respuestas inválidas, precisión superior a ocho decimales y límites no representables.
+- Crea exclusivamente reglas `DRAFT`; nunca aprueba automáticamente.
+- Capturas secuenciales idénticas reutilizan el DRAFT por símbolo y huella.
+- La reserva paper rechaza reglas con más de 24 horas de antigüedad o más de 2 segundos en el futuro.
+- Tests con fixtures JSON e inyección de fetcher; no dependen de red ni representan filtros reales.
+- **Pendiente:** ejecutar CI SQLite/PostgreSQL 16 y corregir cualquier fallo. No se ha hecho una captura en vivo ni se han aprobado filtros reales.
+- **Límite:** los filtros de precio porcentual y cualquier filtro desconocido bloquean la captura hasta que el modelo/validador pueda aplicarlos fielmente.
