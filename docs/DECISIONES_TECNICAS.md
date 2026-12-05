@@ -95,3 +95,8 @@ El cierre no calcula P&L, no incorpora precio de salida y no acredita saldo. El 
 La auditoría es trazabilidad operativa y no es inmutable frente a administradores. La atomicidad entre escritores depende de que todos utilicen el mismo servicio/convención de bloqueo. La migración y pruebas de concurrencia PostgreSQL de esta entrega deben quedar verdes antes de declararla verificada.
 
 Los límites de riesgo de 1% y 10% continúan siendo provisionales; el servicio los aplica como parámetros actuales del prototipo, no como política definitivamente aprobada.
+
+
+### Verificación de la entrega 10
+
+GitHub Actions run #118 terminó `success` para el SHA `46e158230d10933a2b2569ec30fc7e1e80b3756f`. Se validaron migración SQLite, migración PostgreSQL 16 y pruebas completas contra PostgreSQL, incluida la concurrencia del guard. Referencia: https://github.com/marketingfria/Trading-Inteligente/actions/runs/47458331105. Este resultado no es certificación de producción ni habilita ejecución de órdenes.
