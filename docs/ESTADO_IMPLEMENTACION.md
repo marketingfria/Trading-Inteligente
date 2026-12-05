@@ -2,11 +2,11 @@
 
 **Actualizado:** 4 de diciembre de 2026  
 **Rama:** main  
-**Alcance de esta entrega:** fundamentos iniciales del backend y del motor Python.
+**Alcance del repositorio:** fundamentos del backend y motor Python, cartera virtual persistente y cálculo informativo de riesgo.
 
 ## Resumen
 
-El repositorio ha pasado de ser exclusivamente documental a contener una primera base de código Python. Esta entrega no constituye todavía un bot de trading operativo ni una aplicación Android.
+El repositorio contiene una base inicial de código Python. La API incorpora cartera virtual persistente mediante SQLAlchemy/Alembic; no constituye todavía un bot de trading operativo ni una aplicación Android.
 
 ## Componentes creados
 
@@ -20,7 +20,7 @@ El repositorio ha pasado de ser exclusivamente documental a contener una primera
 | GitHub Actions | Configurado | Ejecuta pruebas Python en push y pull request. |
 | Android | Pendiente | No se ha creado todavía el proyecto móvil. |
 | Datos de mercado | Pendiente | No hay conexión a Binance ni a otro proveedor. |
-| Persistencia | Pendiente | PostgreSQL todavía no está conectado. |
+| Persistencia | Inicial | SQLAlchemy/Alembic; PostgreSQL se configura mediante `DATABASE_URL`; CI valida migración en SQLite. Falta prueba contra PostgreSQL real. |
 
 ## Endpoints disponibles
 
@@ -103,7 +103,7 @@ Se añadieron los siguientes elementos al backend:
 
 ### Limitación importante
 
-La cartera actual usa almacenamiento temporal en memoria. Si el backend se reinicia, el saldo y el libro se pierden. Esto es únicamente una base de desarrollo para validar contratos y lógica. Antes de usarla como cartera de simulación real del proyecto, se debe migrar a PostgreSQL con transacciones, restricciones de unicidad, idempotencia y auditoría persistente.
+La cartera se guarda en la base de datos configurada mediante SQLAlchemy. PostgreSQL se selecciona con `DATABASE_URL`; si no se define, se utiliza SQLite local. La migración inicial se aplica con Alembic. La validación CI cubre SQLite, pero todavía no se ha probado contra un servidor PostgreSQL real ni bajo concurrencia.
 
 El cálculo de riesgo tampoco es todavía un control de ejecución: no recibe cotizaciones reales, comisiones, deslizamiento, tamaño mínimo de lote ni restricciones del mercado. No crea órdenes ni permite operar.
 
@@ -156,4 +156,4 @@ uvicorn app.main:app --reload
 - La migración debe aplicarse explícitamente antes de iniciar una instalación PostgreSQL nueva.
 - No se crean tablas automáticamente al arrancar la API.
 
-**Verificación:** pendiente de la ejecución de GitHub Actions correspondiente a los commits de esta etapa. No declarar esta etapa validada hasta que el workflow termine correctamente.
+**Verificación:** GitHub Actions ejecutó correctamente la instalación, la migración Alembic sobre SQLite y la suite de pruebas Python. No equivale a una validación con PostgreSQL real.
