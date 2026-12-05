@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, JSON, Numeric, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -234,9 +234,19 @@ class PaperCostPolicyModel(Base):
             name="ck_paper_cost_policies_status",
         ),
         CheckConstraint(
-            "(status = 'DRAFT' AND approved_at IS NULL) OR "
-            "(status IN ('APPROVED', 'RETIRED') AND approved_at IS NOT NULL)",
-            name="ck_paper_cost_policies_approval_timestamp",
+            "(status = 'DRAFT' AND approved_at IS NULL AND approved_by IS NULL AND approval_reason IS NULL) OR "
+            "(status IN ('APPROVED', 'RETIRED') AND approved_at IS NOT NULL "
+            "AND approved_by IS NOT NULL AND length(trim(approved_by)) > 0 "
+            "AND approval_reason IS NOT NULL AND length(trim(approval_reason)) > 0)",
+            name="ck_paper_cost_policies_approval_audit",
+        ),
+        Index(
+            "uq_paper_cost_policies_one_approved_per_market",
+            "symbol",
+            "quote_currency",
+            unique=True,
+            sqlite_where=text("status = 'APPROVED'"),
+            postgresql_where=text("status = 'APPROVED'"),
         ),
     )
 
@@ -251,6 +261,8 @@ class PaperCostPolicyModel(Base):
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    approval_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
 class PaperCashReservationModel(Base):
