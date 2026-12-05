@@ -145,15 +145,16 @@ def create_app(
 
     @application.get("/api/v1/market-data/health", tags=["Datos de mercado"])
     def market_data_health(request: Request) -> dict:
-        stream = request.app.state.market_feed
-        task = request.app.state.market_feed_task
         enabled_now = request.app.state.market_data_enabled
         symbols_now = request.app.state.market_data_symbols
         if not enabled_now:
-            service = MarketDataHealthService(MarketDataService(session_factory=market_data_session_factory))
-            return service.inspect(
+            # inspect() never queries its source when disabled; avoid constructing
+            # a database-backed service or opening a DB dependency on this path.
+            return MarketDataHealthService(None).inspect(
                 symbols_now, enabled=False, connected=False, feed_active=False
             )
+        stream = request.app.state.market_feed
+        task = request.app.state.market_feed_task
         service = MarketDataHealthService(request.app.state.market_data_service)
         feed_status = stream.status() if stream is not None else None
         return service.inspect(
