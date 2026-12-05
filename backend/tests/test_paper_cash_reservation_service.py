@@ -14,6 +14,7 @@ from app.db.models import (
     PaperCashReservationModel,
     PaperOrderEventModel,
     PaperOrderModel,
+    PaperTradingRuleModel,
     PortfolioModel,
 )
 from app.db.session import SessionLocal, engine
@@ -27,10 +28,13 @@ from app.services.paper_cash_reservation_service import (
     CashReservationIdempotencyConflictError,
     CashReservationInsufficientCashError,
     CashReservationOrderStateError,
+    CashReservationTradingRuleNotApprovedError,
+    CashReservationTradingRuleValidationError,
     PaperCashReservationService,
 )
 from app.services.paper_cost_policy_approval_service import PaperCostPolicyApprovalService
 from app.services.paper_order_service import PaperOrderService
+from app.services.paper_trading_rule_approval_service import PaperTradingRuleApprovalService
 from app.services.portfolio_service import portfolio_service
 
 
@@ -92,7 +96,19 @@ def reservation_context():
         approved_by="reservation-test-operator",
         approval_reason="Test-only policy to validate reservation accounting.",
     )
-    yield portfolio_id, order_id, symbol, approved.id
+    rule_service = PaperTradingRuleApprovalService()
+    rule_draft = rule_service.create_draft(
+        symbol=symbol, quote_currency="USDT", provider="TEST_FIXTURE",
+        source_reference="https://example.invalid/market-rule-fixture",
+        captured_at=now, tick_size=Decimal("0.01"), step_size=Decimal("0.001"),
+        min_quantity=Decimal("0.001"), max_quantity=Decimal("100"),
+        min_notional=Decimal("5"),
+    )
+    approved_rule = rule_service.approve(
+        rule_draft.id, approved_by="reservation-test-operator",
+        approval_reason="Synthetic test-only market filters.",
+    )
+    yield portfolio_id, order_id, symbol, approved.id, approved_rule.id
     portfolio_service.reset_for_tests()
 
 
@@ -127,7 +143,7 @@ def _add_order(
 
 
 def test_reserve_uses_approved_policy_and_persists_exact_cost_snapshot(reservation_context):
-    _, order_id, _, policy_id = reservation_context
+    _, order_id, _, policy_id, rule_id = reservation_context
     service = PaperCashReservationService()
     reservation = service.reserve(order_id, idempotency_key="reserve-cash-0001")
 
@@ -138,6 +154,13 @@ def test_reserve_uses_approved_policy_and_persists_exact_cost_snapshot(reservati
     assert reservation.fee_allowance == Decimal("0.01000000")
     assert reservation.slippage_allowance == Decimal("0.02000000")
     assert reservation.amount == Decimal("10.03000000")
+    assert reservation.trading_rule_id == rule_id
+    assert reservation.trading_rule_version == 1
+    assert reservation.tick_size == Decimal("0.01000000")
+    assert reservation.step_size == Decimal("0.00100000")
+    assert reservation.min_quantity == Decimal("0.00100000")
+    assert reservation.max_quantity == Decimal("100.00000000")
+    assert reservation.min_notional == Decimal("5.00000000")
 
     portfolio = portfolio_service.get()
     assert portfolio.ledger_balance == Decimal("1000.00000000")
@@ -146,7 +169,7 @@ def test_reserve_uses_approved_policy_and_persists_exact_cost_snapshot(reservati
 
 
 def test_reservation_is_idempotent_and_does_not_duplicate_rows(reservation_context):
-    _, order_id, _, _ = reservation_context
+    _, order_id, _, _, _ = reservation_context
     service = PaperCashReservationService()
     first = service.reserve(order_id, idempotency_key="reserve-cash-idempotent")
     second = service.reserve(order_id, idempotency_key="reserve-cash-idempotent")
@@ -157,7 +180,7 @@ def test_reservation_is_idempotent_and_does_not_duplicate_rows(reservation_conte
 
 
 def test_reservation_rejects_reusing_key_for_another_order(reservation_context):
-    portfolio_id, order_id, symbol, _ = reservation_context
+    portfolio_id, order_id, symbol, _, _ = reservation_context
     another_order = _add_order(portfolio_id, symbol)
     service = PaperCashReservationService()
     service.reserve(order_id, idempotency_key="reserve-shared-key-01")
@@ -206,13 +229,61 @@ def test_reservation_fails_closed_without_approved_cost_policy(reservation_conte
 def test_reservation_rejects_unsupported_or_cancelled_order(
     reservation_context, order_values, expected_error
 ):
-    portfolio_id, _, symbol, _ = reservation_context
+    portfolio_id, _, symbol, _, _ = reservation_context
     order_id = _add_order(portfolio_id, symbol, **order_values)
 
     with pytest.raises(expected_error):
         PaperCashReservationService().reserve(
             order_id, idempotency_key=f"reserve-invalid-{uuid4().hex[:12]}"
         )
+
+
+def test_reservation_fails_closed_without_approved_market_rule(reservation_context):
+    portfolio_id, _, _, _, _ = reservation_context
+    symbol = f"NORULE{uuid4().hex[:8].upper()}USDT"
+    order_id = _add_order(portfolio_id, symbol)
+    policy_service = PaperCostPolicyApprovalService()
+    policy_draft = policy_service.create_draft(
+        symbol=symbol, quote_currency="USDT",
+        fee_rate=Decimal("0"), slippage_buffer_rate=Decimal("0"),
+    )
+    policy_service.approve(
+        policy_draft.id, approved_by="test-operator", approval_reason="Cost fixture only"
+    )
+    with pytest.raises(CashReservationTradingRuleNotApprovedError):
+        PaperCashReservationService().reserve(order_id, idempotency_key="reserve-no-market-rule")
+    with SessionLocal() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationModel).where(
+                PaperCashReservationModel.order_id == order_id
+            )
+        ) == 0
+
+
+@pytest.mark.parametrize(
+    ("quantity", "price"),
+    [
+        (Decimal("0.1005"), Decimal("100")),
+        (Decimal("0.1"), Decimal("100.005")),
+        (Decimal("0.0005"), Decimal("100")),
+        (Decimal("0.1"), Decimal("10")),
+    ],
+)
+def test_reservation_rejects_market_rule_violations_without_creating_hold(
+    reservation_context, quantity, price
+):
+    portfolio_id, _, symbol, _, _ = reservation_context
+    order_id = _add_order(portfolio_id, symbol, quantity=quantity, limit_price=price)
+    with pytest.raises(CashReservationTradingRuleValidationError):
+        PaperCashReservationService().reserve(
+            order_id, idempotency_key=f"reserve-invalid-market-{uuid4().hex[:8]}"
+        )
+    with SessionLocal() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationModel).where(
+                PaperCashReservationModel.order_id == order_id
+            )
+        ) == 0
 
 
 def test_reservation_rejects_insufficient_available_cash(reservation_context):
@@ -327,3 +398,5 @@ def test_reservation_cost_snapshot_cannot_be_modified(reservation_context):
         saved = session.get(PaperCashReservationModel, str(reservation.id))
         assert saved.amount == Decimal("10.03000000")
         assert saved.status == "ACTIVE"
+        assert saved.trading_rule_id is not None
+        assert saved.tick_size == Decimal("0.01000000")
