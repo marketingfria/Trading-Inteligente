@@ -1,0 +1,42 @@
+"""Add atomic position guard fields and audit trail.
+
+Revision ID: 0004_position_execution_guard
+Revises: 0003_paper_positions
+"""
+from alembic import op
+import sqlalchemy as sa
+
+revision = "0004_position_execution_guard"
+down_revision = "0003_paper_positions"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.add_column("paper_positions", sa.Column("stop_price", sa.Numeric(24, 8), nullable=True))
+    op.add_column("paper_positions", sa.Column("idempotency_key", sa.String(128), nullable=True))
+    op.add_column("paper_positions", sa.Column("close_idempotency_key", sa.String(128), nullable=True))
+    op.create_unique_constraint("uq_paper_positions_idempotency_key", "paper_positions", ["idempotency_key"])
+    op.create_unique_constraint("uq_paper_positions_close_idempotency_key", "paper_positions", ["close_idempotency_key"])
+    op.create_table(
+        "position_audits",
+        sa.Column("id", sa.String(36), primary_key=True),
+        sa.Column("position_id", sa.String(36), sa.ForeignKey("paper_positions.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("action", sa.String(16), nullable=False),
+        sa.Column("idempotency_key", sa.String(128), nullable=False),
+        sa.Column("payload", sa.JSON(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.UniqueConstraint("idempotency_key", name="uq_position_audits_idempotency_key"),
+        sa.CheckConstraint("action IN ('OPEN', 'CLOSE')", name="ck_position_audits_action"),
+    )
+    op.create_index("ix_position_audits_position_id", "position_audits", ["position_id"])
+
+
+def downgrade() -> None:
+    op.drop_index("ix_position_audits_position_id", table_name="position_audits")
+    op.drop_table("position_audits")
+    op.drop_constraint("uq_paper_positions_close_idempotency_key", "paper_positions", type_="unique")
+    op.drop_constraint("uq_paper_positions_idempotency_key", "paper_positions", type_="unique")
+    op.drop_column("paper_positions", "close_idempotency_key")
+    op.drop_column("paper_positions", "idempotency_key")
+    op.drop_column("paper_positions", "stop_price")
