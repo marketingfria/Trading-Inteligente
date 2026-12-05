@@ -416,3 +416,18 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 
 
 **CI Entrega 17B-1:** GitHub Actions [run #233](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47519713227) terminó **success**. Se validaron migraciones SQLite y PostgreSQL 16 y la suite completa de pruebas contra PostgreSQL. El run #230 falló por longitud del identificador de revisión Alembic; se acortó a `0010_cost_policy_approval` y el run #233 confirmó la corrección.
+
+
+### Entrega 17B-2 — efectivo disponible neto de reservas activas
+
+**Estado: implementado y validado en CI #240. No crea reservas ni habilita fills.**
+
+- `PortfolioResponse` separa `ledger_balance`, `reserved_cash` y `available_balance`.
+- El saldo disponible se calcula como `ledger_balance - active_reserved_cash`; las reservas no son gastos y no crean asientos en el ledger.
+- Los retiros se validan contra el efectivo disponible neto, no contra el saldo bruto del ledger.
+- Lecturas de cartera, conciliación y movimientos bloquean primero la fila de cartera, manteniendo el mismo bloqueo raíz que deberán usar los futuros servicios de reservas.
+- La conciliación informa efectivo reservado y disponible, detecta reservas superiores al saldo contable, moneda incompatible y reservas asociadas a órdenes que no son LIMIT LONG pendientes.
+- Si una reserva activa es incompatible, la consulta de cartera falla de forma cerrada en vez de presentar efectivo libre incorrecto.
+- Se añadieron pruebas de cálculo, retiro rechazado por fondos reservados, retiro permitido dentro del efectivo libre, retiros concurrentes, conciliación y fallo cerrado por moneda incompatible.
+- GitHub Actions [run #240](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47520174933) terminó **success**: migraciones SQLite/PostgreSQL 16 y **133 pruebas** PostgreSQL aprobadas.
+- Esta entrega reconoce reservas que ya existan en base de datos, pero todavía no implementa el servicio que las crea/libera ni guarda la referencia a la política de costes en cada reserva. No hay reservas activas generadas por el sistema.
