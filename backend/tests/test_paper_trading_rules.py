@@ -170,7 +170,9 @@ def test_validator_rejects_market_filter_violations(quantity, price, error):
         symbol=f"FILTER{uuid4().hex[:8].upper()}USDT",
         min_quantity=Decimal("0.100"),
         max_quantity=Decimal("1.000"),
-        min_notional=Decimal("20"),
+        min_notional=(
+            Decimal("20") if error is TradingRuleMinimumNotionalError else Decimal("5")
+        ),
     )
     approved = PaperTradingRuleApprovalService().approve(
         rule.id, approved_by="operator", approval_reason="Fixture only"
