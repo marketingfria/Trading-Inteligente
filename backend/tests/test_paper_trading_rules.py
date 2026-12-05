@@ -14,10 +14,10 @@ from app.services.paper_trading_rule_approval_service import (
     TradingRuleInputError,
 )
 from app.services.paper_trading_rule_validator import (
-    PaperTradingRulePriceTickError,
-    PaperTradingRuleQuantityBoundsError,
-    PaperTradingRuleQuantityStepError,
-    PaperTradingRuleMinimumNotionalError,
+    TradingRulePriceTickError,
+    TradingRuleQuantityBoundsError,
+    TradingRuleQuantityStepError,
+    TradingRuleMinimumNotionalError,
     PaperTradingRuleValidator,
 )
 
@@ -158,11 +158,11 @@ def test_validator_accepts_exact_decimal_boundaries():
 @pytest.mark.parametrize(
     ("quantity", "price", "error"),
     [
-        (Decimal("0.101"), Decimal("100.00"), PaperTradingRuleQuantityStepError),
+        (Decimal("0.101"), Decimal("100.00"), TradingRuleQuantityStepError),
         (Decimal("0.100"), Decimal("100.01"), None),
-        (Decimal("0.050"), Decimal("100.00"), PaperTradingRuleQuantityBoundsError),
-        (Decimal("2.000"), Decimal("100.00"), PaperTradingRuleQuantityBoundsError),
-        (Decimal("0.100"), Decimal("10.00"), PaperTradingRuleMinimumNotionalError),
+        (Decimal("0.050"), Decimal("100.00"), TradingRuleQuantityBoundsError),
+        (Decimal("2.000"), Decimal("100.00"), TradingRuleQuantityBoundsError),
+        (Decimal("0.100"), Decimal("10.00"), TradingRuleMinimumNotionalError),
     ],
 )
 def test_validator_rejects_market_filter_violations(quantity, price, error):
@@ -177,6 +177,6 @@ def test_validator_rejects_market_filter_violations(quantity, price, error):
     )
     order = _order(approved.symbol, quantity=quantity, price=price)
 
-    expected = PaperTradingRulePriceTickError if error is None else error
+    expected = TradingRulePriceTickError if error is None else error
     with pytest.raises(expected):
         PaperTradingRuleValidator().validate(order, approved)
