@@ -72,4 +72,6 @@ La documentación define lo que se quiere construir. No demuestra que la aplicac
 - Estos porcentajes son límites provisionales, no parámetros de estrategia validados ni configuración definitiva del usuario. Antes de habilitar órdenes simuladas deben aprobarse como política, integrarse con posiciones persistidas y probarse con costes y límites de mercado.
 - La cartera virtual usa SQLAlchemy/Alembic. GitHub Actions ha validado migración y pruebas sobre PostgreSQL 16, incluidas pruebas de retiros simultáneos y depósitos con idempotencia concurrente (runs #59 y #61). Esto no equivale a una certificación de producción ni a pruebas de recuperación ante fallos.
 - El endpoint de dimensionamiento sigue siendo informativo y siempre devuelve `approved_for_simulation=false`; no equivale a un gestor de riesgo conectado al motor.
+- Las evaluaciones se guardan en `risk_assessments` con solicitud, resultado, decisión `INFORMATIONAL_ONLY` y fecha, y se consultan mediante `GET /api/v1/risk/assessments`. Es una auditoría básica de trazabilidad, no inmutable ni protegida frente a cambios administrativos.
+- La migración `0002_risk_assessments` incorpora esta tabla. La prueba automatizada de persistencia e historial debe superar CI PostgreSQL antes de considerar cerrada esta entrega.
 
