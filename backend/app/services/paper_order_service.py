@@ -1,0 +1,138 @@
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.db.models import PaperOrderEventModel, PaperOrderModel, PortfolioModel
+from app.db.session import SessionLocal
+from app.schemas.orders import (
+    CancelPaperOrderRequest, CreatePaperOrderRequest, PaperOrderResponse,
+)
+
+
+class PortfolioMissingForOrderError(Exception):
+    pass
+
+
+class PaperOrderNotFoundError(Exception):
+    pass
+
+
+class PaperOrderAlreadyCancelledError(Exception):
+    pass
+
+
+class PaperOrderIdempotencyConflictError(Exception):
+    pass
+
+
+class PaperOrderService:
+    """Stores order intents only; it never evaluates, reserves, fills, or routes orders."""
+
+    def __init__(self, session_factory: sessionmaker[Session] = SessionLocal) -> None:
+        self._session_factory = session_factory
+
+    def create(self, request: CreatePaperOrderRequest) -> PaperOrderResponse:
+        try:
+            with self._session_factory.begin() as session:
+                portfolio = self._locked_portfolio(session)
+                prior_event = session.scalar(select(PaperOrderEventModel).where(
+                    PaperOrderEventModel.idempotency_key == request.idempotency_key
+                ))
+                existing = session.scalar(select(PaperOrderModel).where(
+                    PaperOrderModel.idempotency_key == request.idempotency_key
+                ))
+                if existing is not None:
+                    if (
+                        prior_event is None or prior_event.action != "CREATED"
+                        or prior_event.payload.get("request") != request.model_dump(mode="json")
+                    ):
+                        raise PaperOrderIdempotencyConflictError
+                    decision = (
+                        "ALREADY_CREATED" if existing.status == "AWAITING_PRICE"
+                        else "ALREADY_CANCELLED"
+                    )
+                    return self._response(existing, decision)
+                if prior_event is not None:
+                    raise PaperOrderIdempotencyConflictError
+
+                order = PaperOrderModel(
+                    id=str(uuid4()), portfolio_id=portfolio.id,
+                    symbol=request.symbol, side=request.side,
+                    order_type=request.order_type, quantity=request.quantity,
+                    limit_price=request.limit_price, stop_price=request.stop_price,
+                    status="AWAITING_PRICE", idempotency_key=request.idempotency_key,
+                    created_at=datetime.now(timezone.utc),
+                )
+                session.add(order)
+                session.flush()
+                session.add(PaperOrderEventModel(
+                    id=str(uuid4()), order_id=order.id, action="CREATED",
+                    idempotency_key=request.idempotency_key,
+                    payload={
+                        "request": request.model_dump(mode="json"),
+                        "risk_decision": "NOT_EVALUATED",
+                        "reserved_exposure": "0",
+                    },
+                    created_at=order.created_at,
+                ))
+                session.flush()
+                return self._response(order, "CREATED")
+        except IntegrityError as exc:
+            raise PaperOrderIdempotencyConflictError from exc
+
+    def cancel(
+        self, order_id: UUID, request: CancelPaperOrderRequest
+    ) -> PaperOrderResponse:
+        with self._session_factory.begin() as session:
+            portfolio = self._locked_portfolio(session)
+            order = session.scalar(select(PaperOrderModel).where(
+                PaperOrderModel.id == str(order_id),
+                PaperOrderModel.portfolio_id == portfolio.id,
+            ).with_for_update())
+            if order is None:
+                raise PaperOrderNotFoundError
+            prior_event = session.scalar(select(PaperOrderEventModel).where(
+                PaperOrderEventModel.idempotency_key == request.idempotency_key
+            ))
+            if prior_event is not None:
+                if prior_event.action != "CANCELLED" or prior_event.order_id != order.id:
+                    raise PaperOrderIdempotencyConflictError
+                return self._response(order, "ALREADY_CANCELLED")
+            if order.status != "AWAITING_PRICE":
+                raise PaperOrderAlreadyCancelledError
+            now = datetime.now(timezone.utc)
+            order.status = "CANCELLED"
+            order.cancelled_at = now
+            session.add(PaperOrderEventModel(
+                id=str(uuid4()), order_id=order.id, action="CANCELLED",
+                idempotency_key=request.idempotency_key,
+                payload={"cancelled_at": now.isoformat()},
+                created_at=now,
+            ))
+            session.flush()
+            return self._response(order, "CANCELLED")
+
+    def _locked_portfolio(self, session: Session) -> PortfolioModel:
+        portfolio = session.scalar(select(PortfolioModel).where(
+            PortfolioModel.singleton_key == 1
+        ).with_for_update())
+        if portfolio is None:
+            raise PortfolioMissingForOrderError
+        return portfolio
+
+    @staticmethod
+    def _response(order: PaperOrderModel, decision: str) -> PaperOrderResponse:
+        return PaperOrderResponse(
+            order_id=UUID(order.id), symbol=order.symbol, side=order.side,
+            order_type=order.order_type, quantity=order.quantity,
+            limit_price=order.limit_price, stop_price=order.stop_price,
+            status=order.status, risk_decision="NOT_EVALUATED",
+            created_at=order.created_at, cancelled_at=order.cancelled_at,
+            decision=decision,
+        )
+
+
+paper_order_service = PaperOrderService()
