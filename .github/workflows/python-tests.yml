@@ -9,6 +9,20 @@ on:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: trading_inteligente
+          POSTGRES_USER: trading
+          POSTGRES_PASSWORD: trading_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U trading -d trading_inteligente"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -25,5 +39,12 @@ jobs:
         env:
           DATABASE_URL: sqlite:///./ci_migrations.db
         run: alembic upgrade head
-      - name: Run tests
+      - name: Validate PostgreSQL migration
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://trading:trading_test_password@localhost:5432/trading_inteligente
+        run: alembic upgrade head
+      - name: Run tests against PostgreSQL
+        env:
+          DATABASE_URL: postgresql+psycopg://trading:trading_test_password@localhost:5432/trading_inteligente
         run: pytest backend/tests engine/tests
