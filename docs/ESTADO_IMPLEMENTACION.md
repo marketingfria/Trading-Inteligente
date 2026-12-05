@@ -7,7 +7,7 @@
 
 ## Resumen ejecutivo
 
-El repositorio contiene una base inicial de backend y motor Python. La API ofrece estado del sistema, cartera virtual persistente, depósitos/retiros virtuales, conciliación contable y cálculo informativo de tamaño de posición. Todavía no existe un bot operativo, conexión a mercado, ejecución simulada de órdenes ni aplicación Android.
+El repositorio contiene una base inicial de backend y motor Python. La API ofrece estado del sistema, cartera virtual persistente, depósitos/retiros virtuales, conciliación contable y cálculo informativo de tamaño de posición. Existen servicios internos para proteger aperturas/cierres de posiciones y registrar intenciones de órdenes paper, pero todavía no hay bot operativo, conexión a mercado, ejecución simulada ni aplicación Android.
 
 ## Componentes y estado real
 
@@ -22,7 +22,7 @@ El repositorio contiene una base inicial de backend y motor Python. La API ofrec
 | Motor Python | Esqueleto | Snapshot inicial detenido; no consume mercado ni genera órdenes. |
 | Datos de mercado | Pendiente | Sin conexión a Binance ni a otro proveedor. |
 | Registro de posiciones paper | Servicio interno inicial | Apertura/cierre transaccional, idempotencia y auditoría; sin endpoints públicos, sin órdenes ni integración con el motor. |
-| Órdenes paper | Pendiente | No existen todavía órdenes simuladas ni ejecución paper. |
+| Órdenes paper | Intenciones internas iniciales | Registra MARKET/LIMIT como `AWAITING_PRICE` y permite cancelación local; no evalúa riesgo, no reserva exposición ni ejecuta/fill. |
 | Android | Pendiente | No se ha creado el proyecto móvil. |
 
 ## Endpoints disponibles
@@ -52,12 +52,12 @@ Estado inicial del sistema: `STOPPED`, modo `PAPER`, `live_trading_enabled=false
 ## Riesgo y seguridad
 
 - El cálculo utiliza límites provisionales: 1% del equity para pérdida estimada hasta stop más costes y 10% del equity como exposición nocional agregada máxima.
-- Acepta estimaciones de comisión, spread y deslizamiento de ida y vuelta en puntos básicos, más la exposición ya utilizada suministrada por el llamador.
+- Acepta estimaciones de comisión, spread y deslizamiento de ida y vuelta en puntos básicos. El endpoint obtiene equity y exposición desde PostgreSQL/SQLite, no desde valores efectivos enviados por el cliente.
 - Calcula el tamaño más restrictivo entre presupuesto de pérdida y capacidad nocional restante; redondea la pérdida estimada de forma conservadora.
 - La exposición nocional se obtiene automáticamente sumando `notional_usdt` de posiciones persistidas con estado `OPEN`; las posiciones `CLOSED` quedan excluidas. La API ya no acepta equity ni exposición como parámetros efectivos del cliente.
 - El equity usado es el saldo disponible derivado del libro contable. Es un proxy de efectivo y todavía no incorpora valoración a mercado ni P&L no realizado.
-- La tabla de posiciones dispone ahora de un servicio interno que abre/cierra registros de forma transaccional. No hay endpoint público ni ejecutor paper. La prueba de concurrencia usa el servicio interno para validar el bloqueo de la cartera.
-- Faltan cotizaciones verificadas, reglas de lote/tick, valoración mark-to-market, validación de costes reales, P&L de cierre, órdenes simuladas y conexión del guard al motor.
+- `PaperPositionService` abre/cierra registros internamente, bloqueando la cartera, revalidando riesgo y registrando auditoría en una transacción. No hay endpoint público ni integración con el motor.
+- `PaperOrderService` registra intenciones MARKET/LIMIT `AWAITING_PRICE` y cancelaciones locales, pero no evalúa riesgo ni crea posiciones. Faltan cotizaciones verificadas, reglas de lote/tick, valoración mark-to-market, costes reales, P&L de cierre, matching/fills y conexión del guard al motor.
 - Los porcentajes siguen siendo provisionales y no constituyen una política de riesgo aprobada definitivamente.
 - No se conectan claves de exchange ni se envían órdenes reales.
 - No se habilita trading real ni custodia de fondos.
@@ -92,7 +92,7 @@ pytest backend/tests engine/tests
 ## Próximos pasos — orden obligatorio
 
 1. Confirmar CI de la migración de posiciones y la exposición derivada desde PostgreSQL.
-2. Validar CI PostgreSQL de la migración 0004 y del servicio transaccional de apertura/cierre; mantener el servicio sin endpoint público ni conexión al motor.
+2. Validar CI PostgreSQL de la migración 0005 y del ciclo de vida de intenciones paper; mantenerlo sin endpoint público, matching ni conexión al motor.
 3. Añadir reglas de precisión de precio/cantidad, comisiones reales del mercado y límites por símbolo.
 4. Incorporar datos públicos de mercado en solo lectura y validar calidad/latencia.
 5. Diseñar órdenes simuladas y posiciones solo después de conectar y probar todos los controles de riesgo.
@@ -145,3 +145,27 @@ pytest backend/tests engine/tests
 - Las pruebas incluyen apertura permitida, rechazo por exceso del tamaño, idempotencia, cierre, actualización de exposición, reutilización conflictiva de claves, cartera inexistente y dos aperturas concurrentes que no pueden consumir conjuntamente más del límite.
 
 Esto valida el comportamiento automatizado del servicio interno en el entorno CI. No es despliegue productivo, no verifica un exchange ni habilita órdenes paper o reales.
+
+
+## Entrega 11 — intenciones de órdenes paper
+
+### Componentes añadidos
+
+- `backend/app/schemas/orders.py`: contratos para crear y cancelar una intención de orden.
+- `backend/app/services/paper_order_service.py`: servicio interno para registrar y cancelar intenciones.
+- `backend/app/db/models.py`: modelos `PaperOrderModel` y `PaperOrderEventModel`.
+- `backend/alembic/versions/0005_paper_order_intents.py`: migración de órdenes y eventos.
+- `backend/tests/test_risk_api.py`: pruebas de idempotencia, validación MARKET/LIMIT, cancelación, no reserva de exposición y cartera inexistente.
+
+### Semántica actual
+
+- Crear MARKET/LIMIT registra `AWAITING_PRICE`.
+- Cada creación queda auditada como `CREATED`.
+- Cancelar cambia a `CANCELLED` y registra evento.
+- `risk_decision` se devuelve como `NOT_EVALUATED`.
+- Las intenciones no consumen exposición, no crean posiciones y no se envían a ningún exchange.
+- Los servicios no están expuestos por HTTP.
+
+### Lo que falta antes de simular ejecuciones
+
+Feed de precios fiable, normalización y validación de cotizaciones, reglas tick/lot, evaluación de riesgo al precio de ejecución, reserva de exposición, matching de órdenes limit, modelo de fills parciales, costes y reconciliación de posición. El siguiente paso no debe generar fills ficticios con precios manuales no verificados.
