@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from threading import Barrier
 from uuid import uuid4
@@ -29,6 +29,7 @@ from app.services.paper_cash_reservation_service import (
     CashReservationInsufficientCashError,
     CashReservationOrderStateError,
     CashReservationTradingRuleNotApprovedError,
+    CashReservationTradingRuleStaleError,
     CashReservationTradingRuleValidationError,
     PaperCashReservationService,
 )
@@ -285,6 +286,13 @@ def test_reservation_rejects_market_rule_violations_without_creating_hold(
                 PaperCashReservationModel.order_id == order_id
             )
         ) == 0
+
+
+def test_reservation_rejects_stale_approved_market_rule(reservation_context):
+    _, order_id, _, _, _ = reservation_context
+    service = PaperCashReservationService(max_rule_age=timedelta(microseconds=1))
+    with pytest.raises(CashReservationTradingRuleStaleError):
+        service.reserve(order_id, idempotency_key="reserve-stale-market-rule")
 
 
 def test_reservation_rejects_insufficient_available_cash(reservation_context):
