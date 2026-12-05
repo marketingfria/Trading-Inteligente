@@ -313,10 +313,14 @@ class PortfolioService:
                     )
 
             reservation_rows = session.execute(
-                select(PaperCashReservationModel, PaperOrderModel)
+                select(PaperCashReservationModel, PaperOrderModel, PaperCostPolicyModel)
                 .join(
                     PaperOrderModel,
                     PaperOrderModel.id == PaperCashReservationModel.order_id,
+                )
+                .outerjoin(
+                    PaperCostPolicyModel,
+                    PaperCostPolicyModel.id == PaperCashReservationModel.cost_policy_id,
                 )
                 .where(
                     PaperCashReservationModel.portfolio_id == portfolio.id,
@@ -324,7 +328,7 @@ class PortfolioService:
                 )
             ).all()
             active_reserved_cash = Decimal("0")
-            for reservation, order in reservation_rows:
+            for reservation, order, policy in reservation_rows:
                 active_reserved_cash += reservation.amount
                 if reservation.currency != portfolio.currency:
                     issues.append(
@@ -343,6 +347,23 @@ class PortfolioService:
                         ReconciliationIssue(
                             code="INVALID_ACTIVE_RESERVATION",
                             description=f"La reserva {reservation.id} no corresponde a una orden LIMIT LONG pendiente de la cartera.",
+                        )
+                    )
+                if (
+                    policy is None
+                    or policy.version != reservation.cost_policy_version
+                    or policy.symbol != order.symbol
+                    or policy.quote_currency != reservation.currency
+                    or policy.status not in {"APPROVED", "RETIRED"}
+                    or reservation.notional is None
+                    or reservation.fee_allowance is None
+                    or reservation.slippage_allowance is None
+                    or reservation.amount != reservation.notional + reservation.fee_allowance + reservation.slippage_allowance
+                ):
+                    issues.append(
+                        ReconciliationIssue(
+                            code="RESERVATION_POLICY_MISMATCH",
+                            description=f"La reserva {reservation.id} no conserva una referencia coherente a su política de costes.",
                         )
                     )
 
