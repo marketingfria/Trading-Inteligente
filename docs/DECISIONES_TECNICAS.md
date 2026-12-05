@@ -69,13 +69,13 @@ La documentación define lo que se quiere construir. No demuestra que la aplicac
 - La cartera de demostración se crea por defecto con **1000 USDT**, pero el importe inicial se puede indicar al crearla. Es un valor de arranque del prototipo, no un capital recomendado ni una previsión de resultados.
 - El cálculo de riesgo estima un presupuesto máximo provisional del **1% del equity** para pérdida hasta stop más costes estimados de ida y vuelta. Limita la exposición nocional agregada provisional al **10% del equity**, descontando el nocional de posiciones `OPEN` persistidas. No permite apalancamiento.
 - La petición admite estimaciones separadas de comisiones, spread y deslizamiento en puntos básicos de ida y vuelta. El backend obtiene equity desde el saldo disponible del libro y exposición desde la suma de `notional_usdt` en `paper_positions` con estado `OPEN`. Los campos de equity/exposición no son controlables por el cliente.
-- El saldo disponible del libro se usa como proxy de equity; no incorpora todavía valoración a mercado ni P&L no realizado. La tabla de posiciones no tiene aún un servicio de apertura/cierre conectado al motor.
+- El saldo disponible del libro se usa como proxy de equity; no incorpora todavía valoración a mercado ni P&L no realizado. El servicio interno `PaperPositionService` abre/cierra registros de posición con guard transaccional, pero aún no está conectado al motor.
 - Estos porcentajes son límites provisionales, no parámetros de estrategia validados ni configuración definitiva del usuario. Antes de habilitar órdenes simuladas deben aprobarse como política, integrarse con posiciones persistidas y probarse con costes y límites de mercado.
 - La cartera virtual usa SQLAlchemy/Alembic. GitHub Actions ha validado migración y pruebas sobre PostgreSQL 16, incluidas pruebas de retiros simultáneos y depósitos con idempotencia concurrente (runs #59 y #61). Esto no equivale a una certificación de producción ni a pruebas de recuperación ante fallos.
-- El endpoint de dimensionamiento sigue siendo informativo y siempre devuelve `approved_for_simulation=false`; no equivale a un gestor de riesgo conectado al motor.
+- El endpoint de dimensionamiento sigue siendo informativo y siempre devuelve `approved_for_simulation=false`. El servicio interno de apertura de posición revalida el riesgo transaccionalmente, pero todavía no está conectado al motor ni a órdenes.
 - Las evaluaciones se guardan en `risk_assessments` con solicitud, resultado, decisión `INFORMATIONAL_ONLY` y fecha, y se consultan mediante `GET /api/v1/risk/assessments`. Es una auditoría básica de trazabilidad, no inmutable ni protegida frente a cambios administrativos.
 - La migración `0002_risk_assessments` incorpora la auditoría. La migración `0003_paper_positions` crea el registro persistente de posiciones con restricciones de lado, estado, cantidad, precio y nocional.
-- El endpoint de riesgo calcula exposición consultando posiciones abiertas en DB y guarda en la auditoría los valores efectivos usados. Aun así, sigue siendo informativo: sin escritor de posiciones y sin una transacción de ejecución que revalide y abra la posición de forma atómica, no debe habilitarse ninguna orden paper.
+- El endpoint de riesgo calcula exposición consultando posiciones abiertas en DB y guarda en la auditoría los valores efectivos usados. El endpoint informativo no es una autorización de ejecución. El servicio interno `PaperPositionService` revalida y abre/cierra posiciones de forma atómica, pero no existe aún flujo de fill ni integración con órdenes paper.
 
 
 
@@ -100,3 +100,14 @@ Los límites de riesgo de 1% y 10% continúan siendo provisionales; el servicio 
 ### Verificación de la entrega 10
 
 GitHub Actions run #118 terminó `success` para el SHA `46e158230d10933a2b2569ec30fc7e1e80b3756f`. Se validaron migración SQLite, migración PostgreSQL 16 y pruebas completas contra PostgreSQL, incluida la concurrencia del guard. Referencia: https://github.com/marketingfria/Trading-Inteligente/actions/runs/47458331105. Este resultado no es certificación de producción ni habilita ejecución de órdenes.
+
+
+## 9. Intenciones de órdenes paper
+
+La entrega 11 añade `PaperOrderService` y la migración `0005_paper_order_intents`. MARKET/LIMIT se registran como intenciones locales `AWAITING_PRICE`; las cancelaciones locales pasan a `CANCELLED`. La creación y cancelación son idempotentes y generan eventos auditables.
+
+La intención no es una orden ejecutable: `risk_decision=NOT_EVALUATED`, no reserva exposición, no crea una posición y no se envía a un exchange. No hay endpoints públicos ni conexión a un feed. El servicio solo conserva el propósito del usuario hasta que exista precio verificable y se pueda revalidar el guard al ejecutar.
+
+Antes de cualquier fill deben existir: fuente de mercado validada, reglas tick/lot, evaluación de riesgo al precio de ejecución, reserva de exposición transaccional, matching limit, fills parciales, costes y reconciliación de posición. No simular ejecuciones usando precios inventados ni marcar `AWAITING_PRICE` como autorizada.
+
+La migración 0005 y las pruebas del ciclo de vida deben quedar verdes en SQLite y PostgreSQL 16 en CI antes de declarar verificada esta entrega.
