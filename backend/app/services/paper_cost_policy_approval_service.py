@@ -155,6 +155,9 @@ class PaperCostPolicyApprovalService:
                 # partial unique index remains the final concurrency guard.
                 for previous in current_approved:
                     previous.status = "RETIRED"
+                # Flush retirement first so the partial unique index is released
+                # before the new row transitions into APPROVED.
+                session.flush()
 
                 target.status = "APPROVED"
                 target.approved_at = approved_at
