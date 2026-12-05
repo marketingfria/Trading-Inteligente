@@ -204,3 +204,27 @@ def test_concurrent_withdrawals_cannot_overdraw_postgresql():
     portfolio = PortfolioService().get()
     assert portfolio.available_balance == Decimal("0.00")
     assert len(portfolio.ledger) == 2
+
+
+
+def test_concurrent_duplicate_deposits_are_recorded_once_postgresql():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    barrier = Barrier(2)
+    request = LedgerMovementRequest(
+        amount=Decimal("125"),
+        idempotency_key="concurrent-deposit-same-key",
+        description="Depósito concurrente idempotente",
+    )
+
+    def deposit():
+        barrier.wait(timeout=10)
+        return PortfolioService().deposit(request)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(deposit), executor.submit(deposit)]
+        results = [future.result(timeout=20) for future in futures]
+
+    assert all(result.available_balance == Decimal("1125.00") for result in results)
+    portfolio = PortfolioService().get()
+    assert portfolio.available_balance == Decimal("1125.00")
+    assert len(portfolio.ledger) == 2
