@@ -62,3 +62,13 @@ La documentación define lo que se quiere construir. No demuestra que la aplicac
 3. Aprobar explícitamente el cambio.
 4. Actualizar este registro y todos los documentos afectados en un mismo conjunto de commits.
 5. Añadir pruebas o criterios de aceptación cuando el cambio afecte al comportamiento del sistema.
+
+
+## 7. Parámetros iniciales de la cartera y del cálculo de riesgo
+
+- La cartera de demostración se crea por defecto con **1000 USDT**, pero el importe inicial se puede indicar al crearla. Es un valor de arranque del prototipo, no un capital recomendado ni una previsión de resultados.
+- El prototipo calcula un presupuesto de riesgo máximo del **1% del equity** hasta el stop y limita el nocional estimado de una posición al **10% del equity**. No permite apalancamiento.
+- Estos porcentajes son límites conservadores provisionales del primer prototipo, no parámetros de estrategia validados ni configuración definitiva del usuario. Antes de habilitar simulación de órdenes deberán ser configurables, probados con costes y exposición agregada, y aprobados como política de riesgo.
+- La cartera implementada actualmente reside en memoria del proceso. No es persistente y se reinicia al reiniciar el backend. PostgreSQL sigue siendo el destino obligatorio antes de usarla como libro de simulación confiable.
+- El endpoint de dimensionamiento es informativo y nunca aprueba ejecución. No equivale a un gestor de riesgo conectado al motor.
+
