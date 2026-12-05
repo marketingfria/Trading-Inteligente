@@ -146,3 +146,26 @@ Cada rechazo debe dejar la orden y el ledger sin cambios y no crear reserva. La 
 La implementación de software está integrada, pero la entrega solo se considera validada cuando las migraciones y todas las pruebas de ambos motores pasan. No se han importado filtros reales; por tanto, el sistema no dispone de reglas operativas y la reserva falla de forma cerrada para cualquier símbolo sin regla aprobada. Antes de desplegar esta migración deben cancelarse/resolverse las reservas ACTIVE heredadas, ya que no es posible reconstruir sus filtros históricos sin evidencia.
 
 Incluso completada esta entrega, una reserva seguirá siendo únicamente una inmovilización interna de efectivo. No autoriza matching, fills, P&L, liquidación ni ejecución.
+
+
+## Entrega 17B-5 — captura pública verificable de Binance Spot
+
+**Implementación incorporada; pendiente de CI.**
+
+- Nuevo `BinanceSpotRuleCaptureService`: consulta individual de `GET https://api.binance.com/api/v3/exchangeInfo?symbol=...` mediante HTTP público, sin claves ni autenticación.
+- Límite de respuesta de 2 MiB y timeout de 10 segundos; la respuesta se decodifica como UTF-8/JSON y se calcula SHA-256 sobre los bytes recibidos.
+- Solo acepta símbolos `TRADING`, cotizados en USDT y con permiso Spot cuando Binance informa permisos.
+- Extrae `PRICE_FILTER.tickSize`, `LOT_SIZE.stepSize/minQty/maxQty` y `MIN_NOTIONAL.minNotional` o `NOTIONAL.minNotional`. Si ambos filtros de notional existen, conserva el mayor mínimo.
+- Convierte valores directamente a `Decimal`; rechaza valores no finitos, inválidos o con más de ocho decimales.
+- Rechaza filtros duplicados, desconocidos o no representables por el validador actual, incluidos límites de precio porcentuales y `NOTIONAL.maxNotional` positivo. No ignora silenciosamente restricciones que el motor no puede aplicar.
+- La referencia de origen guarda el endpoint, símbolo y SHA-256. La captura repetida del mismo contenido reutiliza el mismo DRAFT en ejecuciones secuenciales.
+- Las reglas capturadas nacen siempre `DRAFT`; la captura no llama a `approve()`, no activa reglas y no cambia órdenes.
+- Las reservas ahora rechazan reglas capturadas hace más de 24 horas o con timestamp más de 2 segundos en el futuro. La ventana de 24 horas es un límite técnico conservador inicial, configurable en el servicio; debe revisarse antes de cualquier uso operativo.
+
+### Validación y límites pendientes
+
+- CI usa fixtures JSON congelados e inyección de fetcher; no necesita red ni llama a Binance.
+- No se ha ejecutado una captura en vivo. No hay filtros reales aprobados y la conectividad pública del endpoint no queda verificada por estas pruebas.
+- La implementación bloquea filtros que el modelo paper no puede representar; por tanto, un símbolo con restricciones adicionales no podrá capturarse hasta ampliar el modelo y el validador.
+- La idempotencia cubre capturas secuenciales del mismo hash; la carrera de dos capturas simultáneas aún requiere una restricción única de base de datos si se habilita captura concurrente.
+- No se incorpora aprobación automática, endpoint HTTP, integración con motor, matching, fills, P&L ni trading real.
