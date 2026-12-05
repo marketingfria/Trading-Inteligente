@@ -57,7 +57,7 @@ class RiskAssessmentModel(Base):
 
 
 class PaperPositionModel(Base):
-    """Persisted paper position record; writes are reserved for the future execution service."""
+    """Persisted paper position record; new writes must pass through PaperPositionService."""
 
     __tablename__ = "paper_positions"
     __table_args__ = (
