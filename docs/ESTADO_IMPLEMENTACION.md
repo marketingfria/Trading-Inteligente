@@ -246,3 +246,33 @@ GitHub Actions run #154 (`47461298810`) terminó `success` para la versión base
 ### Verificación
 
 Los commits de código de esta entrega son `e392daf2298e72628caea788fede959e3c22f7df` y `cffbb3ac79c5bcb1a10d87a489a53644b3e96bc8`. GitHub Actions run #168 (`47467592204`) terminó **success** para el SHA `cffbb3ac79c5bcb1a10d87a489a53644b3e96bc8`. Se confirmaron instalación, migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL. La entrega 14 queda **verificada en CI**. Las pruebas usan un conector falso: no se ha probado conectividad real con Binance ni recepción de precios en vivo. El run valida el código de la entrega y no habilita ejecución de órdenes.
+
+
+## Entrega 15 — supervisión de calidad y frescura de cotizaciones (en validación CI)
+
+### Código añadido
+- `backend/app/services/market_data_health_service.py`: diagnóstico por símbolo a partir de cotizaciones persistidas y validadas.
+- `backend/app/main.py`: endpoint `GET /api/v1/market-data/health`.
+- `backend/tests/test_market_data_health.py`: pruebas de cotización fresca, ausente, obsoleta, feed desactivado, espera de primer mensaje y feed detenido.
+- `backend/tests/test_market_data_lifecycle.py`: prueba del endpoint de salud cuando el feed está desactivado.
+
+### Estados reportados
+- `DISABLED`: feed desactivado por configuración.
+- `FEED_STOPPED`: tarea del feed no está activa.
+- `DISCONNECTED`: la tarea está activa, pero el socket no está conectado.
+- `WAITING_FOR_DATA`: conectado, pero todavía no se ha recibido ningún mensaje o faltan cotizaciones frescas.
+- `HEALTHY`: todos los símbolos consultados tienen cotizaciones frescas.
+- `DEGRADED`: al menos un símbolo está ausente, obsoleto, inválido o produjo un error de consulta.
+- `MISCONFIGURED`: feed habilitado sin símbolos (la configuración ya debe fallar durante startup).
+
+El endpoint devuelve por símbolo el estado, timestamp de origen, edad calculada y precios bid/ask/last cuando hay cotización vigente. `execution_authorized` es siempre `false`: este diagnóstico no autoriza órdenes ni fills.
+
+### Límites
+- El estado saludable se basa en snapshots almacenados; no demuestra conectividad externa real ni calidad del exchange.
+- Una cotización obsoleta no se devuelve como precio utilizable: el servicio subyacente falla de forma cerrada.
+- La capa no modifica órdenes, posiciones, exposición ni decisiones de riesgo.
+- La disponibilidad de la base de datos se refleja como estado degradado/error por símbolo, sin exponer detalles internos.
+- CI usa conectores y fuentes de prueba; no valida conectividad real a Binance.
+
+### Validación pendiente
+La rama `feature/market-data-health-monitoring` contiene esta entrega. No marcarla como terminada ni incorporarla a `main` hasta que CI valide SQLite, PostgreSQL 16 y la suite completa.
