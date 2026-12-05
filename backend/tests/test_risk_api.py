@@ -43,3 +43,23 @@ def test_long_with_stop_above_entry_is_rejected():
             entry_price=Decimal("100"),
             stop_price=Decimal("101"),
         )
+
+
+def test_risk_endpoint_is_informative_and_never_approves_execution():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app)
+    response = client.post(
+        "/api/v1/risk/position-size",
+        json={
+            "side": "LONG",
+            "equity": "1000",
+            "entry_price": "100",
+            "stop_price": "95",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["approved_for_simulation"] is False
+    assert response.json()["leverage_allowed"] is False
