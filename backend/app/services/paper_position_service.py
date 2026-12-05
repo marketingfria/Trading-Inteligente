@@ -139,6 +139,7 @@ class PaperPositionService:
             now = datetime.now(timezone.utc)
             position.status = "CLOSED"
             position.closed_at = now
+            position.close_idempotency_key = request.idempotency_key
             session.add(PositionAuditModel(
                 id=str(uuid4()), position_id=position.id, action="CLOSE",
                 idempotency_key=request.idempotency_key,
