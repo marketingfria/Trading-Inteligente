@@ -16,7 +16,7 @@ El repositorio contiene una base inicial de backend y motor Python. La API ofrec
 | FastAPI | Inicial | Salud, estado, cartera, movimientos, conciliación y cálculo de riesgo. |
 | SQLAlchemy/Alembic | Implementado inicialmente | Persistencia relacional y migración inicial. |
 | SQLite | Validación local/CI | Base por defecto cuando no se configura DATABASE_URL. |
-| PostgreSQL | En validación CI | Workflow con servicio PostgreSQL, migración y pruebas de concurrencia. No equivale aún a producción. |
+| PostgreSQL | Validado en CI | Migración y pruebas automatizadas contra PostgreSQL 16, incluidas aperturas concurrentes del guard. No equivale a producción. |
 | Libro contable virtual | Inicial | Capital inicial, depósitos, retiros, idempotencia y conciliación. |
 | Riesgo | Cálculo informativo + guard transaccional interno | El endpoint informativo deriva saldo/exposición de DB; el servicio interno revalida y puede crear/cerrar registros paper atómicamente. No hay API pública ni ejecución de órdenes. |
 | Motor Python | Esqueleto | Snapshot inicial detenido; no consume mercado ni genera órdenes. |
@@ -133,5 +133,15 @@ pytest backend/tests engine/tests
 - No crea órdenes paper ni conecta con el motor.
 - El control solo serializa escritores que usen este servicio y bloqueen la misma fila de cartera. Los futuros componentes no deben insertar directamente en `paper_positions`.
 - Los límites del 1% y 10% siguen siendo provisionales.
-- La verificación de CI de esta entrega queda pendiente hasta comprobar el run de GitHub Actions asociado al último commit.
+- La verificación de CI de esta entrega quedó superada en el run #118 para el SHA `46e158230d10933a2b2569ec30fc7e1e80b3756f`.
 
+
+### Verificación final de la entrega 10
+
+- GitHub Actions run **#118**: [resultado del workflow](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47458331105).
+- SHA comprobado: `46e158230d10933a2b2569ec30fc7e1e80b3756f`.
+- Resultado: **success**.
+- Pasos confirmados: instalación de backend y engine, migración Alembic en SQLite, migración Alembic en PostgreSQL 16 y suite completa de pruebas contra PostgreSQL.
+- Las pruebas incluyen apertura permitida, rechazo por exceso del tamaño, idempotencia, cierre, actualización de exposición, reutilización conflictiva de claves, cartera inexistente y dos aperturas concurrentes que no pueden consumir conjuntamente más del límite.
+
+Esto valida el comportamiento automatizado del servicio interno en el entorno CI. No es despliegue productivo, no verifica un exchange ni habilita órdenes paper o reales.
