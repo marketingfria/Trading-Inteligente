@@ -4,9 +4,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.db.base import Base
-from app.db.session import engine
+from app.db.session import SessionLocal, engine
 from app.main import app
-from app.services.portfolio_service import PortfolioService, portfolio_service
+from app.db.models import PortfolioModel\nfrom app.services.portfolio_service import PortfolioService, portfolio_service
 
 
 client = TestClient(app)
@@ -122,3 +122,41 @@ def test_movements_require_existing_portfolio_and_valid_amount():
     )
     assert missing.status_code == 404
     assert invalid.status_code == 422
+
+
+def test_portfolio_reconciliation_reports_consistent_ledger():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    assert client.post(
+        "/api/v1/portfolio/deposits",
+        json={"amount": "250", "idempotency_key": "reconcile-deposit-01"},
+    ).status_code == 200
+    assert client.post(
+        "/api/v1/portfolio/withdrawals",
+        json={"amount": "100", "idempotency_key": "reconcile-withdraw-01"},
+    ).status_code == 200
+
+    response = client.get("/api/v1/portfolio/reconciliation")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "CONSISTENT"
+    assert payload["ledger_entries"] == 3
+    assert Decimal(payload["calculated_balance"]) == Decimal("1150")
+    assert payload["issues"] == []
+
+
+def test_portfolio_reconciliation_detects_initial_balance_mismatch():
+    assert client.post("/api/v1/portfolio", json={}).status_code == 201
+    with SessionLocal.begin() as session:
+        portfolio = session.query(PortfolioModel).one()
+        portfolio.initial_balance = Decimal("1200")
+
+    response = client.get("/api/v1/portfolio/reconciliation")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "INCONSISTENT"
+    assert "INITIAL_BALANCE_MISMATCH" in [issue["code"] for issue in payload["issues"]]
+
+
+def test_portfolio_reconciliation_requires_existing_portfolio():
+    response = client.get("/api/v1/portfolio/reconciliation")
+    assert response.status_code == 404
