@@ -10,7 +10,7 @@ Se incorporó un servicio interno transaccional que revalida el riesgo y abre/ci
 
 Se añadió validación/persistencia de cotizaciones Binance Spot y un adaptador WebSocket público. La entrega 14 conecta ese adaptador al ciclo de vida de FastAPI de forma opcional: `MARKET_DATA_ENABLED=false` por defecto y `MARKET_DATA_SYMBOLS` obligatorio si se activa. `GET /api/v1/market-data/status` expone métricas del feed. El feed aún no se ha verificado con conexión real y no está conectado a órdenes, riesgo ni fills. Todavía no existe una aplicación Android funcional ni estrategia operativa. El sistema continúa en modo seguro: no opera con dinero real ni envía órdenes a exchanges.
 
-La migración y las pruebas del guard transaccional interno pasaron en GitHub Actions run [#118](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47458331105), contra SQLite y PostgreSQL 16 en CI. La entrega 14 está incorporada en `main`; su CI está pendiente de confirmación. Consulta el [estado detallado de implementación](docs/ESTADO_IMPLEMENTACION.md) y el [manual del backend](backend/README.md).
+La migración y las pruebas del guard transaccional interno pasaron en GitHub Actions run [#118](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47458331105), contra SQLite y PostgreSQL 16 en CI. La entrega 14 está incorporada en `main` y validada en GitHub Actions run [#168](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47467592204), incluida la suite PostgreSQL 16. Consulta el [estado detallado de implementación](docs/ESTADO_IMPLEMENTACION.md) y el [manual del backend](backend/README.md).
 
 ## Decisiones principales
 
