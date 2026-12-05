@@ -369,3 +369,16 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - Se documentó el contrato en [DISENO_SERVICIO_RESERVAS_PAPER.md](DISENO_SERVICIO_RESERVAS_PAPER.md): solo LIMIT LONG USDT; MARKET y SHORT sin reserva; costes internos versionados; efectivo disponible = ledger menos reservas activas; reserva/cancelación y retiro serializados por bloqueo de cartera.
 - No se inventan comisiones ni deslizamiento. Mientras no exista política interna versionada por símbolo, el servicio debe fallar de forma cerrada.
 - No se crean reservas activas, fills, posiciones ni asientos nuevos. No se habilita ejecución.
+
+
+### Entrega 17A-3 — esquema de políticas de costes versionadas
+
+**Estado: código y pruebas añadidos; pendiente de CI. No habilita reservas.**
+
+- Se añade la tabla `paper_cost_policies` mediante migración `0009_paper_cost_policies`.
+- Cada versión define símbolo, moneda cotizada, tasa de comisión y colchón de deslizamiento como `Decimal/Numeric`.
+- Los registros nuevos nacen en estado `DRAFT`; la base exige fecha de aprobación para `APPROVED` y `RETIRED`.
+- Se validan versión positiva, tasas en el intervalo [0, 1), estados permitidos y unicidad de símbolo/versión.
+- Se añaden pruebas de persistencia, restricciones y duplicidad.
+- No se insertan tasas de ejemplo ni políticas activas. No existe todavía servicio de aprobación ni cálculo de reservas; la tabla vacía/draft hace que la reserva deba seguir bloqueada.
+- La política aún requiere definición operativa de quién/qué aprueba, cómo se actualiza sin modificar versiones usadas y cómo se verifica contra costes reales del proveedor. Hasta entonces, ninguna reserva puede considerarse autorizada.
