@@ -450,17 +450,21 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - Esta entrega no implementa filtros de mercado tick/step/min-notional, matching, fills, P&L ni ejecución. No debe conectarse al motor como autorización de operación hasta cerrar esos controles.
 
 
-### Entrega 17B-4 — reglas de mercado por símbolo
+### Entrega 17B-4 — reglas de mercado y snapshots en reservas
 
-**Estado: modelo, migración, aprobación interna y validador Decimal añadidos; integración con reservas pendiente. No autoriza ejecución.**
+**Estado: implementación integrada; validación CI de SQLite/PostgreSQL 16 en curso. No autoriza matching ni ejecución.**
 
 - Diseño: [DISENO_REGLAS_MERCADO_PAPER.md](DISENO_REGLAS_MERCADO_PAPER.md).
-- Se añade `PaperTradingRuleModel` y migración `0012_paper_trading_rules`: filtros versionados por símbolo/moneda, procedencia de fuente, hora de captura, restricciones positivas y un único registro APPROVED por mercado.
+- `PaperTradingRuleModel` y migración `0012_paper_trading_rules`: filtros versionados por símbolo/moneda, procedencia de fuente, hora de captura y una única versión APPROVED por mercado.
 - Triggers SQLite/PostgreSQL impiden borrar reglas o alterar su contenido; solo permiten DRAFT → APPROVED y APPROVED → RETIRED.
 - `PaperTradingRuleApprovalService` crea borradores consecutivos y aprueba una versión retirando la anterior en una transacción. La aprobación sigue siendo interna; `approved_by` no es identidad autenticada.
-- `PaperTradingRuleValidator` comprueba tick size, step size, límites de cantidad y notional mínimo con Decimal. Rechaza valores inválidos; no redondea ni modifica la orden.
-- Las pruebas cubren creación/versionado, aprobación/retiro, exclusividad de aprobación y validación de límites.
-- No se han cargado reglas de ningún símbolo ni se han inventado valores. Los datos de prueba usan fixtures sintéticos y no representan filtros reales de mercado.
-- Pendiente: guardar el ID/versión y snapshot de regla en cada reserva, integrar la validación en `PaperCashReservationService.reserve()`, ampliar conciliación y pruebas de rollback/concurrencia.
-- Hasta completar esa integración, el servicio de reserva actual no consulta estas reglas nuevas. Esta entrega parcial no debe conectarse al motor ni interpretarse como autorización de operación.
-- CI: runs #261–#265 validaron los commits de documentación, modelo, migración y servicios. Las primeras ejecuciones de la suite nueva (#266–#269) detectaron y permitieron corregir imports y fixtures de pruebas. El run final [#270](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47522347765) terminó **success** con migraciones SQLite/PostgreSQL 16 y **165 pruebas aprobadas**.
+- `PaperTradingRuleValidator` valida tick size, step size, límites mínimo/máximo de cantidad y notional mínimo con Decimal. No redondea ni modifica la orden.
+- Migración `0013_resv_market_rules`: añade FK RESTRICT, versión y snapshot de tick size, step size, cantidades mínima/máxima y notional mínimo a las reservas.
+- `PaperCashReservationService.reserve()` ahora exige política de costes y regla de mercado APPROVED; bloquea la regla, valida la orden antes de reservar y persiste el snapshot completo. Si no hay regla o la orden incumple un filtro, no crea reserva.
+- Un trigger de inserción en SQLite/PostgreSQL verifica que el snapshot corresponda exactamente a una regla APPROVED, símbolo y moneda. Los triggers de actualización impiden alterar el snapshot al liberar/cancelar.
+- `PortfolioService` verifica FK, versión, estado y todos los valores del snapshot al calcular efectivo reservado; inconsistencias bloquean el cálculo.
+- La migración se detiene si existen reservas ACTIVE heredadas sin snapshot: deben resolverse antes del despliegue. No se inventan filtros históricos.
+- Las pruebas incluyen ausencia de reglas, filtros incorrectos, límites, snapshot exacto, rechazo de snapshot manipulado en base de datos, inmutabilidad y liberación al cancelar.
+- No se han cargado reglas reales ni se han inventado valores. Los fixtures son sintéticos y solo sirven para pruebas.
+- El servicio sigue siendo interno y no está conectado al motor. Una reserva sigue siendo una inmovilización de efectivo, no un fill ni una autorización de ejecución.
+- CI: ejecuciones #276–#280 detectaron problemas de migración/identificador de revisión durante el desarrollo. Se corrigió el identificador Alembic para respetar el límite de PostgreSQL; la validación final de esta revisión está pendiente.
