@@ -1,4 +1,4 @@
-from decimal import Decimal, ROUND_DOWN
+from decimal import Decimal, ROUND_DOWN, ROUND_UP
 
 from app.schemas.risk import RiskCheckRequest, RiskCheckResponse
 
@@ -12,6 +12,10 @@ MONEY_PRECISION = Decimal("0.01")
 
 def _floor(value: Decimal, precision: Decimal) -> Decimal:
     return value.quantize(precision, rounding=ROUND_DOWN)
+
+
+def _ceil(value: Decimal, precision: Decimal) -> Decimal:
+    return value.quantize(precision, rounding=ROUND_UP)
 
 
 def calculate_position_size(request: RiskCheckRequest) -> RiskCheckResponse:
@@ -34,8 +38,8 @@ def calculate_position_size(request: RiskCheckRequest) -> RiskCheckResponse:
     suggested_quantity = min(quantity_by_risk, max_quantity_by_exposure)
 
     estimated_notional = _floor(suggested_quantity * request.entry_price, MONEY_PRECISION)
-    estimated_stop_loss = _floor(suggested_quantity * risk_per_unit, MONEY_PRECISION)
-    estimated_total_cost = _floor(suggested_quantity * estimated_cost_per_unit, MONEY_PRECISION)
+    estimated_stop_loss = _ceil(suggested_quantity * risk_per_unit, MONEY_PRECISION)
+    estimated_total_cost = _ceil(suggested_quantity * estimated_cost_per_unit, MONEY_PRECISION)
     estimated_total_loss = estimated_stop_loss + estimated_total_cost
 
     return RiskCheckResponse(
