@@ -116,3 +116,12 @@ La migración 0005 y las pruebas del ciclo de vida deben quedar verdes en SQLite
 ### Verificación de la entrega 11
 
 GitHub Actions run #130 terminó `success` para el SHA `74c587aaeb8ea96721104ee87f36ee2f41c35955`. Migraciones SQLite y PostgreSQL 16, más las pruebas completas contra PostgreSQL, quedaron correctas. Referencia: https://github.com/marketingfria/Trading-Inteligente/actions/runs/47458932854. El alcance es el registro/cancelación local de intenciones, no ejecución.
+
+
+## 10. Datos de mercado: contrato de cotización y frescura
+
+La primera capa de datos de mercado usa eventos Binance Spot WebSocket 24hrTicker como contrato de entrada porque el payload documentado incluye timestamp de evento E, símbolo s, mejor bid b, mejor ask a y último precio c. No se asignará al precio un timestamp inventado desde el reloj local. Referencia técnica: https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md.
+
+La aplicación conserva source_event_at y received_at por separado. Los precios se procesan con Decimal y se rechazan si no son finitos/positivos, exceden 8 decimales o el spread está invertido. Una cotización solo se considera utilizable durante 5 segundos desde el timestamp de origen; se tolera como máximo 2 segundos de desviación futura por diferencia de reloj. La consulta revalida la antigüedad y falla de forma cerrada.
+
+La migración 0006_market_quotes persiste snapshots validados. El servicio actual recibe un payload ya obtenido: aún no implementa conexión WebSocket, reconexión, health monitoring ni suscripción. No hay integración con órdenes ni autorización de fills. GitHub Actions run #142 terminó success para SHA 08f0fc3ccf753b45d3b033c45112fcd988907efa, validando migraciones SQLite/PostgreSQL 16 y suite completa en PostgreSQL. Las pruebas usan payloads controlados; no certifican datos en vivo.
