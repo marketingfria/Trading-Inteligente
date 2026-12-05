@@ -12,11 +12,19 @@ from app.db.models import (
     LedgerEntryModel,
     PaperCashReservationModel,
     PaperOrderModel,
+    PaperTradingRuleModel,
     PortfolioModel,
 )
 from app.db.session import SessionLocal
 from app.services.paper_cash_estimate_service import PaperCashEstimateService
 from app.services.portfolio_service import PortfolioService
+from app.services.paper_trading_rule_approval_service import (
+    PaperTradingRuleApprovalService,
+)
+from app.services.paper_trading_rule_validator import (
+    PaperTradingRuleValidator,
+    TradingRuleValidationError,
+)
 
 
 class CashReservationPortfolioMissingError(Exception):
@@ -43,6 +51,14 @@ class CashReservationAlreadyExistsError(Exception):
     pass
 
 
+class CashReservationTradingRuleNotApprovedError(Exception):
+    pass
+
+
+class CashReservationTradingRuleValidationError(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class PaperCashReservationSnapshot:
     id: UUID
@@ -56,6 +72,13 @@ class PaperCashReservationSnapshot:
     notional: Decimal
     fee_allowance: Decimal
     slippage_allowance: Decimal
+    trading_rule_id: UUID
+    trading_rule_version: int
+    tick_size: Decimal
+    step_size: Decimal
+    min_quantity: Decimal
+    max_quantity: Decimal
+    min_notional: Decimal
     created_at: datetime
     resolved_at: datetime | None
 
@@ -67,10 +90,12 @@ class PaperCashReservationService:
         self,
         session_factory: sessionmaker[Session] = SessionLocal,
         estimate_service: PaperCashEstimateService | None = None,
+        trading_rule_validator: PaperTradingRuleValidator | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._estimate_service = estimate_service or PaperCashEstimateService(session_factory)
         self._portfolio_service = PortfolioService(session_factory)
+        self._trading_rule_validator = trading_rule_validator or PaperTradingRuleValidator()
 
     def reserve(
         self, order_id: UUID, *, idempotency_key: str
@@ -130,6 +155,28 @@ class PaperCashReservationService:
                     order=order,
                 )
 
+                rule_rows = session.scalars(
+                    select(PaperTradingRuleModel)
+                    .where(
+                        PaperTradingRuleModel.symbol == order.symbol,
+                        PaperTradingRuleModel.quote_currency == "USDT",
+                        PaperTradingRuleModel.status == "APPROVED",
+                    )
+                    .with_for_update()
+                ).all()
+                if len(rule_rows) != 1:
+                    raise CashReservationTradingRuleNotApprovedError(
+                        "No existe una única regla de mercado APPROVED para el símbolo."
+                    )
+                rule = rule_rows[0]
+                try:
+                    rule_snapshot = PaperTradingRuleApprovalService._snapshot(rule)
+                    self._trading_rule_validator.validate(order, rule_snapshot)
+                except TradingRuleValidationError as exc:
+                    raise CashReservationTradingRuleValidationError(
+                        "La orden no cumple las reglas de mercado aprobadas."
+                    ) from exc
+
                 ledger_value = session.scalar(
                     select(func.coalesce(func.sum(LedgerEntryModel.amount), 0)).where(
                         LedgerEntryModel.portfolio_id == portfolio.id
@@ -155,6 +202,13 @@ class PaperCashReservationService:
                     notional=estimate.notional,
                     fee_allowance=estimate.fee_allowance,
                     slippage_allowance=estimate.slippage_allowance,
+                    trading_rule_id=rule.id,
+                    trading_rule_version=rule.version,
+                    tick_size=rule.tick_size,
+                    step_size=rule.step_size,
+                    min_quantity=rule.min_quantity,
+                    max_quantity=rule.max_quantity,
+                    min_notional=rule.min_notional,
                     amount=estimate.required_cash,
                     currency=estimate.quote_currency,
                     status="ACTIVE",
@@ -180,6 +234,13 @@ class PaperCashReservationService:
             or reservation.notional is None
             or reservation.fee_allowance is None
             or reservation.slippage_allowance is None
+            or reservation.trading_rule_id is None
+            or reservation.trading_rule_version is None
+            or reservation.tick_size is None
+            or reservation.step_size is None
+            or reservation.min_quantity is None
+            or reservation.max_quantity is None
+            or reservation.min_notional is None
         ):
             raise RuntimeError("La reserva no contiene una instantánea completa de costes.")
         return PaperCashReservationSnapshot(
@@ -194,6 +255,13 @@ class PaperCashReservationService:
             notional=reservation.notional,
             fee_allowance=reservation.fee_allowance,
             slippage_allowance=reservation.slippage_allowance,
+            trading_rule_id=UUID(reservation.trading_rule_id),
+            trading_rule_version=reservation.trading_rule_version,
+            tick_size=reservation.tick_size,
+            step_size=reservation.step_size,
+            min_quantity=reservation.min_quantity,
+            max_quantity=reservation.max_quantity,
+            min_notional=reservation.min_notional,
             created_at=reservation.created_at,
             resolved_at=reservation.resolved_at,
         )
