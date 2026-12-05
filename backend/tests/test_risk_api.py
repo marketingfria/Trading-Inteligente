@@ -41,14 +41,14 @@ def test_costs_reduce_quantity_and_are_included_in_risk_budget():
         side="LONG",
         equity=Decimal("1000"),
         entry_price=Decimal("100"),
-        stop_price=Decimal("95"),
+        stop_price=Decimal("90"),
         round_trip_fee_bps=Decimal("10"),
         round_trip_spread_bps=Decimal("5"),
         round_trip_slippage_bps=Decimal("5"),
     )
     result = calculate_position_size(request)
     assert result.estimated_cost_per_unit == Decimal("0.200")
-    assert result.suggested_quantity == Decimal("0.96153846")
+    assert result.suggested_quantity == Decimal("0.98039215")
     assert result.estimated_total_loss <= result.max_risk_amount
 
 
