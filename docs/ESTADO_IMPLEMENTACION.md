@@ -386,7 +386,7 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 
 ### Entrega 17A-4 — estimación interna de efectivo para órdenes LIMIT LONG
 
-**Estado: servicio interno añadido; pendiente de CI. No crea ni activa reservas.**
+**Estado: servicio interno añadido; CI #220 y #221 completados con success. No crea ni activa reservas.**
 
 - Se añade `PaperCashEstimateService`, que recibe el identificador de una orden persistida y lee la cartera, orden y política desde la base de datos. No acepta cantidades, precios ni tasas suministradas por el cliente.
 - Solo admite órdenes `LIMIT LONG` Spot con moneda de cotización USDT y cartera USDT. MARKET, SHORT y símbolos que no terminen en USDT se rechazan.
@@ -396,3 +396,6 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - Se añaden pruebas para política ausente/DRAFT, políticas aprobadas ambiguas, órdenes no admitidas, cálculo exacto y ausencia de efectos laterales.
 - No se ha creado ninguna política aprobada ni se han introducido tasas predeterminadas. La tabla sigue sin autorizar reservas mientras no exista una aprobación operativa controlada y evidencia de costes.
 - La integración de reservas sigue bloqueada: primero hay que implementar y probar aprobación/versionado inmutable, saldo disponible neto de reservas, retiros concurrentes y cancelación/liberación atómica.
+
+
+**CI Entrega 17A-4:** GitHub Actions [run #220](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47519067474) y [run #221](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47519090883) terminaron **success**. Ambos completaron instalación, migración SQLite, migración PostgreSQL 16 y suite completa de pruebas PostgreSQL. El servicio de estimación queda validado en CI; esta validación no activa reservas ni autoriza fills.
