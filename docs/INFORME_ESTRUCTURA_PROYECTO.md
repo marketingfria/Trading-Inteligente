@@ -352,3 +352,31 @@ Este inventario representa los archivos documentales verificados durante la cons
 Pausar bloquea nuevas entradas y mantiene la supervisión de posiciones abiertas. Detener no significa liquidar automáticamente. La parada de emergencia bloquea nuevas entradas, cancela órdenes simuladas pendientes y requiere una acción explícita para reanudar.
 
 El estado real del repositorio debe volver a verificarse antes de afirmar que existe código funcional. Las carpetas propuestas en este informe son objetivos de construcción, no evidencia de implementación.
+
+
+---
+
+## 10. Actualización de implementación — 4 de diciembre de 2026
+
+La descripción del estado documental de las secciones anteriores corresponde a la revisión inicial. Después de esa revisión se creó una primera base ejecutable:
+
+- `.gitignore`: exclusiones para Python, Gradle y Android.
+- `backend/pyproject.toml`: configuración del paquete backend y dependencias.
+- `backend/app/main.py`: API FastAPI con `GET /health` y `GET /api/v1/system/status`.
+- `backend/app/schemas/system.py`: contrato tipado del estado del sistema.
+- `backend/app/services/system_service.py`: estado inicial seguro.
+- `backend/tests/test_system_api.py`: pruebas de los dos endpoints.
+- `backend/README.md`: instrucciones de ejecución local.
+- `engine/pyproject.toml`: configuración del paquete independiente del motor.
+- `engine/trading_engine/runtime.py`: snapshot inicial del motor, detenido y en modo PAPER.
+- `engine/tests/test_runtime.py`: prueba del estado inicial del motor.
+- `.github/workflows/python-tests.yml`: ejecución automática de pruebas en push y pull request.
+- `docs/ESTADO_IMPLEMENTACION.md`: inventario y guía de la entrega inicial.
+
+### Estado corregido
+
+El repositorio ya no es exclusivamente documental: contiene una API mínima y un esqueleto de motor Python. Sin embargo, todavía no contiene una aplicación Android, conexión a Binance, persistencia PostgreSQL, análisis de mercado, gestor de riesgo operativo ni simulador de órdenes.
+
+Las pruebas iniciales se ejecutaron en un entorno aislado con resultado de **3 pruebas correctas**. La ejecución de GitHub Actions deberá confirmarse en la pestaña Actions del repositorio.
+
+La siguiente prioridad es definir el libro contable virtual y los contratos de cuenta, movimientos y riesgo antes de permitir cualquier orden simulada.
