@@ -282,6 +282,15 @@ class PaperCashReservationModel(Base):
             "(status IN ('RELEASED', 'CONSUMED') AND resolved_at IS NOT NULL)",
             name="ck_paper_cash_reservations_resolution",
         ),
+        CheckConstraint(
+            "(cost_policy_id IS NULL AND cost_policy_version IS NULL AND notional IS NULL "
+            "AND fee_allowance IS NULL AND slippage_allowance IS NULL) OR "
+            "(cost_policy_id IS NOT NULL AND cost_policy_version IS NOT NULL AND cost_policy_version > 0 "
+            "AND notional IS NOT NULL AND notional > 0 AND fee_allowance IS NOT NULL AND fee_allowance >= 0 "
+            "AND slippage_allowance IS NOT NULL AND slippage_allowance >= 0 "
+            "AND amount = notional + fee_allowance + slippage_allowance)",
+            name="ck_paper_cash_reservations_cost_snapshot",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -291,6 +300,13 @@ class PaperCashReservationModel(Base):
     order_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("paper_orders.id", ondelete="RESTRICT"), nullable=False
     )
+    cost_policy_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("paper_cost_policies.id", ondelete="RESTRICT"), nullable=True
+    )
+    cost_policy_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    notional: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    fee_allowance: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    slippage_allowance: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     currency: Mapped[str] = mapped_column(String(8), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE", index=True)
