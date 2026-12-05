@@ -6,7 +6,7 @@ Proyecto de una aplicación Android conectada a un backend y a un motor de anál
 
 **Fundamentos iniciales en desarrollo.** El repositorio contiene una API FastAPI, un esqueleto del motor Python, una cartera virtual persistente, un registro inicial de posiciones paper y un cálculo informativo de riesgo que obtiene saldo y exposición desde PostgreSQL/SQLite. GitHub Actions valida migraciones y pruebas contra PostgreSQL 16.
 
-El registro de posiciones ya existe en base de datos, pero aún no hay servicio de ejecución que abra/cierre posiciones ni órdenes paper. El saldo disponible del libro se usa como proxy de equity; no incorpora valoración a mercado ni P&L no realizado. El cálculo de riesgo no autoriza ejecución.
+Se incorporó un servicio interno transaccional que revalida el riesgo y abre/cierra registros de posiciones paper con auditoría e idempotencia. No tiene endpoints públicos, no crea órdenes paper y no está conectado al motor. El saldo disponible del libro se usa como proxy de equity; no incorpora valoración a mercado ni P&L no realizado. El endpoint de cálculo de riesgo sigue siendo informativo.
 
 Todavía no existe una aplicación Android funcional, conexión de mercado ni estrategia operativa. El sistema continúa en modo seguro: no opera con dinero real ni envía órdenes a exchanges.
 
@@ -56,3 +56,8 @@ Consulta el [estado detallado de implementación](docs/ESTADO_IMPLEMENTACION.md)
 ## Gobierno documental
 
 El informe maestro es la autoridad técnica; el catálogo es la autoridad funcional; el informe de estructura describe el repositorio; y `DECISIONES_TECNICAS.md` registra decisiones transversales. Ninguna característica documentada se considera implementada sin código integrado y pruebas.
+
+
+### Guard transaccional interno
+
+El servicio interno de posiciones serializa aperturas/cierres mediante bloqueo de la fila de cartera, deriva saldo y exposición desde la base de datos, aplica el cálculo central de riesgo y registra posición más auditoría en la misma transacción. No habilita ejecución de órdenes ni trading real. Consulta `docs/ESTADO_IMPLEMENTACION.md` para el estado de CI y los límites exactos.
