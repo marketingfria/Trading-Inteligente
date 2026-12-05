@@ -26,6 +26,11 @@ def upgrade() -> None:
         sa.Column("opened_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("closed_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(["portfolio_id"], ["portfolios.id"], ondelete="CASCADE"),
+        sa.CheckConstraint("side IN ('LONG', 'SHORT')", name="ck_paper_positions_side"),
+        sa.CheckConstraint("status IN ('OPEN', 'CLOSED')", name="ck_paper_positions_status"),
+        sa.CheckConstraint("quantity > 0", name="ck_paper_positions_quantity_positive"),
+        sa.CheckConstraint("entry_price > 0", name="ck_paper_positions_entry_positive"),
+        sa.CheckConstraint("notional_usdt >= 0", name="ck_paper_positions_notional_nonnegative"),
     )
     op.create_index("ix_paper_positions_portfolio_id", "paper_positions", ["portfolio_id"])
     op.create_index("ix_paper_positions_status", "paper_positions", ["status"])
