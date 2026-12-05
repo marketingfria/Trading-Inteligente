@@ -1,8 +1,12 @@
-from datetime import datetime, timezone
 from decimal import Decimal
-from threading import RLock
 from uuid import UUID, uuid4
 
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, selectinload, sessionmaker
+
+from app.db.models import LedgerEntryModel, PortfolioModel
+from app.db.session import SessionLocal, persistence_backend
 from app.schemas.portfolio import CreatePortfolioRequest, LedgerEntry, PortfolioResponse
 
 
@@ -15,60 +19,78 @@ class PortfolioNotFoundError(Exception):
 
 
 class PortfolioService:
-    """Demo-only in-memory ledger. Replace with transactional PostgreSQL storage."""
+    """Transactional portfolio ledger backed by SQLAlchemy."""
 
-    def __init__(self) -> None:
-        self._lock = RLock()
-        self._portfolio_id: UUID | None = None
-        self._currency: str | None = None
-        self._initial_balance: Decimal | None = None
-        self._entries: list[LedgerEntry] = []
+    def __init__(self, session_factory: sessionmaker[Session] = SessionLocal) -> None:
+        self._session_factory = session_factory
 
     def create(self, request: CreatePortfolioRequest) -> PortfolioResponse:
-        with self._lock:
-            if self._portfolio_id is not None:
-                raise PortfolioAlreadyExistsError
-            self._portfolio_id = uuid4()
-            self._currency = request.currency
-            self._initial_balance = request.initial_balance
-            self._entries.append(
-                LedgerEntry(
-                    id=uuid4(),
-                    entry_type="INITIAL_DEPOSIT",
-                    amount=request.initial_balance,
+        portfolio_id = uuid4()
+        try:
+            with self._session_factory.begin() as session:
+                portfolio = PortfolioModel(
+                    id=str(portfolio_id),
+                    singleton_key=1,
                     currency=request.currency,
-                    description="Capital inicial de la cartera virtual",
-                    created_at=datetime.now(timezone.utc),
+                    initial_balance=request.initial_balance,
                 )
-            )
-            return self._snapshot()
+                session.add(portfolio)
+                session.flush()
+                session.add(
+                    LedgerEntryModel(
+                        id=str(uuid4()),
+                        portfolio_id=str(portfolio_id),
+                        entry_type="INITIAL_DEPOSIT",
+                        amount=request.initial_balance,
+                        currency=request.currency,
+                        description="Capital inicial de la cartera virtual",
+                        idempotency_key=f"portfolio-initial:{portfolio_id}",
+                    )
+                )
+                session.flush()
+        except IntegrityError as exc:
+            raise PortfolioAlreadyExistsError from exc
+        return self.get()
 
     def get(self) -> PortfolioResponse:
-        with self._lock:
-            if self._portfolio_id is None:
+        with self._session_factory() as session:
+            portfolio = session.scalar(
+                select(PortfolioModel)
+                .options(selectinload(PortfolioModel.ledger))
+                .where(PortfolioModel.singleton_key == 1)
+            )
+            if portfolio is None:
                 raise PortfolioNotFoundError
-            return self._snapshot()
+            entries = tuple(
+                LedgerEntry(
+                    id=UUID(entry.id),
+                    entry_type=entry.entry_type,
+                    amount=entry.amount,
+                    currency=entry.currency,
+                    description=entry.description,
+                    created_at=entry.created_at,
+                )
+                for entry in sorted(portfolio.ledger, key=lambda item: item.created_at)
+            )
+            balance = sum((entry.amount for entry in entries), Decimal("0"))
+            return PortfolioResponse(
+                id=UUID(portfolio.id),
+                currency=portfolio.currency,
+                initial_balance=portfolio.initial_balance,
+                available_balance=balance,
+                ledger=entries,
+                persistence=persistence_backend(),
+            )
 
     def reset_for_tests(self) -> None:
-        with self._lock:
-            self._portfolio_id = None
-            self._currency = None
-            self._initial_balance = None
-            self._entries.clear()
+        """Clear local test data; never exposed as an API operation."""
+        from app.db.base import Base
+        from app.db.session import engine
 
-    def _snapshot(self) -> PortfolioResponse:
-        assert self._portfolio_id is not None
-        assert self._currency is not None
-        assert self._initial_balance is not None
-        balance = sum((entry.amount for entry in self._entries), Decimal("0"))
-        return PortfolioResponse(
-            id=self._portfolio_id,
-            currency=self._currency,  # type: ignore[arg-type]
-            initial_balance=self._initial_balance,
-            available_balance=balance,
-            ledger=tuple(self._entries),
-            persistence="IN_MEMORY_DEMO",
-        )
+        Base.metadata.create_all(bind=engine)
+        with self._session_factory.begin() as session:
+            session.query(LedgerEntryModel).delete()
+            session.query(PortfolioModel).delete()
 
 
 portfolio_service = PortfolioService()
