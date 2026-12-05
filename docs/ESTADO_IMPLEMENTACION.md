@@ -281,7 +281,7 @@ GitHub Actions runs #184 (`47469354295`) y #185 (`47469378290`) terminaron **suc
 
 
 
-## Entrega 16 — evaluación previa de órdenes paper (CI verificado)
+## Entrega 16 — evaluación previa de órdenes paper (base validada en CI #195; correcciones de auditoría pendientes de CI)
 
 ### Código incorporado en la rama del PR #1
 
@@ -315,3 +315,15 @@ El run #194 falló por datos contradictorios en una prueba SHORT LIMIT: el test 
 GitHub Actions [run #195](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47471370610) terminó **success** para el commit `f78d5fd32a83aeb511728cbe8c0a8ec4d51a421f`. Se confirmó el job de pruebas completado correctamente, incluidas migraciones SQLite, migraciones PostgreSQL 16 y suite completa contra PostgreSQL.
 
 La validación corresponde al commit de código probado. Este documento actualiza el estado de la rama; no significa que la Entrega 16 esté fusionada en `main`.
+
+
+### Auditoría técnica adicional — correcciones aplicadas, aún no validadas por CI
+
+En commits posteriores al run #195 se corrigieron estos puntos:
+
+- La evaluación exige feed habilitado, activo, conectado y con al menos un mensaje recibido; si falta `last_message_at`, falla a `WAITING_FOR_FEED`.
+- `MarketDataService.get_latest_quote()` acepta una sesión de SQLAlchemy existente. El evaluador reutiliza la misma transacción que bloquea cartera y orden para leer la cotización y persistir la auditoría.
+- La FK de `paper_order_evaluations.order_id` usa `ON DELETE RESTRICT`, evitando que borrar una orden elimine en cascada su historial.
+- Se añadió una prueba para feed conectado sin mensajes recibidos, incluso si hay un snapshot reciente almacenado.
+
+La cancelación y evaluación bloquean cartera y luego orden, en el mismo orden; esto serializa la carrera en PostgreSQL por diseño. Sin embargo, todavía falta una prueba de concurrencia específica de esa carrera contra PostgreSQL. Las correcciones anteriores están pendientes de una nueva ejecución CI y no se consideran validadas hasta que esta termine correctamente.
