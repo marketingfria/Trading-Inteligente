@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
 
@@ -144,6 +144,36 @@ def test_connected_feed_without_message_fails_closed_even_with_recent_quote(eval
     )
     assert result["decision"] == "WAITING_FOR_FEED"
     assert result["market_symbol_health"] == "UNAVAILABLE"
+    assert result["execution_authorized"] is False
+
+
+def test_stale_feed_message_fails_closed_even_with_recent_quote(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    add_quote(market, now)
+    result = service.evaluate(
+        order_id,
+        feed_enabled=True,
+        feed_active=True,
+        connected=True,
+        last_message_at=now - timedelta(seconds=11),
+        now=now,
+    )
+    assert result["decision"] == "WAITING_FOR_FEED"
+    assert result["execution_authorized"] is False
+
+
+def test_future_feed_message_outside_tolerance_fails_closed(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    add_quote(market, now)
+    result = service.evaluate(
+        order_id,
+        feed_enabled=True,
+        feed_active=True,
+        connected=True,
+        last_message_at=now + timedelta(seconds=3),
+        now=now,
+    )
+    assert result["decision"] == "WAITING_FOR_FEED"
     assert result["execution_authorized"] is False
 
 
