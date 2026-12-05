@@ -200,4 +200,4 @@ Todavía no hay cliente WebSocket/REST conectado a Binance, bucle de suscripció
 
 ### Verificación
 
-El código y la migración se incorporaron a main. El resultado de GitHub Actions run #142 debe confirmarse antes de declarar esta entrega validada; la verificación debe incluir migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL. El siguiente paso es revisar ese resultado y corregir cualquier fallo antes de conectar un adaptador de mercado real.
+El código y la migración se incorporaron a main. GitHub Actions run #142 terminó en success para el SHA 08f0fc3ccf753b45d3b033c45112fcd988907efa. Se confirmaron instalación, migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL. La validación corresponde al código de la entrega 12; las actualizaciones documentales posteriores no modifican ese código. El siguiente paso es conectar un adaptador WebSocket real de solo lectura y probar desconexión, reconexión y frescura.
