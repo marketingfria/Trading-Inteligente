@@ -10,14 +10,12 @@ class RiskCheckRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     side: Literal["LONG", "SHORT"]
-    equity: Decimal = Field(gt=0, max_digits=24, decimal_places=8)
     entry_price: Decimal = Field(gt=0, max_digits=24, decimal_places=8)
     stop_price: Decimal = Field(gt=0, max_digits=24, decimal_places=8)
     # All cost inputs are round-trip estimates in basis points (1 bp = 0.01%).
     round_trip_fee_bps: Decimal = Field(default=Decimal("0"), ge=0, le=1000, max_digits=8, decimal_places=4)
     round_trip_spread_bps: Decimal = Field(default=Decimal("0"), ge=0, le=1000, max_digits=8, decimal_places=4)
     round_trip_slippage_bps: Decimal = Field(default=Decimal("0"), ge=0, le=1000, max_digits=8, decimal_places=4)
-    existing_exposure: Decimal = Field(default=Decimal("0"), ge=0, max_digits=24, decimal_places=8)
 
     @model_validator(mode="after")
     def validate_stop_direction(self):
@@ -34,6 +32,7 @@ class RiskCheckResponse(BaseModel):
     assessment_id: UUID | None = None
     created_at: datetime | None = None
     approved_for_simulation: Literal[False] = False
+    equity_used: Decimal
     risk_limit_percent: Decimal
     max_risk_amount: Decimal
     risk_per_unit: Decimal
