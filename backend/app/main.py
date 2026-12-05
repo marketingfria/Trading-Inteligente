@@ -1,9 +1,15 @@
 from fastapi import FastAPI, HTTPException, status
 
-from app.schemas.portfolio import CreatePortfolioRequest, PortfolioResponse
+from app.schemas.portfolio import (
+    CreatePortfolioRequest,
+    LedgerMovementRequest,
+    PortfolioResponse,
+)
 from app.schemas.risk import RiskCheckRequest, RiskCheckResponse
 from app.schemas.system import SystemStatus
 from app.services.portfolio_service import (
+    IdempotencyConflictError,
+    InsufficientBalanceError,
     PortfolioAlreadyExistsError,
     PortfolioNotFoundError,
     portfolio_service,
@@ -13,10 +19,11 @@ from app.services.system_service import get_system_status
 
 app = FastAPI(
     title="Trading Inteligente API",
-    version="0.3.0",
+    version="0.4.0",
     description=(
-        "API inicial de Trading Inteligente. Incluye cartera virtual persistente mediante SQLAlchemy "
-        "y cálculo informativo de riesgo; no envía órdenes ni opera con dinero real."
+        "API inicial de Trading Inteligente. Incluye cartera virtual persistente, "
+        "movimientos contables idempotentes y cálculo informativo de riesgo; "
+        "no envía órdenes ni opera con dinero real."
     ),
 )
 
@@ -60,6 +67,36 @@ def get_portfolio() -> PortfolioResponse:
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Todavía no se ha creado una cartera virtual.",
         )
+
+
+@app.post(
+    "/api/v1/portfolio/deposits",
+    response_model=PortfolioResponse,
+    tags=["Cartera virtual"],
+)
+def deposit_to_portfolio(request: LedgerMovementRequest) -> PortfolioResponse:
+    try:
+        return portfolio_service.deposit(request)
+    except PortfolioNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
+    except IdempotencyConflictError:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="La clave de idempotencia ya se utilizó con otros datos.")
+
+
+@app.post(
+    "/api/v1/portfolio/withdrawals",
+    response_model=PortfolioResponse,
+    tags=["Cartera virtual"],
+)
+def withdraw_from_portfolio(request: LedgerMovementRequest) -> PortfolioResponse:
+    try:
+        return portfolio_service.withdraw(request)
+    except PortfolioNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
+    except InsufficientBalanceError:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Saldo virtual insuficiente.")
+    except IdempotencyConflictError:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="La clave de idempotencia ya se utilizó con otros datos.")
 
 
 @app.post(
