@@ -380,3 +380,25 @@ El repositorio ya no es exclusivamente documental: contiene una API mínima y un
 Las pruebas iniciales se ejecutaron en un entorno aislado con resultado de **3 pruebas correctas**. La ejecución de GitHub Actions deberá confirmarse en la pestaña Actions del repositorio.
 
 La siguiente prioridad es definir el libro contable virtual y los contratos de cuenta, movimientos y riesgo antes de permitir cualquier orden simulada.
+
+
+---
+
+## Actualización de implementación — 4 de diciembre de 2026
+
+El inventario anterior describía la estructura inicial y quedó parcialmente desactualizado al comenzar la implementación. En la rama `main` ahora existen, además de la documentación:
+
+- `backend/app/main.py`: API FastAPI.
+- `backend/app/db/`: base declarativa, modelos SQLAlchemy y sesiones.
+- `backend/app/services/`: servicios de cartera y riesgo.
+- `backend/app/schemas/`: contratos de API.
+- `backend/alembic/`: configuración y migración inicial del libro contable.
+- `backend/tests/`: pruebas del backend.
+- `engine/trading_engine/`: esqueleto inicial del motor Python.
+- `.github/workflows/python-tests.yml`: comprobaciones automatizadas y validación de migraciones.
+
+La cartera virtual ya no depende de una lista en memoria: usa SQLAlchemy y guarda la cartera junto con el depósito inicial en una transacción. PostgreSQL es el destino configurable mediante `DATABASE_URL`; SQLite local es el valor predeterminado para desarrollo y pruebas. La conexión y las migraciones contra un servidor PostgreSQL real todavía deben validarse.
+
+No existen todavía aplicación Android funcional, integración de datos de mercado, estrategias activas, órdenes simuladas ni trading real. El cálculo de riesgo sigue siendo informativo y no autoriza ejecución.
+
+Para conocer el estado comprobado más reciente, prevalece `docs/ESTADO_IMPLEMENTACION.md`.
