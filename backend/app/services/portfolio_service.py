@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, selectinload, sessionmaker
 from app.db.models import (
     LedgerEntryModel,
     PaperCashReservationModel,
+    PaperCostPolicyModel,
     PaperOrderEventModel,
     PaperOrderEvaluationModel,
     PaperOrderModel,
@@ -150,10 +151,14 @@ class PortfolioService:
         self, session: Session, portfolio: PortfolioModel
     ) -> Decimal:
         rows = session.execute(
-            select(PaperCashReservationModel, PaperOrderModel)
+            select(PaperCashReservationModel, PaperOrderModel, PaperCostPolicyModel)
             .join(
                 PaperOrderModel,
                 PaperOrderModel.id == PaperCashReservationModel.order_id,
+            )
+            .outerjoin(
+                PaperCostPolicyModel,
+                PaperCostPolicyModel.id == PaperCashReservationModel.cost_policy_id,
             )
             .where(
                 PaperCashReservationModel.portfolio_id == portfolio.id,
@@ -162,13 +167,22 @@ class PortfolioService:
         ).all()
 
         reserved_cash = Decimal("0")
-        for reservation, order in rows:
+        for reservation, order, policy in rows:
             if (
                 reservation.currency != portfolio.currency
                 or order.portfolio_id != portfolio.id
                 or order.side != "LONG"
                 or order.order_type != "LIMIT"
                 or order.status != "AWAITING_PRICE"
+                or policy is None
+                or policy.version != reservation.cost_policy_version
+                or policy.symbol != order.symbol
+                or policy.quote_currency != reservation.currency
+                or policy.status not in {"APPROVED", "RETIRED"}
+                or reservation.notional is None
+                or reservation.fee_allowance is None
+                or reservation.slippage_allowance is None
+                or reservation.amount != reservation.notional + reservation.fee_allowance + reservation.slippage_allowance
             ):
                 raise PortfolioReservationInvariantError(
                     "Existe una reserva activa incompatible con la cartera o su orden; "
