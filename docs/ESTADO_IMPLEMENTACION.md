@@ -18,7 +18,7 @@ El repositorio contiene una base inicial de backend y motor Python. La API ofrec
 | SQLite | Validación local/CI | Base por defecto cuando no se configura DATABASE_URL. |
 | PostgreSQL | En validación CI | Workflow con servicio PostgreSQL, migración y pruebas de concurrencia. No equivale aún a producción. |
 | Libro contable virtual | Inicial | Capital inicial, depósitos, retiros, idempotencia y conciliación. |
-| Riesgo | Informativo | Tamaño indicativo; nunca autoriza ejecución. |
+| Riesgo | Informativo ampliado | Incluye costes estimados de ida y vuelta y capacidad nocional restante; no está conectado a posiciones persistidas ni autoriza ejecución. |
 | Motor Python | Esqueleto | Snapshot inicial detenido; no consume mercado ni genera órdenes. |
 | Datos de mercado | Pendiente | Sin conexión a Binance ni a otro proveedor. |
 | Órdenes paper | Pendiente | No existen todavía órdenes simuladas ni posiciones. |
@@ -49,18 +49,21 @@ Estado inicial del sistema: `STOPPED`, modo `PAPER`, `live_trading_enabled=false
 
 ## Riesgo y seguridad
 
-- El cálculo de tamaño utiliza límites provisionales documentados: 1% de riesgo al stop y 10% de exposición nocional por posición.
-- Estos parámetros son provisionales y no constituyen una política de riesgo aprobada definitivamente.
-- El cálculo no incorpora todavía cotizaciones, comisiones, spread, deslizamiento, lotes mínimos ni exposición agregada.
+- El cálculo utiliza límites provisionales: 1% del equity para pérdida estimada hasta stop más costes y 10% del equity como exposición nocional agregada máxima.
+- Acepta estimaciones de comisión, spread y deslizamiento de ida y vuelta en puntos básicos, más la exposición ya utilizada suministrada por el llamador.
+- Calcula el tamaño más restrictivo entre presupuesto de pérdida y capacidad nocional restante; redondea la pérdida estimada de forma conservadora.
+- La exposición existente todavía no se obtiene de posiciones almacenadas: es un dato de entrada y no debe interpretarse como control de cartera conectado.
+- Faltan cotizaciones verificadas, reglas de lote/tick, cálculo automático de exposición de posiciones, validación de costes reales y conexión del gestor al motor.
+- Los porcentajes siguen siendo provisionales y no constituyen una política de riesgo aprobada definitivamente.
 - No se conectan claves de exchange ni se envían órdenes reales.
 - No se habilita trading real ni custodia de fondos.
 
 ## Verificación automatizada
 
 - Run #57 terminó correctamente: instalación, migración y pruebas sobre SQLite.
-- Se actualizó GitHub Actions para levantar PostgreSQL 16, aplicar la migración Alembic sobre PostgreSQL y ejecutar la suite usando esa base.
-- Se añadió una prueba concurrente: dos retiros simultáneos intentan consumir el saldo completo; solo uno debe completarse y el saldo no debe quedar negativo.
-- La validación PostgreSQL de esta nueva entrega está en curso. No marcarla como superada hasta revisar el run más reciente de GitHub Actions.
+- Run #59 terminó correctamente con PostgreSQL 16, migración Alembic y pruebas de retiros simultáneos.
+- Run #61 terminó correctamente con PostgreSQL 16, incluida la prueba de depósitos concurrentes con la misma clave idempotente.
+- La ampliación del cálculo de riesgo incluye pruebas para comisiones, spread, deslizamiento, exposición ya utilizada, validación de entradas y bloqueo de aprobación. Su CI está pendiente de confirmación.
 
 ## Ejecutar localmente
 
@@ -83,12 +86,11 @@ pytest backend/tests engine/tests
 
 ## Próximos pasos — orden obligatorio
 
-1. Confirmar CI con PostgreSQL real, migración y prueba de retiros simultáneos.
-2. Si falla, corregir y repetir hasta obtener un run exitoso.
-3. Añadir pruebas de idempotencia concurrente y recuperación tras reinicio.
-4. Ampliar el gestor de riesgo con costes, exposición agregada y límites de cartera.
-5. Incorporar datos públicos de mercado en solo lectura y validar calidad/latencia.
-6. Diseñar órdenes simuladas y posiciones solo después de superar los controles anteriores.
-7. Crear la aplicación Android y conectarla al backend.
+1. Confirmar CI del gestor de riesgo ampliado.
+2. Conectar la exposición agregada a posiciones persistidas y hacer que el motor no pueda omitir la validación.
+3. Añadir reglas de precisión de precio/cantidad, comisiones reales del mercado y límites por símbolo.
+4. Incorporar datos públicos de mercado en solo lectura y validar calidad/latencia.
+5. Diseñar órdenes simuladas y posiciones solo después de conectar y probar todos los controles de riesgo.
+6. Crear la aplicación Android y conectarla al backend.
 
 **Regla de estado:** no marcar un componente como funcional por estar documentado o tener estructura. Solo se considera verificado cuando el código está integrado y las pruebas correspondientes pasan.
