@@ -66,6 +66,8 @@ class PaperPositionModel(Base):
         CheckConstraint("quantity > 0", name="ck_paper_positions_quantity_positive"),
         CheckConstraint("entry_price > 0", name="ck_paper_positions_entry_positive"),
         CheckConstraint("notional_usdt >= 0", name="ck_paper_positions_notional_nonnegative"),
+        UniqueConstraint("idempotency_key", name="uq_paper_positions_idempotency_key"),
+        UniqueConstraint("close_idempotency_key", name="uq_paper_positions_close_idempotency_key"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -76,9 +78,31 @@ class PaperPositionModel(Base):
     side: Mapped[str] = mapped_column(String(8), nullable=False)
     quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     entry_price: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    stop_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     notional_usdt: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    close_idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="OPEN", index=True)
     opened_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PositionAuditModel(Base):
+    __tablename__ = "position_audits"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_position_audits_idempotency_key"),
+        CheckConstraint("action IN ('OPEN', 'CLOSE')", name="ck_position_audits_action"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    position_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("paper_positions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
