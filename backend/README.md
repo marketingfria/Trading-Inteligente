@@ -44,6 +44,8 @@ Documentación interactiva: `/docs`.
 - `POST /api/v1/risk/position-size`: calcula tamaño usando el saldo contable y la exposición de posiciones `OPEN` persistidas; guarda la evaluación `INFORMATIONAL_ONLY`. No crea ni aprueba órdenes.
 - `GET /api/v1/risk/assessments`: consulta las últimas 50 evaluaciones auditadas.
 
+No hay endpoints HTTP para crear, cancelar o ejecutar órdenes paper. El servicio interno `PaperOrderService` solo registra intenciones `AWAITING_PRICE` y permite cancelarlas; no evalúa riesgo, no reserva exposición y no simula fills.
+
 ## Base de datos y migraciones
 
 - SQLAlchemy 2.x gestiona las sesiones y modelos.
@@ -68,15 +70,15 @@ Las pruebas de persistencia usan SQLite local. Esto comprueba la lógica transac
 - Depósitos y retiros requieren una clave de idempotencia (8–128 caracteres); repetir la misma petición no duplica el movimiento y reutilizar la clave con datos diferentes devuelve conflicto.
 - Los retiros se registran como importes negativos y no pueden reducir el saldo por debajo de cero.
 - Los movimientos virtuales no representan transferencias bancarias ni movimientos de criptoactivos reales.
-- Existe el registro SQL `paper_positions` para posiciones virtuales `OPEN`/`CLOSED`, con restricciones de integridad. Aún no hay endpoint ni motor de ejecución que cree, actualice o cierre estas posiciones; por ahora se cargan únicamente desde servicios internos/pruebas.
+- Existe el registro SQL `paper_positions` para posiciones virtuales `OPEN`/`CLOSED`. Las aperturas y cierres internos pasan por `PaperPositionService`, que bloquea la cartera, revalida el riesgo y registra posición más auditoría en una transacción. No hay endpoint público ni integración con el motor.
 - El cálculo de riesgo usa el saldo disponible del libro como proxy conservador de equity (no incluye valoración de posiciones ni P&L no realizado) y suma el nocional USDT de posiciones `OPEN`. Las posiciones `CLOSED` no cuentan.
 - Los campos `equity` y `existing_exposure` enviados por clientes ya no forman parte del contrato de riesgo y no controlan el cálculo; los valores efectivos se obtienen en el backend.
-- El servicio de evaluación sigue siendo informativo: no es aún una autorización transaccional vinculada a la creación de posiciones, porque todavía no existe el escritor de posiciones/ejecutor paper.
-- Las operaciones simuladas aún no están implementadas.
+- El endpoint de evaluación de riesgo sigue siendo informativo (`approved_for_simulation=false`). El guard transaccional interno sí vuelve a calcular el riesgo al abrir una posición, pero todavía no está conectado a órdenes ni a un motor.
+- Las órdenes paper solo existen como intenciones internas `AWAITING_PRICE` o `CANCELLED`. No hay feed de mercado, aprobación de riesgo de orden, reserva de exposición, ejecución ni fill simulado.
 - El cálculo de riesgo aplica límites provisionales del 1% del equity para pérdida estimada hasta stop más costes y del 10% del equity como exposición nocional agregada máxima.
 - La petición acepta `round_trip_fee_bps`, `round_trip_spread_bps` y `round_trip_slippage_bps` (puntos básicos estimados de ida y vuelta); equity y exposición se calculan internamente.
 - Cada evaluación se persiste en `risk_assessments`, incluyendo solicitud, resultado, decisión informativa e instante de creación; la migración `0002_risk_assessments` crea la tabla.
-- La migración `0003_paper_positions` crea el registro de posiciones, con restricciones de lado, estado, cantidad, precio y nocional.
+- La migración `0003_paper_positions` crea el registro de posiciones; `0004_position_execution_guard` incorpora el guard interno y su auditoría; `0005_paper_order_intents` crea el registro de intenciones de órdenes y eventos.
 - La auditoría es trazabilidad operativa básica, no un registro inmutable frente a administradores ni una autorización de ejecución.
 - La exposición actual se calcula sumando `notional_usdt` de posiciones abiertas en `paper_positions`; no depende de una cifra de exposición enviada por el cliente.
 - El cálculo redondea las pérdidas estimadas de forma conservadora y no permite apalancamiento.
@@ -104,3 +106,12 @@ Se añadió `PaperPositionService` como componente **interno**, sin rutas HTTP p
 El cierre **no calcula P&L**, no acredita efectivo y no representa una ejecución de mercado: solo cambia el estado del registro de exposición. No hay endpoints de apertura/cierre, órdenes paper, precios de salida ni ejecución. El servicio interno no equivale todavía a un simulador de órdenes.
 
 La serialización concurrente depende de que todos los escritores futuros bloqueen la misma fila de cartera y usen este servicio. GitHub Actions run #118 validó la migración SQLite, la migración PostgreSQL 16 y las pruebas de aperturas concurrentes: dos peticiones que individualmente caben, pero juntas exceden el tope, no pueden aprobarse ambas. Esta verificación es de CI, no de producción.
+
+
+## Intenciones de órdenes paper — entrega 11
+
+Se añadió `PaperOrderService` como componente interno. Registra órdenes MARKET/LIMIT en estado `AWAITING_PRICE`, conserva símbolo, lado, cantidad, stop y, para LIMIT, precio límite. Las órdenes pueden cancelarse y cada transición se registra en `paper_order_events`.
+
+**Importante:** `AWAITING_PRICE` no significa que la orden esté autorizada ni enviada al mercado. La creación devuelve `risk_decision=NOT_EVALUATED`, no reserva exposición y no crea una posición. La cancelación tampoco representa una cancelación en exchange: solo cambia el registro local.
+
+No hay endpoint público, feed de cotizaciones, evaluación final de riesgo, motor de matching ni fills. Antes de implementar fills se necesita una fuente de precios validada y un flujo que vuelva a ejecutar el guard de riesgo atómicamente justo antes de crear la posición.
