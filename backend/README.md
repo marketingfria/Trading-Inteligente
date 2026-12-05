@@ -131,3 +131,16 @@ Se incorporó MarketDataService y el modelo MarketQuoteModel para recibir evento
 El evento 24hrTicker de Binance WebSocket publica E (event time), s (symbol), b (best bid), a (best ask) y c (last price), por lo que se usa el timestamp de origen y no se inventa uno desde el reloj local. Documentación: https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md.
 
 **Límite importante:** las pruebas automatizadas usan eventos controlados y base de datos de prueba. No demuestran que exista una conexión real a Binance ni que el sistema esté recibiendo precios en vivo.
+
+
+## Adaptador WebSocket público Binance Spot — en validación
+
+Se añadió `BinanceTickerStream` como adaptador asíncrono de solo lectura. Construye una suscripción combinada `@ticker` para los símbolos configurados y consume el stream público `data-stream.binance.vision`; cada evento se pasa al `MarketDataService` existente, que conserva la validación y persistencia.
+
+- No requiere API key ni firma solicitudes; el host se limita a streams de datos públicos.
+- Usa la gestión de ping/pong de la biblioteca WebSocket (ping cada 20 segundos, timeout 60 segundos).
+- Tiene timeout de 10 segundos sin eventos, cierre ordenado mediante `stop_event` y reconexión exponencial limitada entre 1 y 30 segundos.
+- Rechaza símbolos que no estén en la suscripción y contabiliza mensajes recibidos, cotizaciones aceptadas/rechazadas y reconexiones.
+- La conexión es inyectable para pruebas; la suite usa un stream falso y no depende de Binance externo.
+
+**Estado operativo:** el adaptador está incorporado como componente, pero todavía no está iniciado desde FastAPI ni desde un supervisor de proceso. Por tanto, no hay feed en vivo activo ni endpoint de estado. No actualiza órdenes, no evalúa riesgo, no crea fills ni posiciones. La validación CI del SHA de esta entrega está pendiente.
