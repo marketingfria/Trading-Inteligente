@@ -452,11 +452,15 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 
 ### Entrega 17B-4 — reglas de mercado por símbolo
 
-**Estado: diseño documentado; implementación pendiente. No cambia el comportamiento del sistema.**
+**Estado: modelo, migración, aprobación interna y validador Decimal añadidos; integración con reservas pendiente. No autoriza ejecución.**
 
-- Se creó [DISENO_REGLAS_MERCADO_PAPER.md](DISENO_REGLAS_MERCADO_PAPER.md), que define el modelo versionado de filtros Spot, aprobación auditable, validación Decimal y snapshot inmutable por reserva.
-- Se establecen las validaciones de `tick_size`, `step_size`, cantidad mínima/máxima y `min_notional`. No se redondean silenciosamente precios ni cantidades.
-- La regla de mercado será independiente de la política de costes; ambas serán obligatorias para crear una reserva.
-- No se insertan filtros inventados ni valores de ejemplo. Sin fuente verificable y regla APPROVED, la reserva deberá fallar de forma cerrada.
-- La siguiente fase implementará el modelo/migración, servicio de aprobación, validador Decimal, snapshot de regla en la reserva y pruebas SQLite/PostgreSQL 16.
-- Esta documentación no habilita reservas adicionales, motor, matching, fills ni ejecución.
+- Diseño: [DISENO_REGLAS_MERCADO_PAPER.md](DISENO_REGLAS_MERCADO_PAPER.md).
+- Se añade `PaperTradingRuleModel` y migración `0012_paper_trading_rules`: filtros versionados por símbolo/moneda, procedencia de fuente, hora de captura, restricciones positivas y un único registro APPROVED por mercado.
+- Triggers SQLite/PostgreSQL impiden borrar reglas o alterar su contenido; solo permiten DRAFT → APPROVED y APPROVED → RETIRED.
+- `PaperTradingRuleApprovalService` crea borradores consecutivos y aprueba una versión retirando la anterior en una transacción. La aprobación sigue siendo interna; `approved_by` no es identidad autenticada.
+- `PaperTradingRuleValidator` comprueba tick size, step size, límites de cantidad y notional mínimo con Decimal. Rechaza valores inválidos; no redondea ni modifica la orden.
+- Las pruebas cubren creación/versionado, aprobación/retiro, exclusividad de aprobación y validación de límites.
+- No se han cargado reglas de ningún símbolo ni se han inventado valores. Los datos de prueba usan fixtures sintéticos y no representan filtros reales de mercado.
+- Pendiente: guardar el ID/versión y snapshot de regla en cada reserva, integrar la validación en `PaperCashReservationService.reserve()`, ampliar conciliación y pruebas de rollback/concurrencia.
+- Hasta completar esa integración, el servicio de reserva actual no consulta estas reglas nuevas. Esta entrega parcial no debe conectarse al motor ni interpretarse como autorización de operación.
+- CI: runs #261–#264 terminaron success; run #265 está en curso para el validador y las nuevas pruebas.
