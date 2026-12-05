@@ -402,3 +402,53 @@ La cartera virtual ya no depende de una lista en memoria: usa SQLAlchemy y guard
 No existen todavía aplicación Android funcional, integración de datos de mercado, estrategias activas, órdenes simuladas ni trading real. El cálculo de riesgo sigue siendo informativo y no autoriza ejecución.
 
 Para conocer el estado comprobado más reciente, prevalece `docs/ESTADO_IMPLEMENTACION.md`.
+
+
+---
+
+## Actualización del inventario real — 5 de diciembre de 2026
+
+La descripción histórica de las secciones iniciales corresponde a la revisión documental original. La rama `main` contiene actualmente código ejecutable y las siguientes áreas verificadas:
+
+```text
+backend/
+├── app/
+│   ├── db/
+│   │   ├── base.py
+│   │   ├── models.py
+│   │   └── session.py
+│   ├── schemas/
+│   ├── services/
+│   └── main.py
+├── alembic/
+│   └── versions/
+│       ├── 0001_create_portfolio_ledger.py
+│       ├── 0002_risk_assessments.py
+│       └── 0003_paper_positions.py
+├── tests/
+├── pyproject.toml
+└── README.md
+
+engine/
+├── trading_engine/
+└── tests/
+
+.github/
+└── workflows/
+    └── python-tests.yml
+```
+
+### Persistencia y riesgo implementados
+
+- Cartera virtual y libro contable con SQLAlchemy/Alembic.
+- Depósitos, retiros, idempotencia y conciliación.
+- Auditoría de evaluaciones de riesgo en `risk_assessments`.
+- Tabla `paper_positions` para posiciones con estado `OPEN` o `CLOSED`, restricciones de integridad e índices.
+- El endpoint de riesgo ya no toma equity ni exposición desde el cliente: obtiene saldo del libro y suma nocionales de posiciones abiertas.
+- La evaluación sigue siendo informativa y devuelve `approved_for_simulation=false`.
+
+### Límites actuales
+
+La tabla `paper_positions` todavía no tiene un servicio operativo que cree o cierre posiciones; los tests insertan registros directamente para validar el cálculo de exposición. El saldo contable se usa como proxy de equity y no incorpora valoración mark-to-market ni P&L no realizado. No existen aún órdenes simuladas, integración de mercado ni aplicación Android.
+
+GitHub Actions ejecuta migraciones SQLite y PostgreSQL 16, además de pruebas automatizadas sobre PostgreSQL. El estado de la última ejecución debe confirmarse en Actions; una ejecución fallida intermedia no debe confundirse con la última versión corregida.
