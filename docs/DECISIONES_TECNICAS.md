@@ -67,8 +67,9 @@ La documentación define lo que se quiere construir. No demuestra que la aplicac
 ## 7. Parámetros iniciales de la cartera y del cálculo de riesgo
 
 - La cartera de demostración se crea por defecto con **1000 USDT**, pero el importe inicial se puede indicar al crearla. Es un valor de arranque del prototipo, no un capital recomendado ni una previsión de resultados.
-- El prototipo calcula un presupuesto de riesgo máximo del **1% del equity** hasta el stop y limita el nocional estimado de una posición al **10% del equity**. No permite apalancamiento.
-- Estos porcentajes son límites conservadores provisionales del primer prototipo, no parámetros de estrategia validados ni configuración definitiva del usuario. Antes de habilitar simulación de órdenes deberán ser configurables, probados con costes y exposición agregada, y aprobados como política de riesgo.
-- La cartera virtual ya utiliza SQLAlchemy y una migración Alembic. Con `DATABASE_URL` configurada como PostgreSQL, la persistencia se dirige a PostgreSQL; sin ella, usa SQLite local. La CI valida la migración y las pruebas con SQLite. Falta una prueba de integración contra PostgreSQL real, incluidas concurrencia y recuperación.
-- El endpoint de dimensionamiento es informativo y nunca aprueba ejecución. No equivale a un gestor de riesgo conectado al motor.
+- El cálculo de riesgo estima un presupuesto máximo del **1% del equity** para pérdida hasta stop más costes estimados de ida y vuelta. Limita la exposición nocional agregada a **10% del equity**, descontando la exposición existente suministrada por el llamador. No permite apalancamiento.
+- La petición admite estimaciones separadas de comisiones, spread y deslizamiento en puntos básicos de ida y vuelta. La exposición existente todavía no se obtiene de posiciones persistidas; por tanto, el cálculo no es todavía un control de cartera conectado.
+- Estos porcentajes son límites provisionales, no parámetros de estrategia validados ni configuración definitiva del usuario. Antes de habilitar órdenes simuladas deben aprobarse como política, integrarse con posiciones persistidas y probarse con costes y límites de mercado.
+- La cartera virtual usa SQLAlchemy/Alembic. GitHub Actions ha validado migración y pruebas sobre PostgreSQL 16, incluidas pruebas de retiros simultáneos y depósitos con idempotencia concurrente (runs #59 y #61). Esto no equivale a una certificación de producción ni a pruebas de recuperación ante fallos.
+- El endpoint de dimensionamiento sigue siendo informativo y siempre devuelve `approved_for_simulation=false`; no equivale a un gestor de riesgo conectado al motor.
 
