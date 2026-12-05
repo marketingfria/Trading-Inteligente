@@ -1,4 +1,6 @@
+from datetime import datetime
 from decimal import Decimal
+from uuid import UUID
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -29,6 +31,8 @@ class RiskCheckRequest(BaseModel):
 class RiskCheckResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
+    assessment_id: UUID | None = None
+    created_at: datetime | None = None
     approved_for_simulation: Literal[False] = False
     risk_limit_percent: Decimal
     max_risk_amount: Decimal
@@ -46,3 +50,17 @@ class RiskCheckResponse(BaseModel):
     estimated_total_loss: Decimal
     leverage_allowed: Literal[False] = False
     message: str
+
+
+class RiskAssessmentSummary(BaseModel):
+    assessment_id: UUID
+    decision: Literal["INFORMATIONAL_ONLY"]
+    side: Literal["LONG", "SHORT"]
+    suggested_quantity: Decimal
+    estimated_total_loss: Decimal
+    estimated_notional: Decimal
+    created_at: datetime
+
+
+class RiskAssessmentHistoryResponse(BaseModel):
+    assessments: tuple[RiskAssessmentSummary, ...]
