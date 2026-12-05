@@ -179,3 +179,25 @@ Feed de precios fiable, normalización y validación de cotizaciones, reglas tic
 - Pruebas nuevas: creación de intención sin aprobación ni reserva de exposición, idempotencia, conflicto por datos distintos, cancelación idempotente, reutilización de claves entre acciones, validación de precios MARKET/LIMIT y cartera inexistente.
 
 El run valida el código de la entrega 11. No acredita ejecución simulada ni conexión con mercado. El commit posterior de documentación no modificó código.
+
+
+## Entrega 12 — primera capa de datos de mercado (validación y persistencia)
+
+### Código incorporado en main
+
+- backend/app/db/models.py: modelo MarketQuoteModel.
+- backend/app/services/market_data_service.py: validación, persistencia y consulta de cotizaciones frescas.
+- backend/alembic/versions/0006_market_quotes.py: migración para la tabla market_quotes.
+- backend/tests/test_market_data.py: pruebas de payload, precisión decimal, spread, símbolo, timestamp, frescura y ausencia de datos.
+
+### Contrato de esta capa
+
+El servicio acepta un evento Binance Spot 24hrTicker ya recibido por un adaptador, valida el timestamp de evento E, símbolo s, bid b, ask a y último precio c. Conserva timestamp de origen y recepción por separado. Los precios deben ser positivos, finitos, con hasta 8 decimales y bid <= ask. Rechaza datos con más de 5 segundos de antigüedad y timestamps más de 2 segundos en el futuro. La consulta vuelve a comprobar la frescura y falla de forma cerrada si no hay cotización vigente.
+
+### Lo que NO está implementado
+
+Todavía no hay cliente WebSocket/REST conectado a Binance, bucle de suscripción, reconexión, health monitoring del feed, endpoint público ni consumidor conectado a PaperOrderService. Esta entrega no cambia estados de órdenes, no reserva exposición, no evalúa riesgo, no crea posiciones y no simula fills. Las pruebas con payloads controlados no equivalen a una conexión real ni a datos en vivo.
+
+### Verificación
+
+El código y la migración se incorporaron a main. El resultado de GitHub Actions run #142 debe confirmarse antes de declarar esta entrega validada; la verificación debe incluir migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL. El siguiente paso es revisar ese resultado y corregir cualquier fallo antes de conectar un adaptador de mercado real.
