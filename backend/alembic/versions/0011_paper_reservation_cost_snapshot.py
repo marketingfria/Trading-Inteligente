@@ -66,7 +66,7 @@ def upgrade() -> None:
     elif bind.dialect.name == "postgresql":
         op.execute("""
             CREATE FUNCTION prevent_paper_cash_reservation_mutation()
-            RETURNS trigger AS $
+            RETURNS trigger AS $fn$
             BEGIN
                 IF OLD.status = 'ACTIVE'
                    AND NEW.status IN ('RELEASED', 'CONSUMED')
@@ -89,7 +89,7 @@ def upgrade() -> None:
 
                 RAISE EXCEPTION 'paper cash reservation snapshot is immutable';
             END;
-            $ LANGUAGE plpgsql;
+            $fn$ LANGUAGE plpgsql;
         """)
         op.execute("""
             CREATE TRIGGER trg_paper_cash_reservations_immutable
