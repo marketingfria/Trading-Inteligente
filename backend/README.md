@@ -36,7 +36,8 @@ Documentación interactiva: `/docs`.
 
 - `GET /health`
 - `GET /api/v1/system/status`
-- `GET /api/v1/market-data/status`: informa configuración, conexión y contadores del feed público.\n- `GET /api/v1/market-data/health`: informa salud y frescura por símbolo; nunca autoriza ejecución.
+- `GET /api/v1/market-data/status`: informa configuración, conexión y contadores del feed público.
+- `GET /api/v1/market-data/health`: informa salud y frescura por símbolo; nunca autoriza ejecución.
 - `POST /api/v1/portfolio`: crea una cartera virtual; saldo inicial por defecto 1000 USDT, configurable.
 - `GET /api/v1/portfolio`: consulta la cartera y su libro de movimientos.
 - `GET /api/v1/portfolio/reconciliation`: verifica la coherencia del libro sin modificar datos.
