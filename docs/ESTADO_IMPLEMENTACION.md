@@ -28,7 +28,9 @@ El repositorio contiene una base inicial de backend y motor Python. La API ofrec
 ## Endpoints disponibles
 
 - `GET /health`: comprueba que la API responde; no verifica por sí solo la base de datos.
-- `GET /api/v1/system/status`: devuelve el estado inicial conservador.\n- `GET /api/v1/market-data/status`: informa el estado y contadores del feed opcional.\n- `GET /api/v1/market-data/health`: informa salud y frescura por símbolo; `execution_authorized=false`.
+- `GET /api/v1/system/status`: devuelve el estado inicial conservador.
+- `GET /api/v1/market-data/status`: informa el estado y contadores del feed opcional.
+- `GET /api/v1/market-data/health`: informa salud y frescura por símbolo; `execution_authorized=false`.
 - `POST /api/v1/portfolio`: crea la cartera virtual con 1000 USDT por defecto o un capital inicial configurado.
 - `GET /api/v1/portfolio`: devuelve cartera y libro contable.
 - `POST /api/v1/portfolio/deposits`: registra un depósito virtual idempotente.
@@ -274,5 +276,5 @@ El endpoint devuelve por símbolo el estado, timestamp de origen, edad calculada
 - La disponibilidad de la base de datos se refleja como estado degradado/error por símbolo, sin exponer detalles internos.
 - CI usa conectores y fuentes de prueba; no valida conectividad real a Binance.
 
-### Validación pendiente
-La rama `feature/market-data-health-monitoring` contiene esta entrega. No marcarla como terminada ni incorporarla a `main` hasta que CI valide SQLite, PostgreSQL 16 y la suite completa.
+### Validación CI y estado del PR
+GitHub Actions runs #184 (`47469354295`) y #185 (`47469378290`) terminaron **success** para los cambios de código y documentación de esta rama. Ambos ejecutaron instalación, migración SQLite, migración PostgreSQL 16 y la suite completa contra PostgreSQL. El head actual del PR #1 es `bac169d8812655432f25e86898efc49dc1f476cf`. La entrega está validada en CI dentro de la rama, pero el PR continúa abierto y en borrador; todavía no está incorporada en `main`. No se ha probado conectividad real con Binance.
