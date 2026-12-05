@@ -29,6 +29,7 @@ El repositorio contiene una base inicial de código Python. La API incorpora car
 - GET /api/v1/system/status: devuelve el estado inicial del sistema.
 - POST /api/v1/portfolio: crea la cartera virtual y registra el capital inicial.
 - GET /api/v1/portfolio: consulta cartera y libro contable.
+- GET /api/v1/portfolio/reconciliation: verifica integridad de asientos, capital inicial, signos, moneda y saldo acumulado.
 - POST /api/v1/portfolio/deposits: registra depósitos virtuales idempotentes.
 - POST /api/v1/portfolio/withdrawals: registra retiros virtuales idempotentes y bloquea saldo negativo.
 - POST /api/v1/risk/position-size: cálculo informativo de tamaño; nunca aprueba ejecución.
@@ -182,3 +183,18 @@ uvicorn app.main:app --reload
 - Se añadieron pruebas para depósitos, retiros, repetición idempotente, conflictos, saldo insuficiente, cartera inexistente y validación de importes.
 
 **Límites de validación:** esta entrega debe pasar el workflow CI antes de considerarse verificada. Las pruebas SQLite no demuestran todavía bloqueo concurrente ni aislamiento en PostgreSQL. No hay transferencias bancarias, depósitos de exchange ni movimientos de dinero real.
+
+
+---
+
+## Etapa 5 — Conciliación del libro contable
+
+- Se añadió `GET /api/v1/portfolio/reconciliation`, de solo lectura.
+- Comprueba que exista exactamente un asiento inicial y que su importe coincida con `initial_balance`.
+- Verifica moneda, tipo/signo de cada asiento y que el saldo acumulado nunca sea negativo.
+- Devuelve estado `CONSISTENT` o `INCONSISTENT`, saldo calculado, número de asientos e incidencias identificadas.
+- Se añadieron pruebas para libro consistente, capital inicial alterado y cartera inexistente.
+
+**Nota de diseño:** el saldo disponible se deriva del libro mayor; no existe un segundo saldo materializado que permita una comparación independiente. Esta conciliación verifica invariantes contables del propio libro, no una réplica de saldo externa.
+
+**Pendiente:** ejecutar el pipeline de GitHub Actions y, posteriormente, validar bloqueos y concurrencia contra PostgreSQL real.
