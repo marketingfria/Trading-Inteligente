@@ -222,4 +222,4 @@ El código y la migración se incorporaron a main. GitHub Actions run #142 termi
 
 ### CI
 
-GitHub Actions run #154 (`47461298810`) está en cola/en ejecución al redactar esta actualización. No declarar esta entrega validada hasta que instalación, migración SQLite, migración PostgreSQL 16 y suite completa PostgreSQL terminen en `success`. SHA de código: `13eea5db47d2c629c0e3cb31c17a4fe2d06ef06d`.
+GitHub Actions run #154 (`47461298810`) terminó `success` para el SHA `13eea5db47d2c629c0e3cb31c17a4fe2d06ef06d`, incluyendo instalación, migración SQLite, migración PostgreSQL 16 y suite completa PostgreSQL. Después se endureció el manejo de payload JSON malformado y se añadió una prueba adicional; la validación del SHA más reciente `4b8e939dd607cd0eab33137d25f4736b3a5173af` está en GitHub Actions run #158 (`47461371314`) y aún debe confirmarse. No considerar cerrada la entrega 13 hasta que run #158 termine `success`.
