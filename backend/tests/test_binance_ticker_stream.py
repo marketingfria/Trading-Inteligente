@@ -36,10 +36,7 @@ class FakeSocket:
         if not self.messages:
             self.stop_event.set()
             return "{}"
-        message = self.messages.pop(0)
-        if not self.messages:
-            self.stop_event.set()
-        return message
+        return self.messages.pop(0)
 
 
 class FakeConnection:
@@ -57,13 +54,13 @@ def test_stream_subscribes_and_accepts_combined_ticker_event():
     async def scenario():
         stop = asyncio.Event()
         payload = {
-        "e": "24hrTicker",
-        "E": 1796414400000,
-        "s": "BTCUSDT",
-        "b": "65000.1",
-        "a": "65000.2",
-        "c": "65000.15",
-    }
+            "e": "24hrTicker",
+            "E": 1796414400000,
+            "s": "BTCUSDT",
+            "b": "65000.1",
+            "a": "65000.2",
+            "c": "65000.15",
+        }
         socket = FakeSocket([json.dumps({"stream": "btcusdt@ticker", "data": payload})], stop)
         calls = []
 
@@ -96,13 +93,13 @@ def test_stream_rejects_unsubscribed_symbol_without_stopping():
     async def scenario():
         stop = asyncio.Event()
         invalid = {
-        "e": "24hrTicker",
-        "E": 1796414400000,
-        "s": "ETHUSDT",
-        "b": "2000",
-        "a": "2001",
-        "c": "2000.5",
-    }
+            "e": "24hrTicker",
+            "E": 1796414400000,
+            "s": "ETHUSDT",
+            "b": "2000",
+            "a": "2001",
+            "c": "2000.5",
+        }
         socket = FakeSocket([json.dumps({"data": invalid})], stop)
         market = FakeMarketData()
         stream = BinanceTickerStream(
