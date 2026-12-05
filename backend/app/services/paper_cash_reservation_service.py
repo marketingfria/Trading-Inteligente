@@ -1,0 +1,202 @@
+"""Internal atomic cash reservation service for paper LIMIT LONG orders."""
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.db.models import (
+    LedgerEntryModel,
+    PaperCashReservationModel,
+    PaperOrderModel,
+    PortfolioModel,
+)
+from app.db.session import SessionLocal
+from app.services.paper_cash_estimate_service import PaperCashEstimateService
+from app.services.portfolio_service import PortfolioService
+
+
+class CashReservationPortfolioMissingError(Exception):
+    pass
+
+
+class CashReservationOrderNotFoundError(Exception):
+    pass
+
+
+class CashReservationOrderStateError(Exception):
+    pass
+
+
+class CashReservationInsufficientCashError(Exception):
+    pass
+
+
+class CashReservationIdempotencyConflictError(Exception):
+    pass
+
+
+class CashReservationAlreadyExistsError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class PaperCashReservationSnapshot:
+    id: UUID
+    order_id: UUID
+    amount: Decimal
+    currency: str
+    status: str
+    idempotency_key: str
+    cost_policy_id: UUID
+    cost_policy_version: int
+    notional: Decimal
+    fee_allowance: Decimal
+    slippage_allowance: Decimal
+    created_at: datetime
+    resolved_at: datetime | None
+
+
+class PaperCashReservationService:
+    """Reserve cash using persisted order data and a locked approved cost policy."""
+
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session] = SessionLocal,
+        estimate_service: PaperCashEstimateService | None = None,
+    ) -> None:
+        self._session_factory = session_factory
+        self._estimate_service = estimate_service or PaperCashEstimateService(session_factory)
+        self._portfolio_service = PortfolioService(session_factory)
+
+    def reserve(
+        self, order_id: UUID, *, idempotency_key: str
+    ) -> PaperCashReservationSnapshot:
+        key = idempotency_key.strip()
+        if not key or len(key) > 128:
+            raise ValueError("La clave idempotente debe tener entre 1 y 128 caracteres.")
+
+        try:
+            with self._session_factory.begin() as session:
+                portfolio = session.scalar(
+                    select(PortfolioModel)
+                    .where(PortfolioModel.singleton_key == 1)
+                    .with_for_update()
+                )
+                if portfolio is None:
+                    raise CashReservationPortfolioMissingError
+
+                order = session.scalar(
+                    select(PaperOrderModel)
+                    .where(
+                        PaperOrderModel.id == str(order_id),
+                        PaperOrderModel.portfolio_id == portfolio.id,
+                    )
+                    .with_for_update()
+                )
+                if order is None:
+                    raise CashReservationOrderNotFoundError
+
+                prior_by_key = session.scalar(
+                    select(PaperCashReservationModel)
+                    .where(PaperCashReservationModel.idempotency_key == key)
+                    .with_for_update()
+                )
+                if prior_by_key is not None:
+                    if prior_by_key.order_id != order.id:
+                        raise CashReservationIdempotencyConflictError
+                    return self._snapshot(prior_by_key)
+
+                existing_for_order = session.scalar(
+                    select(PaperCashReservationModel)
+                    .where(PaperCashReservationModel.order_id == order.id)
+                    .with_for_update()
+                )
+                if existing_for_order is not None:
+                    raise CashReservationAlreadyExistsError
+
+                if order.status != "AWAITING_PRICE":
+                    raise CashReservationOrderStateError(
+                        "Solo se reservan órdenes pendientes de precio."
+                    )
+
+                estimate = self._estimate_service.estimate_in_session(
+                    session,
+                    order_id,
+                    portfolio=portfolio,
+                    order=order,
+                )
+
+                ledger_value = session.scalar(
+                    select(func.coalesce(func.sum(LedgerEntryModel.amount), 0)).where(
+                        LedgerEntryModel.portfolio_id == portfolio.id
+                    )
+                )
+                ledger_cash = Decimal(str(ledger_value or 0))
+                reserved_cash = self._portfolio_service._active_reserved_cash(
+                    session, portfolio
+                )
+                available_cash = ledger_cash - reserved_cash
+                if estimate.required_cash > available_cash:
+                    raise CashReservationInsufficientCashError(
+                        "El efectivo disponible no cubre el nominal y los costes estimados."
+                    )
+
+                now = datetime.now(timezone.utc)
+                reservation = PaperCashReservationModel(
+                    id=str(uuid4()),
+                    portfolio_id=portfolio.id,
+                    order_id=order.id,
+                    cost_policy_id=str(estimate.policy_id),
+                    cost_policy_version=estimate.policy_version,
+                    notional=estimate.notional,
+                    fee_allowance=estimate.fee_allowance,
+                    slippage_allowance=estimate.slippage_allowance,
+                    amount=estimate.required_cash,
+                    currency=estimate.quote_currency,
+                    status="ACTIVE",
+                    idempotency_key=key,
+                    created_at=now,
+                    resolved_at=None,
+                )
+                session.add(reservation)
+                session.flush()
+                return self._snapshot(reservation)
+        except IntegrityError as exc:
+            raise CashReservationIdempotencyConflictError(
+                "Conflicto de unicidad al reservar efectivo; consulta el estado y reintenta."
+            ) from exc
+
+    @staticmethod
+    def _snapshot(
+        reservation: PaperCashReservationModel,
+    ) -> PaperCashReservationSnapshot:
+        if (
+            reservation.cost_policy_id is None
+            or reservation.cost_policy_version is None
+            or reservation.notional is None
+            or reservation.fee_allowance is None
+            or reservation.slippage_allowance is None
+        ):
+            raise RuntimeError("La reserva no contiene una instantánea completa de costes.")
+        return PaperCashReservationSnapshot(
+            id=UUID(reservation.id),
+            order_id=UUID(reservation.order_id),
+            amount=reservation.amount,
+            currency=reservation.currency,
+            status=reservation.status,
+            idempotency_key=reservation.idempotency_key,
+            cost_policy_id=UUID(reservation.cost_policy_id),
+            cost_policy_version=reservation.cost_policy_version,
+            notional=reservation.notional,
+            fee_allowance=reservation.fee_allowance,
+            slippage_allowance=reservation.slippage_allowance,
+            created_at=reservation.created_at,
+            resolved_at=reservation.resolved_at,
+        )
+
+
+paper_cash_reservation_service = PaperCashReservationService()
