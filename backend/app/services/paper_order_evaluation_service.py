@@ -3,7 +3,7 @@
 This service appends an audit decision only. It never mutates orders, positions,
 portfolio balances, exposure reservations, or exchange state.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from uuid import UUID, uuid4
 
@@ -34,9 +34,15 @@ class PaperOrderEvaluationService:
         self,
         market_data: MarketDataService,
         session_factory: sessionmaker[Session] = SessionLocal,
+        feed_message_max_age: timedelta = timedelta(seconds=10),
+        feed_message_future_tolerance: timedelta = timedelta(seconds=2),
     ) -> None:
+        if feed_message_max_age <= timedelta(0) or feed_message_future_tolerance < timedelta(0):
+            raise ValueError("Las ventanas temporales del feed deben ser válidas.")
         self._market_data = market_data
         self._session_factory = session_factory
+        self._feed_message_max_age = feed_message_max_age
+        self._feed_message_future_tolerance = feed_message_future_tolerance
 
     def evaluate(
         self,
@@ -82,11 +88,13 @@ class PaperOrderEvaluationService:
                 or not feed_active
                 or not connected
                 or last_message is None
+                or current - last_message > self._feed_message_max_age
+                or current - last_message < -self._feed_message_future_tolerance
             ):
                 decision = "WAITING_FOR_FEED"
                 reason = (
-                    "El feed no está habilitado, activo, conectado y con al menos "
-                    "un mensaje recibido en esta sesión."
+                    "El feed no está habilitado, activo, conectado y con un mensaje "
+                    "reciente (máximo 10 s; tolerancia futura 2 s)."
                 )
             else:
                 try:
