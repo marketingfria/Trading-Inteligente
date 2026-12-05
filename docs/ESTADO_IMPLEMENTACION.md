@@ -373,7 +373,7 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 
 ### Entrega 17A-3 — esquema de políticas de costes versionadas
 
-**Estado: código y pruebas añadidos; pendiente de CI. No habilita reservas.**
+**Estado: código y pruebas añadidos; CI #217 y #218 completados con success. No habilita reservas.**
 
 - Se añade la tabla `paper_cost_policies` mediante migración `0009_paper_cost_policies`.
 - Cada versión define símbolo, moneda cotizada, tasa de comisión y colchón de deslizamiento como `Decimal/Numeric`.
@@ -382,3 +382,17 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - Se añaden pruebas de persistencia, restricciones y duplicidad.
 - No se insertan tasas de ejemplo ni políticas activas. No existe todavía servicio de aprobación ni cálculo de reservas; la tabla vacía/draft hace que la reserva deba seguir bloqueada.
 - La política aún requiere definición operativa de quién/qué aprueba, cómo se actualiza sin modificar versiones usadas y cómo se verifica contra costes reales del proveedor. Hasta entonces, ninguna reserva puede considerarse autorizada.
+
+
+### Entrega 17A-4 — estimación interna de efectivo para órdenes LIMIT LONG
+
+**Estado: servicio interno añadido; pendiente de CI. No crea ni activa reservas.**
+
+- Se añade `PaperCashEstimateService`, que recibe el identificador de una orden persistida y lee la cartera, orden y política desde la base de datos. No acepta cantidades, precios ni tasas suministradas por el cliente.
+- Solo admite órdenes `LIMIT LONG` Spot con moneda de cotización USDT y cartera USDT. MARKET, SHORT y símbolos que no terminen en USDT se rechazan.
+- Solo utiliza una política `APPROVED` que coincida exactamente con símbolo y moneda. Cero políticas aprobadas bloquea el cálculo; más de una también lo bloquea por ambigüedad.
+- Calcula nominal, comisión estimada y colchón de deslizamiento con `Decimal`; cada importe se redondea hacia arriba a 8 decimales para no infravalorar efectivo.
+- El servicio es estrictamente de lectura. No crea registros en `paper_cash_reservations`, no modifica el ledger, órdenes, posiciones ni evaluaciones, y no crea fills.
+- Se añaden pruebas para política ausente/DRAFT, políticas aprobadas ambiguas, órdenes no admitidas, cálculo exacto y ausencia de efectos laterales.
+- No se ha creado ninguna política aprobada ni se han introducido tasas predeterminadas. La tabla sigue sin autorizar reservas mientras no exista una aprobación operativa controlada y evidencia de costes.
+- La integración de reservas sigue bloqueada: primero hay que implementar y probar aprobación/versionado inmutable, saldo disponible neto de reservas, retiros concurrentes y cancelación/liberación atómica.
