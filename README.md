@@ -6,7 +6,7 @@ Proyecto de una aplicación Android conectada a un backend y a un motor de anál
 
 **Fundamentos iniciales en desarrollo.** El repositorio contiene una API FastAPI, un esqueleto del motor Python, una cartera virtual persistente, un registro inicial de posiciones paper y un cálculo informativo de riesgo que obtiene saldo y exposición desde PostgreSQL/SQLite. GitHub Actions valida migraciones y pruebas contra PostgreSQL 16.
 
-Se incorporó un servicio interno transaccional que revalida el riesgo y abre/cierra registros de posiciones paper con auditoría e idempotencia. No tiene endpoints públicos, no crea órdenes paper y no está conectado al motor. El saldo disponible del libro se usa como proxy de equity; no incorpora valoración a mercado ni P&L no realizado. El endpoint de cálculo de riesgo sigue siendo informativo.
+Se incorporó un servicio interno transaccional que revalida el riesgo y abre/cierra registros de posiciones paper con auditoría e idempotencia. También existe un registro interno de intenciones MARKET/LIMIT (`AWAITING_PRICE`) con cancelación local e idempotencia. Estas intenciones no están autorizadas, no reservan exposición y no se ejecutan. Ninguno de estos servicios tiene endpoints públicos ni está conectado al motor. El saldo disponible del libro se usa como proxy de equity; no incorpora valoración a mercado ni P&L no realizado. El endpoint de cálculo de riesgo sigue siendo informativo.
 
 Todavía no existe una aplicación Android funcional, conexión de mercado ni estrategia operativa. El sistema continúa en modo seguro: no opera con dinero real ni envía órdenes a exchanges.
 
@@ -61,3 +61,6 @@ El informe maestro es la autoridad técnica; el catálogo es la autoridad funcio
 ### Guard transaccional interno
 
 El servicio interno de posiciones serializa aperturas/cierres mediante bloqueo de la fila de cartera, deriva saldo y exposición desde la base de datos, aplica el cálculo central de riesgo y registra posición más auditoría en la misma transacción. No habilita ejecución de órdenes ni trading real. Consulta `docs/ESTADO_IMPLEMENTACION.md` para el estado de CI y los límites exactos.
+
+
+El registro de órdenes paper es únicamente una capa de intención y auditoría. Sin cotizaciones verificadas, matching, validación de riesgo al fill y reserva transaccional de exposición, el sistema no simula ejecuciones ni crea operaciones desde órdenes.
