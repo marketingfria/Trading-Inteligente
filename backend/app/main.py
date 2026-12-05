@@ -1,5 +1,10 @@
-from fastapi import FastAPI, HTTPException, status
+import asyncio
+import os
+from contextlib import asynccontextmanager, suppress
 
+from fastapi import FastAPI, HTTPException, Request, status
+
+from app.db.session import SessionLocal
 from app.schemas.portfolio import (
     CreatePortfolioRequest,
     LedgerMovementRequest,
@@ -8,6 +13,8 @@ from app.schemas.portfolio import (
 from app.schemas.reconciliation import ReconciliationResponse
 from app.schemas.risk import RiskAssessmentHistoryResponse, RiskCheckRequest, RiskCheckResponse
 from app.schemas.system import SystemStatus
+from app.services.binance_ticker_stream import BinanceTickerStream
+from app.services.market_data_service import MarketDataService
 from app.services.portfolio_service import (
     IdempotencyConflictError,
     InsufficientBalanceError,
@@ -18,121 +25,201 @@ from app.services.portfolio_service import (
 from app.services.risk_service import PortfolioMissingForRiskError, risk_assessment_service
 from app.services.system_service import get_system_status
 
-app = FastAPI(
-    title="Trading Inteligente API",
-    version="0.6.0",
-    description=(
-        "API inicial de Trading Inteligente. Incluye cartera virtual persistente, "
-        "movimientos contables idempotentes, conciliación de cartera y cálculo informativo de riesgo; "
-        "no envía órdenes ni opera con dinero real."
-    ),
-)
+
+def _env_enabled() -> bool:
+    value = os.getenv("MARKET_DATA_ENABLED", "false").strip().lower()
+    if value not in {"true", "false", "1", "0", "yes", "no"}:
+        raise ValueError("MARKET_DATA_ENABLED debe ser true o false.")
+    return value in {"true", "1", "yes"}
 
 
-@app.get("/health", tags=["Sistema"])
-def health() -> dict[str, str]:
-    return {"status": "ok", "service": "trading-inteligente"}
+def _env_symbols() -> list[str]:
+    return [item.strip().upper() for item in os.getenv("MARKET_DATA_SYMBOLS", "").split(",") if item.strip()]
 
 
-@app.get("/api/v1/system/status", response_model=SystemStatus, tags=["Sistema"])
-def system_status() -> SystemStatus:
-    return get_system_status()
+def create_app(
+    *,
+    market_data_enabled: bool | None = None,
+    market_data_symbols: list[str] | None = None,
+    market_data_session_factory=SessionLocal,
+    market_data_connect_factory=None,
+) -> FastAPI:
+    enabled = _env_enabled() if market_data_enabled is None else market_data_enabled
+    symbols = _env_symbols() if market_data_symbols is None else [
+        item.strip().upper() for item in market_data_symbols if item.strip()
+    ]
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        application.state.market_feed = None
+        application.state.market_feed_task = None
+        application.state.market_feed_stop = None
+        if enabled:
+            if not symbols:
+                raise ValueError(
+                    "MARKET_DATA_ENABLED=true requiere MARKET_DATA_SYMBOLS con al menos un símbolo."
+                )
+            market_data = MarketDataService(session_factory=market_data_session_factory)
+            stream = BinanceTickerStream(
+                symbols=symbols,
+                market_data=market_data,
+                connect_factory=market_data_connect_factory,
+            )
+            stop_event = asyncio.Event()
+            application.state.market_feed = stream
+            application.state.market_feed_stop = stop_event
+            application.state.market_feed_task = asyncio.create_task(
+                stream.run_forever(stop_event), name="binance-ticker-stream"
+            )
+        try:
+            yield
+        finally:
+            stop_event = application.state.market_feed_stop
+            task = application.state.market_feed_task
+            if stop_event is not None:
+                stop_event.set()
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+    application = FastAPI(
+        title="Trading Inteligente API",
+        version="0.7.0",
+        description=(
+            "API de Trading Inteligente. Incluye cartera virtual, auditoría de riesgo y "
+            "datos públicos de mercado opcionales en solo lectura; no envía órdenes ni opera con dinero real."
+        ),
+        lifespan=lifespan,
+    )
+    application.state.market_data_enabled = enabled
+    application.state.market_data_symbols = tuple(symbols)
+    application.state.market_feed = None
+    application.state.market_feed_task = None
+    application.state.market_feed_stop = None
+
+    @application.get("/health", tags=["Sistema"])
+    def health() -> dict[str, str]:
+        return {"status": "ok", "service": "trading-inteligente"}
+
+    @application.get("/api/v1/system/status", response_model=SystemStatus, tags=["Sistema"])
+    def system_status() -> SystemStatus:
+        return get_system_status()
+
+    @application.get("/api/v1/market-data/status", tags=["Datos de mercado"])
+    def market_data_status(request: Request) -> dict:
+        stream = request.app.state.market_feed
+        task = request.app.state.market_feed_task
+        if stream is None:
+            return {
+                "enabled": False,
+                "configured": False,
+                "feed_active": False,
+                "connected": False,
+                "symbols": list(request.app.state.market_data_symbols),
+                "received_messages": 0,
+                "accepted_quotes": 0,
+                "rejected_messages": 0,
+                "reconnects": 0,
+                "last_message_at": None,
+                "last_error": None,
+            }
+        feed = stream.status()
+        return {
+            "enabled": True,
+            "configured": True,
+            "feed_active": task is not None and not task.done(),
+            "connected": feed.connected,
+            "symbols": list(feed.subscribed_symbols),
+            "received_messages": feed.received_messages,
+            "accepted_quotes": feed.accepted_quotes,
+            "rejected_messages": feed.rejected_messages,
+            "reconnects": feed.reconnects,
+            "last_message_at": feed.last_message_at,
+            "last_error": feed.last_error,
+        }
+
+    @application.post(
+        "/api/v1/portfolio",
+        response_model=PortfolioResponse,
+        status_code=status.HTTP_201_CREATED,
+        tags=["Cartera virtual"],
+    )
+    def create_portfolio(request: CreatePortfolioRequest) -> PortfolioResponse:
+        try:
+            return portfolio_service.create(request)
+        except PortfolioAlreadyExistsError:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Ya existe una cartera virtual en esta instancia.",
+            )
+
+    @application.get("/api/v1/portfolio", response_model=PortfolioResponse, tags=["Cartera virtual"])
+    def get_portfolio() -> PortfolioResponse:
+        try:
+            return portfolio_service.get()
+        except PortfolioNotFoundError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Todavía no se ha creado una cartera virtual.",
+            )
+
+    @application.post("/api/v1/portfolio/deposits", response_model=PortfolioResponse, tags=["Cartera virtual"])
+    def deposit_to_portfolio(request: LedgerMovementRequest) -> PortfolioResponse:
+        try:
+            return portfolio_service.deposit(request)
+        except PortfolioNotFoundError:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
+        except IdempotencyConflictError:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="La clave de idempotencia ya se utilizó con otros datos.")
+
+    @application.post("/api/v1/portfolio/withdrawals", response_model=PortfolioResponse, tags=["Cartera virtual"])
+    def withdraw_from_portfolio(request: LedgerMovementRequest) -> PortfolioResponse:
+        try:
+            return portfolio_service.withdraw(request)
+        except PortfolioNotFoundError:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
+        except InsufficientBalanceError:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Saldo virtual insuficiente.")
+        except IdempotencyConflictError:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="La clave de idempotencia ya se utilizó con otros datos.")
+
+    @application.get(
+        "/api/v1/portfolio/reconciliation",
+        response_model=ReconciliationResponse,
+        tags=["Cartera virtual"],
+    )
+    def reconcile_portfolio() -> ReconciliationResponse:
+        try:
+            return portfolio_service.reconcile()
+        except PortfolioNotFoundError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Todavía no se ha creado una cartera virtual.",
+            )
+
+    @application.post(
+        "/api/v1/risk/position-size",
+        response_model=RiskCheckResponse,
+        tags=["Gestión de riesgo"],
+    )
+    def risk_position_size(request: RiskCheckRequest) -> RiskCheckResponse:
+        try:
+            return risk_assessment_service.assess(request)
+        except PortfolioMissingForRiskError:
+            raise HTTPException(status_code=404, detail="Primero debes crear la cartera virtual.")
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="No se pudo guardar la auditoría de riesgo.") from exc
+
+    @application.get(
+        "/api/v1/risk/assessments",
+        response_model=RiskAssessmentHistoryResponse,
+        tags=["Gestión de riesgo"],
+    )
+    def risk_assessment_history() -> RiskAssessmentHistoryResponse:
+        return risk_assessment_service.history()
+
+    return application
 
 
-@app.post(
-    "/api/v1/portfolio",
-    response_model=PortfolioResponse,
-    status_code=status.HTTP_201_CREATED,
-    tags=["Cartera virtual"],
-)
-def create_portfolio(request: CreatePortfolioRequest) -> PortfolioResponse:
-    try:
-        return portfolio_service.create(request)
-    except PortfolioAlreadyExistsError:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Ya existe una cartera virtual en esta instancia.",
-        )
-
-
-@app.get(
-    "/api/v1/portfolio",
-    response_model=PortfolioResponse,
-    tags=["Cartera virtual"],
-)
-def get_portfolio() -> PortfolioResponse:
-    try:
-        return portfolio_service.get()
-    except PortfolioNotFoundError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Todavía no se ha creado una cartera virtual.",
-        )
-
-
-@app.post(
-    "/api/v1/portfolio/deposits",
-    response_model=PortfolioResponse,
-    tags=["Cartera virtual"],
-)
-def deposit_to_portfolio(request: LedgerMovementRequest) -> PortfolioResponse:
-    try:
-        return portfolio_service.deposit(request)
-    except PortfolioNotFoundError:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
-    except IdempotencyConflictError:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="La clave de idempotencia ya se utilizó con otros datos.")
-
-
-@app.post(
-    "/api/v1/portfolio/withdrawals",
-    response_model=PortfolioResponse,
-    tags=["Cartera virtual"],
-)
-def withdraw_from_portfolio(request: LedgerMovementRequest) -> PortfolioResponse:
-    try:
-        return portfolio_service.withdraw(request)
-    except PortfolioNotFoundError:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
-    except InsufficientBalanceError:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Saldo virtual insuficiente.")
-    except IdempotencyConflictError:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="La clave de idempotencia ya se utilizó con otros datos.")
-
-
-@app.get(
-    "/api/v1/portfolio/reconciliation",
-    response_model=ReconciliationResponse,
-    tags=["Cartera virtual"],
-)
-def reconcile_portfolio() -> ReconciliationResponse:
-    try:
-        return portfolio_service.reconcile()
-    except PortfolioNotFoundError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Todavía no se ha creado una cartera virtual.",
-        )
-
-
-@app.post(
-    "/api/v1/risk/position-size",
-    response_model=RiskCheckResponse,
-    tags=["Gestión de riesgo"],
-)
-def risk_position_size(request: RiskCheckRequest) -> RiskCheckResponse:
-    try:
-        return risk_assessment_service.assess(request)
-    except PortfolioMissingForRiskError:
-        raise HTTPException(status_code=404, detail="Primero debes crear la cartera virtual.")
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail="No se pudo guardar la auditoría de riesgo.") from exc
-
-
-@app.get(
-    "/api/v1/risk/assessments",
-    response_model=RiskAssessmentHistoryResponse,
-    tags=["Gestión de riesgo"],
-)
-def risk_assessment_history() -> RiskAssessmentHistoryResponse:
-    return risk_assessment_service.history()
+app = create_app()
