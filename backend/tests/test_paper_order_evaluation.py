@@ -129,6 +129,7 @@ def test_feed_or_price_unavailable_fails_closed(
         feed_enabled=enabled,
         feed_active=active,
         connected=connected,
+        last_message_at=now,
         now=now,
     )
     assert result["decision"] == expected
