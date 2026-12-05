@@ -97,3 +97,18 @@ Se ha añadido la migración `0010_cost_policy_approval_controls` y el servicio 
 - La aprobación no demuestra que las tasas coincidan con costes reales. No se debe crear una política aprobada para producción/paper operativo sin evidencia y revisión explícita de las tarifas aplicables.
 
 **Siguiente barrera:** antes de crear reservas activas, ampliar `PaperCashReservationModel` para guardar la referencia exacta a la política aprobada y su versión, y después integrar saldo reservado, retiros y cancelación atómica. Esta entrega no autoriza reservas, fills ni ejecución.
+
+
+## 9. Estado posterior a Entrega 17B-2 — cartera y retiros conscientes de reservas
+
+El backend ahora distingue tres magnitudes:
+
+- `ledger_balance`: suma del libro contable append-only.
+- `reserved_cash`: suma de reservas `ACTIVE` de la cartera y moneda.
+- `available_balance`: `ledger_balance - reserved_cash`.
+
+Los retiros se validan contra `available_balance`. Depósitos siguen aumentando el ledger y, por tanto, el efectivo disponible neto. Las reservas no generan asientos ni se presentan como gastos.
+
+Las consultas de cartera, conciliación y movimientos bloquean primero la fila de cartera. Los futuros servicios de creación/cancelación de reservas deben respetar ese mismo orden raíz y después bloquear orden y reserva. La conciliación también detecta moneda incompatible, orden asociada no válida y reservas que superen el efectivo contable.
+
+La implementación ya está cubierta por pruebas PostgreSQL de retiros concurrentes con efectivo reservado. Sin embargo, todavía no existe un servicio de creación/liberación de reservas. El esquema de reserva debe ampliarse para guardar el ID y la versión exacta de la política de costes usada antes de habilitar ese servicio.
