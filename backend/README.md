@@ -43,7 +43,6 @@ Documentación interactiva: `/docs`.
 - `POST /api/v1/portfolio/withdrawals`: registra un retiro virtual; rechaza importes superiores al saldo disponible.
 - `POST /api/v1/risk/position-size`: calcula tamaño usando el saldo contable y la exposición de posiciones `OPEN` persistidas; guarda la evaluación `INFORMATIONAL_ONLY`. No crea ni aprueba órdenes.
 - `GET /api/v1/risk/assessments`: consulta las últimas 50 evaluaciones auditadas.
-- `GET /api/v1/risk/assessments`: consulta las últimas 50 evaluaciones auditadas.
 
 ## Base de datos y migraciones
 
@@ -89,3 +88,19 @@ Las pruebas de persistencia usan SQLite local. Esto comprueba la lógica transac
 ## Conciliación del libro virtual
 
 `GET /api/v1/portfolio/reconciliation` comprueba que exista exactamente un asiento inicial, que coincida con el capital configurado, que cada movimiento tenga moneda y signo válidos y que el saldo acumulado no sea negativo. Devuelve `CONSISTENT` o `INCONSISTENT`, el saldo calculado, el número de asientos y una lista de incidencias. Es una comprobación de integridad del libro; no compara contra un saldo materializado independiente porque el libro contable es la fuente de verdad.
+
+
+## Guard transaccional interno de posiciones — entrega 10
+
+Se añadió `PaperPositionService` como componente **interno**, sin rutas HTTP públicas y sin conexión al motor de trading. Toda apertura y cierre de posiciones nuevas debe pasar por este servicio; no se debe escribir directamente en `paper_positions` desde estrategias o controladores.
+
+- Apertura: bloquea la fila singleton de cartera con `SELECT FOR UPDATE`, obtiene el saldo del libro y la exposición de posiciones abiertas, recalcula el tamaño permitido con los límites de riesgo y costes, y rechaza la cantidad solicitada si supera `suggested_quantity`.
+- Si la cantidad pasa, inserta la posición `OPEN` y su auditoría `OPEN` dentro de la misma transacción.
+- Idempotencia de apertura: `idempotency_key` única; repetir los mismos datos devuelve la misma posición y reutilizar la clave con datos diferentes produce conflicto.
+- Cierre: bloquea la misma fila de cartera, valida que la posición pertenezca a la cartera y siga abierta, cambia su estado a `CLOSED` y registra auditoría en una sola transacción.
+- Idempotencia de cierre: la clave de cierre queda registrada en `position_audits`; repetirla sobre la misma posición devuelve el resultado ya cerrado.
+- La migración `0004_position_execution_guard` añade stop, claves idempotentes y `position_audits`.
+
+El cierre **no calcula P&L**, no acredita efectivo y no representa una ejecución de mercado: solo cambia el estado del registro de exposición. No hay endpoints de apertura/cierre, órdenes paper, precios de salida ni ejecución. El servicio interno no equivale todavía a un simulador de órdenes.
+
+La serialización concurrente depende de que todos los escritores futuros bloqueen la misma fila de cartera y usen este servicio. Las pruebas PostgreSQL de aperturas concurrentes deben demostrar que dos peticiones que individualmente caben, pero juntas exceden el tope, no pueden aprobarse ambas. La migración y la suite de pruebas deben quedar verdes en GitHub Actions antes de considerar verificada esta entrega.
