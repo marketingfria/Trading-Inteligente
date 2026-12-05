@@ -158,8 +158,8 @@ def test_validator_accepts_exact_decimal_boundaries():
 @pytest.mark.parametrize(
     ("quantity", "price", "error"),
     [
-        (Decimal("0.101"), Decimal("100.00"), TradingRuleQuantityStepError),
-        (Decimal("0.100"), Decimal("100.01"), None),
+        (Decimal("0.1005"), Decimal("100.00"), TradingRuleQuantityStepError),
+        (Decimal("0.100"), Decimal("100.005"), None),
         (Decimal("0.050"), Decimal("100.00"), TradingRuleQuantityBoundsError),
         (Decimal("2.000"), Decimal("100.00"), TradingRuleQuantityBoundsError),
         (Decimal("0.100"), Decimal("10.00"), TradingRuleMinimumNotionalError),
