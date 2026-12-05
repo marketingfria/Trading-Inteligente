@@ -111,3 +111,8 @@ La intención no es una orden ejecutable: `risk_decision=NOT_EVALUATED`, no rese
 Antes de cualquier fill deben existir: fuente de mercado validada, reglas tick/lot, evaluación de riesgo al precio de ejecución, reserva de exposición transaccional, matching limit, fills parciales, costes y reconciliación de posición. No simular ejecuciones usando precios inventados ni marcar `AWAITING_PRICE` como autorizada.
 
 La migración 0005 y las pruebas del ciclo de vida deben quedar verdes en SQLite y PostgreSQL 16 en CI antes de declarar verificada esta entrega.
+
+
+### Verificación de la entrega 11
+
+GitHub Actions run #130 terminó `success` para el SHA `74c587aaeb8ea96721104ee87f36ee2f41c35955`. Migraciones SQLite y PostgreSQL 16, más las pruebas completas contra PostgreSQL, quedaron correctas. Referencia: https://github.com/marketingfria/Trading-Inteligente/actions/runs/47458932854. El alcance es el registro/cancelación local de intenciones, no ejecución.
