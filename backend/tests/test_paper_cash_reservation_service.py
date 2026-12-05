@@ -352,7 +352,7 @@ def test_cancel_releases_reservation_without_changing_market_rule_snapshot(reser
         )
         assert saved.status == "RELEASED"
         assert saved.trading_rule_id == str(rule_id)
-        assert after == tuple(str(v) if isinstance(v, UUID) else v for v in before)
+        assert after == (str(before[0]), *before[1:])
 
 
 def test_reservation_market_rule_snapshot_cannot_be_modified(reservation_context):
