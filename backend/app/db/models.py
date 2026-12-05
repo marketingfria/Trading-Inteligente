@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Integer, JSON, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -48,7 +48,7 @@ class RiskAssessmentModel(Base):
     __tablename__ = "risk_assessments"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    request_payload: Mapped[dict] = mapped_column(__import__("sqlalchemy").JSON, nullable=False)
+    request_payload: Mapped[dict] = mapped_column(JSON, nullable=False)
     result_payload: Mapped[dict] = mapped_column(__import__("sqlalchemy").JSON, nullable=False)
     decision: Mapped[str] = mapped_column(String(32), nullable=False, default="INFORMATIONAL_ONLY")
     created_at: Mapped[datetime] = mapped_column(
