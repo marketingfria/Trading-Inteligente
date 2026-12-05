@@ -18,7 +18,7 @@ El repositorio contiene una base inicial de backend y motor Python. La API ofrec
 | SQLite | Validación local/CI | Base por defecto cuando no se configura DATABASE_URL. |
 | PostgreSQL | En validación CI | Workflow con servicio PostgreSQL, migración y pruebas de concurrencia. No equivale aún a producción. |
 | Libro contable virtual | Inicial | Capital inicial, depósitos, retiros, idempotencia y conciliación. |
-| Riesgo | Informativo ampliado | Incluye costes estimados de ida y vuelta y capacidad nocional restante; no está conectado a posiciones persistidas ni autoriza ejecución. |
+| Riesgo | Cálculo informativo auditado | Registra cada evaluación en PostgreSQL/SQLite y ofrece historial; aún no consulta posiciones ni aprueba ejecución. |
 | Motor Python | Esqueleto | Snapshot inicial detenido; no consume mercado ni genera órdenes. |
 | Datos de mercado | Pendiente | Sin conexión a Binance ni a otro proveedor. |
 | Órdenes paper | Pendiente | No existen todavía órdenes simuladas ni posiciones. |
