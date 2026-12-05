@@ -53,21 +53,6 @@ class PaperOrderEvaluationService:
             decision = "WAITING_FOR_FEED"
             reason = "El feed de mercado no está habilitado, activo y conectado."
         else:
-            try:
-                # The quote service rechecks its 5-second freshness window.
-                quote = self._market_data.get_latest_quote_for_evaluation(
-                    # This method is deliberately not assumed to exist; use the
-                    # public freshness-checked lookup below.
-                    "",
-                    now=current,
-                )
-            except AttributeError:
-                quote = None
-            except MarketQuoteError:
-                quote = None
-
-            # Fetch the actual symbol only after the persisted order is locked
-            # below. No client-supplied symbol or price participates.
             decision = "WAITING_FOR_PRICE"
             reason = "No hay una cotización vigente disponible."
 
