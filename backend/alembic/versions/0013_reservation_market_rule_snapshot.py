@@ -132,6 +132,19 @@ def _create_postgresql_trigger() -> None:
 
 
 def upgrade() -> None:
+    bind = op.get_bind()
+    legacy_active = bind.execute(
+        sa.text(
+            "SELECT count(*) FROM paper_cash_reservations "
+            "WHERE status = 'ACTIVE'"
+        )
+    ).scalar_one()
+    if legacy_active:
+        raise RuntimeError(
+            "La migración 0013 requiere resolver/cancelar las reservas ACTIVE existentes "
+            "antes de añadir snapshots de reglas de mercado; no se inventarán filtros históricos."
+        )
+
     with op.batch_alter_table("paper_cash_reservations") as batch_op:
         batch_op.add_column(sa.Column("trading_rule_id", sa.String(length=36), nullable=True))
         batch_op.add_column(sa.Column("trading_rule_version", sa.Integer(), nullable=True))
@@ -154,7 +167,6 @@ def upgrade() -> None:
             "AND max_quantity >= min_quantity AND min_notional IS NOT NULL AND min_notional > 0)",
         )
 
-    bind = op.get_bind()
     if bind.dialect.name == "sqlite":
         op.execute("DROP TRIGGER IF EXISTS trg_paper_cash_reservations_immutable_update")
         _create_sqlite_trigger()
