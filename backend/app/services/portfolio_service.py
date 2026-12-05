@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
-from app.db.models import LedgerEntryModel, PaperPositionModel, PortfolioModel
+from app.db.models import LedgerEntryModel, PaperPositionModel, PortfolioModel, PositionAuditModel
 from app.db.session import SessionLocal, persistence_backend
 from app.schemas.reconciliation import ReconciliationIssue, ReconciliationResponse
 from app.schemas.portfolio import (
