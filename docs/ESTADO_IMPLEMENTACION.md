@@ -12,10 +12,10 @@ El repositorio contiene una base inicial de código Python. La API incorpora car
 
 | Componente | Estado | Alcance real |
 |---|---|---|
-| Backend FastAPI | Inicial | API de salud y consulta del estado del sistema. |
+| Backend FastAPI | Inicial | API de salud, estado del sistema, cartera virtual y cálculo informativo de riesgo. |
 | Contrato de estado | Inicial | Estados tipados; modo PAPER y trading real deshabilitado. |
 | Motor Python | Esqueleto | Snapshot inicial detenido; todavía no procesa mercado ni órdenes. |
-| Pruebas backend | Creadas | Verifican salud y estado seguro inicial. |
+| Pruebas backend | Creadas | Verifican salud, estado seguro, cartera virtual, persistencia básica y cálculo de riesgo. |
 | Pruebas motor | Creadas | Verifican modo PAPER y estado STOPPED. |
 | GitHub Actions | Configurado | Ejecuta pruebas Python en push y pull request. |
 | Android | Pendiente | No se ha creado todavía el proyecto móvil. |
@@ -26,6 +26,9 @@ El repositorio contiene una base inicial de código Python. La API incorpora car
 
 - GET /health: comprueba que la API responde.
 - GET /api/v1/system/status: devuelve el estado inicial del sistema.
+- POST /api/v1/portfolio: crea la cartera virtual y registra el capital inicial.
+- GET /api/v1/portfolio: consulta cartera y libro contable.
+- POST /api/v1/risk/position-size: cálculo informativo de tamaño; nunca aprueba ejecución.
 
 El estado inicial es deliberadamente conservador:
 
@@ -67,10 +70,10 @@ pytest backend/tests engine/tests
 
 ## Siguiente etapa
 
-1. Definir contratos de API versionados para cuenta virtual, mercado y controles.
-2. Crear el libro contable de saldo virtual con movimientos idempotentes.
-3. Implementar gestor de riesgo independiente y probado antes de permitir cualquier orden simulada.
-4. Conectar datos públicos de mercado en solo lectura.
+1. Añadir movimientos virtuales idempotentes (depósitos y retiros) y conciliación del saldo.
+2. Probar PostgreSQL real, incluidas concurrencia, migraciones y recuperación.
+3. Ampliar el gestor de riesgo con costes, límites de cartera y exposición agregada.
+4. Conectar datos públicos de mercado en solo lectura y validar su calidad.
 5. Crear la aplicación Android y conectarla a la API.
 
 ## Restricciones de seguridad
@@ -83,7 +86,7 @@ pytest backend/tests engine/tests
 
 ## Verificación de integración continua
 
-La primera ejecución de GitHub Actions detectó un error de sintaxis en el modelo Pydantic del contrato de estado. Se corrigió el archivo backend/app/schemas/system.py en el commit abd699c2ce3f0e3f11f7084e2930ea496cf519a9. La nueva ejecución automática debe confirmarse antes de considerar cerrada esta verificación.
+La primera ejecución de GitHub Actions detectó un error de sintaxis en el modelo Pydantic del contrato de estado. Se corrigió el archivo backend/app/schemas/system.py en el commit abd699c2ce3f0e3f11f7084e2930ea496cf519a9. La ejecución posterior de GitHub Actions confirmó la corrección; las ejecuciones recientes también verifican migración y pruebas.
 
 
 ---
@@ -109,15 +112,15 @@ El cálculo de riesgo tampoco es todavía un control de ejecución: no recibe co
 
 ### Siguiente etapa técnica
 
-1. Diseñar persistencia PostgreSQL y migraciones.
-2. Implementar movimientos virtuales idempotentes y conciliación del saldo.
+1. Implementar movimientos virtuales idempotentes y conciliación del saldo.
+2. Probar PostgreSQL real y concurrencia.
 3. Ampliar el gestor de riesgo con costes, límites de cartera y exposición agregada.
 4. Implementar órdenes simuladas únicamente después de validar los controles anteriores.
 
 
 ### Verificación de la etapa 2
 
-Los archivos y endpoints de cartera y cálculo de riesgo están incorporados en main. Se añadieron pruebas automatizadas para los escenarios principales. La consulta de ejecuciones de GitHub Actions no devolvió una ejecución asociada a los últimos commits, por lo que **la nueva suite todavía no se considera verificada en CI**. La ejecución inicial de CI anterior había fallado por un error de sintaxis ya corregido en el contrato de estado; no se debe confundir esa ejecución con una validación satisfactoria de esta etapa.
+Los endpoints y pruebas de cartera y cálculo de riesgo están incorporados en `main`. Las ejecuciones recientes de GitHub Actions completaron correctamente la suite Python; la etapa de persistencia también completó la migración Alembic sobre SQLite. Esto no sustituye una prueba contra PostgreSQL real.
 
 
 ---
