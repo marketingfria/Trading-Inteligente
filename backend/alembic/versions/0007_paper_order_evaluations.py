@@ -19,7 +19,7 @@ def upgrade() -> None:
         sa.Column(
             "order_id",
             sa.String(36),
-            sa.ForeignKey("paper_orders.id", ondelete="CASCADE"),
+            sa.ForeignKey("paper_orders.id", ondelete="RESTRICT"),
             nullable=False,
         ),
         sa.Column("decision", sa.String(32), nullable=False),
