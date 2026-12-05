@@ -18,7 +18,7 @@ El repositorio contiene una base inicial de backend y motor Python. La API ofrec
 | SQLite | Validación local/CI | Base por defecto cuando no se configura DATABASE_URL. |
 | PostgreSQL | En validación CI | Workflow con servicio PostgreSQL, migración y pruebas de concurrencia. No equivale aún a producción. |
 | Libro contable virtual | Inicial | Capital inicial, depósitos, retiros, idempotencia y conciliación. |
-| Riesgo | Cálculo informativo auditado | Registra cada evaluación en PostgreSQL/SQLite y ofrece historial; aún no consulta posiciones ni aprueba ejecución. |
+| Riesgo | Cálculo informativo auditado | Persiste solicitudes/resultados y ofrece historial; no consulta posiciones ni aprueba ejecución. CI de la entrega pendiente. |
 | Motor Python | Esqueleto | Snapshot inicial detenido; no consume mercado ni genera órdenes. |
 | Datos de mercado | Pendiente | Sin conexión a Binance ni a otro proveedor. |
 | Órdenes paper | Pendiente | No existen todavía órdenes simuladas ni posiciones. |
@@ -33,7 +33,8 @@ El repositorio contiene una base inicial de backend y motor Python. La API ofrec
 - `POST /api/v1/portfolio/deposits`: registra un depósito virtual idempotente.
 - `POST /api/v1/portfolio/withdrawals`: registra un retiro virtual idempotente y rechaza saldo insuficiente.
 - `GET /api/v1/portfolio/reconciliation`: comprueba invariantes internas del libro.
-- `POST /api/v1/risk/position-size`: cálculo informativo de tamaño; `approved_for_simulation=false`.
+- `POST /api/v1/risk/position-size`: calcula tamaño y registra la evaluación; `approved_for_simulation=false`.
+- `GET /api/v1/risk/assessments`: devuelve el historial reciente de evaluaciones informativas.
 
 Estado inicial del sistema: `STOPPED`, modo `PAPER`, `live_trading_enabled=false` y `engine_connected=false`. No representa un motor en ejecución.
 
@@ -63,7 +64,8 @@ Estado inicial del sistema: `STOPPED`, modo `PAPER`, `live_trading_enabled=false
 - Run #57 terminó correctamente: instalación, migración y pruebas sobre SQLite.
 - Run #59 terminó correctamente con PostgreSQL 16, migración Alembic y pruebas de retiros simultáneos.
 - Run #61 terminó correctamente con PostgreSQL 16, incluida la prueba de depósitos concurrentes con la misma clave idempotente.
-- La ampliación del cálculo de riesgo incluye pruebas para comisiones, spread, deslizamiento, exposición ya utilizada, validación de entradas y bloqueo de aprobación. Su CI está pendiente de confirmación.
+- Runs #67–#70 validaron la ampliación del cálculo de riesgo con costes y exposición de entrada.
+- La nueva migración `0002_risk_assessments` y el historial de auditoría se están validando en el run #78. No declararlos superados hasta confirmar su resultado.
 
 ## Ejecutar localmente
 
@@ -86,8 +88,8 @@ pytest backend/tests engine/tests
 
 ## Próximos pasos — orden obligatorio
 
-1. Confirmar CI del gestor de riesgo ampliado.
-2. Conectar la exposición agregada a posiciones persistidas y hacer que el motor no pueda omitir la validación.
+1. Confirmar CI de la auditoría persistente de riesgo (migración y pruebas PostgreSQL).
+2. Crear posiciones simuladas persistentes y conectar exposición agregada a ellas y hacer que el motor no pueda omitir la validación.
 3. Añadir reglas de precisión de precio/cantidad, comisiones reales del mercado y límites por símbolo.
 4. Incorporar datos públicos de mercado en solo lectura y validar calidad/latencia.
 5. Diseñar órdenes simuladas y posiciones solo después de conectar y probar todos los controles de riesgo.
