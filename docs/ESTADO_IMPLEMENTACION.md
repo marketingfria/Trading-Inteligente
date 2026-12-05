@@ -244,4 +244,4 @@ GitHub Actions run #154 (`47461298810`) terminó `success` para la versión base
 
 ### Verificación
 
-Los commits de código de esta entrega son `e392daf2298e72628caea788fede959e3c22f7df` y `cffbb3ac79c5bcb1a10d87a489a53644b3e96bc8`. En esta revisión no se ha podido confirmar un run de GitHub Actions asociado a esos SHA. Por tanto, la entrega queda **integrada, pero no verificada por CI**. Tampoco se ha probado conectividad real con Binance. No declarar el feed en vivo ni la entrega completa hasta que el workflow ejecute y pase SQLite, PostgreSQL 16 y la suite completa.
+Los commits de código de esta entrega son `e392daf2298e72628caea788fede959e3c22f7df` y `cffbb3ac79c5bcb1a10d87a489a53644b3e96bc8`. GitHub Actions run #168 (`47467592204`) terminó **success** para el SHA `cffbb3ac79c5bcb1a10d87a489a53644b3e96bc8`. Se confirmaron instalación, migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL. La entrega 14 queda **verificada en CI**. Las pruebas usan un conector falso: no se ha probado conectividad real con Binance ni recepción de precios en vivo. El run valida el código de la entrega y no habilita ejecución de órdenes.
