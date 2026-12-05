@@ -28,7 +28,7 @@ def cash_estimate_state():
     Base.metadata.create_all(bind=engine)
     portfolio_service.reset_for_tests()
     with SessionLocal.begin() as session:
-        session.query(PaperCostPolicyModel).delete()
+        symbol = f"BTC{uuid4().hex[:8].upper()}USDT"
         portfolio = PortfolioModel(
             id=str(uuid4()), singleton_key=1, currency="USDT",
             initial_balance=Decimal("1000"),
@@ -36,7 +36,7 @@ def cash_estimate_state():
         session.add(portfolio)
         session.flush()
         order = PaperOrderModel(
-            id=str(uuid4()), portfolio_id=portfolio.id, symbol="BTCUSDT",
+            id=str(uuid4()), portfolio_id=portfolio.id, symbol=symbol,
             side="LONG", order_type="LIMIT", quantity=Decimal("0.1"),
             limit_price=Decimal("100"), stop_price=Decimal("95"),
             status="AWAITING_PRICE", idempotency_key="cash-estimate-order",
@@ -44,14 +44,12 @@ def cash_estimate_state():
         )
         session.add(order)
         session.flush()
-        ids = (portfolio.id, order.id)
+        ids = (portfolio.id, order.id, symbol)
     yield ids
-    with SessionLocal.begin() as session:
-        session.query(PaperCostPolicyModel).delete()
     portfolio_service.reset_for_tests()
 
 
-def _policy(symbol="BTCUSDT", **overrides):
+def _policy(symbol, **overrides):
     values = {
         "id": str(uuid4()),
         "symbol": symbol,
@@ -70,8 +68,8 @@ def _policy(symbol="BTCUSDT", **overrides):
 
 
 def test_estimate_uses_exactly_one_approved_policy_and_rounds_up(cash_estimate_state):
-    _, order_id = cash_estimate_state
-    policy = _policy()
+    _, order_id, symbol = cash_estimate_state
+    policy = _policy(symbol)
     with SessionLocal.begin() as session:
         session.add(policy)
 
@@ -88,7 +86,7 @@ def test_estimate_uses_exactly_one_approved_policy_and_rounds_up(cash_estimate_s
 def test_estimate_fails_closed_without_approved_policy(cash_estimate_state):
     _, order_id = cash_estimate_state
     with SessionLocal.begin() as session:
-        session.add(_policy(status="DRAFT", approved_at=None))
+        session.add(_policy(symbol, status="DRAFT", approved_at=None, approved_by=None, approval_reason=None))
 
     with pytest.raises(CostPolicyNotApprovedError):
         PaperCashEstimateService().estimate_for_order(__import__("uuid").UUID(order_id))
@@ -97,8 +95,8 @@ def test_estimate_fails_closed_without_approved_policy(cash_estimate_state):
 def test_estimate_fails_closed_when_approved_policy_is_ambiguous(cash_estimate_state):
     _, order_id = cash_estimate_state
     with SessionLocal.begin() as session:
-        session.add(_policy(version=1))
-        session.add(_policy(version=2))
+        session.add(_policy(symbol, version=1))
+        session.add(_policy(symbol, version=2))
 
     with pytest.raises(AmbiguousApprovedCostPolicyError):
         PaperCashEstimateService().estimate_for_order(__import__("uuid").UUID(order_id))
@@ -126,7 +124,7 @@ def test_estimate_rejects_non_long_limit_usdt_orders(cash_estimate_state, change
 def test_estimate_is_read_only_and_creates_no_reservation_or_ledger_entry(cash_estimate_state):
     _, order_id = cash_estimate_state
     with SessionLocal.begin() as session:
-        session.add(_policy())
+        session.add(_policy(symbol))
 
     before = None
     with SessionLocal() as session:
