@@ -69,6 +69,6 @@ La documentación define lo que se quiere construir. No demuestra que la aplicac
 - La cartera de demostración se crea por defecto con **1000 USDT**, pero el importe inicial se puede indicar al crearla. Es un valor de arranque del prototipo, no un capital recomendado ni una previsión de resultados.
 - El prototipo calcula un presupuesto de riesgo máximo del **1% del equity** hasta el stop y limita el nocional estimado de una posición al **10% del equity**. No permite apalancamiento.
 - Estos porcentajes son límites conservadores provisionales del primer prototipo, no parámetros de estrategia validados ni configuración definitiva del usuario. Antes de habilitar simulación de órdenes deberán ser configurables, probados con costes y exposición agregada, y aprobados como política de riesgo.
-- La cartera implementada actualmente reside en memoria del proceso. No es persistente y se reinicia al reiniciar el backend. PostgreSQL sigue siendo el destino obligatorio antes de usarla como libro de simulación confiable.
+- La cartera virtual ya utiliza SQLAlchemy y una migración Alembic. Con `DATABASE_URL` configurada como PostgreSQL, la persistencia se dirige a PostgreSQL; sin ella, usa SQLite local. La CI valida la migración y las pruebas con SQLite. Falta una prueba de integración contra PostgreSQL real, incluidas concurrencia y recuperación.
 - El endpoint de dimensionamiento es informativo y nunca aprueba ejecución. No equivale a un gestor de riesgo conectado al motor.
 
