@@ -481,5 +481,5 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - Capturas secuenciales idénticas reutilizan el DRAFT por símbolo y huella.
 - La reserva paper rechaza reglas con más de 24 horas de antigüedad o más de 2 segundos en el futuro.
 - Tests con fixtures JSON e inyección de fetcher; no dependen de red ni representan filtros reales.
-- **Pendiente:** ejecutar CI SQLite/PostgreSQL 16 y corregir cualquier fallo. No se ha hecho una captura en vivo ni se han aprobado filtros reales.
+- CI [run #293](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47546483630): **success** en el SHA `80075994dd7cdbec6943e63162a7ef14ebfdeeca`; suite PostgreSQL 16 aprobada. No se ha hecho una captura en vivo ni se han aprobado filtros reales.
 - **Límite:** los filtros de precio porcentual y cualquier filtro desconocido bloquean la captura hasta que el modelo/validador pueda aplicarlos fielmente.
