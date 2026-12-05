@@ -83,3 +83,17 @@ No conectar esta transición hasta probar carrera cancelación/reserva.
 No implementar todavía el servicio que crea reservas activas. La base de datos de Entrega 17A está validada, pero faltan la política interna versionada de comisiones/deslizamiento y la extensión de cartera/retiros para reconocer reservas. Implementar antes esos contratos evita inmovilizar menos efectivo del necesario o permitir retiros de fondos comprometidos.
 
 Este documento no autoriza fills, ejecución automática, órdenes reales ni activación del feed.
+
+
+## 8. Estado posterior a Entrega 17B-1 — aprobación de políticas
+
+Se ha añadido la migración `0010_cost_policy_approval_controls` y el servicio interno `PaperCostPolicyApprovalService`.
+
+- Solo puede existir una política `APPROVED` por combinación símbolo/moneda cotizada; un índice único parcial de la base de datos protege también contra carreras concurrentes.
+- Las tasas, símbolo, moneda y versión quedan inmutables después de crear el registro. Las únicas transiciones permitidas por triggers son `DRAFT → APPROVED` y `APPROVED → RETIRED`; el retiro conserva intactos los datos aprobados.
+- Aprobar una versión nueva retira la anterior y aprueba la nueva en la misma transacción.
+- Cada aprobación guarda `approved_by`, `approved_at` y `approval_reason`.
+- El servicio no tiene endpoint HTTP. `approved_by` es un dato declarado por el llamador interno, no una identidad autenticada. No debe conectarse a una interfaz remota hasta implementar autenticación, autorización y auditoría de operadores.
+- La aprobación no demuestra que las tasas coincidan con costes reales. No se debe crear una política aprobada para producción/paper operativo sin evidencia y revisión explícita de las tarifas aplicables.
+
+**Siguiente barrera:** antes de crear reservas activas, ampliar `PaperCashReservationModel` para guardar la referencia exacta a la política aprobada y su versión, y después integrar saldo reservado, retiros y cancelación atómica. Esta entrega no autoriza reservas, fills ni ejecución.
