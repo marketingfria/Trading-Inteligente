@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from app.db.models import LedgerEntryModel, PortfolioModel
 from app.db.session import SessionLocal, persistence_backend
+from app.schemas.reconciliation import ReconciliationIssue, ReconciliationResponse
 from app.schemas.portfolio import (
     CreatePortfolioRequest,
     LedgerEntry,
@@ -175,6 +176,71 @@ class PortfolioService:
             ledger=ledger,
             persistence=persistence_backend(),
         )
+
+
+    def reconcile(self) -> ReconciliationResponse:
+        """Check ledger invariants without changing portfolio data."""
+        with self._session_factory() as session:
+            portfolio = session.scalar(
+                select(PortfolioModel).where(PortfolioModel.singleton_key == 1)
+            )
+            if portfolio is None:
+                raise PortfolioNotFoundError
+            entries = session.scalars(
+                select(LedgerEntryModel)
+                .where(LedgerEntryModel.portfolio_id == portfolio.id)
+                .order_by(LedgerEntryModel.created_at, LedgerEntryModel.id)
+            ).all()
+
+            issues: list[ReconciliationIssue] = []
+            initial_entries = [entry for entry in entries if entry.entry_type == "INITIAL_DEPOSIT"]
+            if len(initial_entries) != 1:
+                issues.append(ReconciliationIssue(
+                    code="INITIAL_DEPOSIT_COUNT",
+                    description="Debe existir exactamente un asiento de capital inicial.",
+                ))
+            elif initial_entries[0].amount != portfolio.initial_balance:
+                issues.append(ReconciliationIssue(
+                    code="INITIAL_BALANCE_MISMATCH",
+                    description="El asiento inicial no coincide con el capital inicial configurado.",
+                ))
+
+            running_balance = Decimal("0")
+            for entry in entries:
+                if entry.currency != portfolio.currency:
+                    issues.append(ReconciliationIssue(
+                        code="CURRENCY_MISMATCH",
+                        description=f"El movimiento {entry.id} tiene una moneda distinta a la cartera.",
+                    ))
+                if entry.entry_type == "INITIAL_DEPOSIT":
+                    valid_sign = entry.amount > 0
+                elif entry.entry_type == "DEPOSIT":
+                    valid_sign = entry.amount > 0
+                elif entry.entry_type == "WITHDRAWAL":
+                    valid_sign = entry.amount < 0
+                else:
+                    valid_sign = False
+                if not valid_sign:
+                    issues.append(ReconciliationIssue(
+                        code="INVALID_ENTRY",
+                        description=f"El movimiento {entry.id} tiene tipo o signo inválido.",
+                    ))
+                running_balance += entry.amount
+                if running_balance < 0:
+                    issues.append(ReconciliationIssue(
+                        code="NEGATIVE_RUNNING_BALANCE",
+                        description=f"El libro registra saldo negativo tras el movimiento {entry.id}.",
+                    ))
+
+            return ReconciliationResponse(
+                status="INCONSISTENT" if issues else "CONSISTENT",
+                portfolio_id=portfolio.id,
+                currency=portfolio.currency,
+                ledger_entries=len(entries),
+                initial_balance=portfolio.initial_balance,
+                calculated_balance=running_balance,
+                issues=tuple(issues),
+            )
 
     def reset_for_tests(self) -> None:
         """Clear local test data; never exposed as an API operation."""
