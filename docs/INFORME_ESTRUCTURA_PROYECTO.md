@@ -452,3 +452,32 @@ engine/
 La tabla `paper_positions` todavía no tiene un servicio operativo que cree o cierre posiciones; los tests insertan registros directamente para validar el cálculo de exposición. El saldo contable se usa como proxy de equity y no incorpora valoración mark-to-market ni P&L no realizado. No existen aún órdenes simuladas, integración de mercado ni aplicación Android.
 
 GitHub Actions ejecuta migraciones SQLite y PostgreSQL 16, además de pruebas automatizadas sobre PostgreSQL. El estado de la última ejecución debe confirmarse en Actions; una ejecución fallida intermedia no debe confundirse con la última versión corregida.
+
+
+---
+
+## Actualización del inventario real — guard transaccional interno de posiciones
+
+La rama `main` incorpora además:
+
+```text
+backend/
+├── app/
+│   ├── db/
+│   │   └── models.py                 # posiciones y auditoría de aperturas/cierres
+│   ├── schemas/
+│   │   └── positions.py              # contratos internos
+│   └── services/
+│       └── paper_position_service.py # guard transaccional interno
+├── alembic/
+│   └── versions/
+│       └── 0004_position_execution_guard.py
+└── tests/
+    └── test_risk_api.py              # riesgo, apertura/cierre e idempotencia
+```
+
+El servicio interno abre/cierra registros `paper_positions`, serializa escritores mediante bloqueo de la fila singleton de cartera, deriva saldo/exposición desde DB, revalida el tamaño con el gestor de riesgo y persiste auditoría en la misma transacción. No existe endpoint HTTP de apertura/cierre, no hay órdenes paper y el motor no lo invoca todavía.
+
+El cierre solo cambia el estado de la posición y retira su nocional del agregado `OPEN`; no calcula precio de salida, P&L ni movimiento de efectivo. Los futuros escritores deben usar el mismo guard; escribir directamente en la tabla eludiría la protección.
+
+**Estado de verificación:** no declarar esta entrega superada hasta que GitHub Actions confirme migración SQLite, migración PostgreSQL y suite de pruebas PostgreSQL para el SHA final. El estado definitivo se registra en `docs/ESTADO_IMPLEMENTACION.md`.
