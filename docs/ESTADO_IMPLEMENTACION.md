@@ -79,3 +79,8 @@ pytest backend/tests engine/tests
 - No se requieren claves API.
 - No se gestiona dinero real.
 - No se declara funcional ningún módulo que solo tenga estructura o documentación.
+
+
+## Verificación de integración continua
+
+La primera ejecución de GitHub Actions detectó un error de sintaxis en el modelo Pydantic del contrato de estado. Se corrigió el archivo backend/app/schemas/system.py en el commit abd699c2ce3f0e3f11f7084e2930ea496cf519a9. La nueva ejecución automática debe confirmarse antes de considerar cerrada esta verificación.
