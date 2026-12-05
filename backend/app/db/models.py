@@ -212,6 +212,47 @@ class PaperOrderEvaluationModel(Base):
 
 
 
+class PaperCostPolicyModel(Base):
+    """Versioned internal fee/slippage assumptions; new rows default to non-approved."""
+
+    __tablename__ = "paper_cost_policies"
+    __table_args__ = (
+        UniqueConstraint(
+            "symbol", "version", name="uq_paper_cost_policies_symbol_version"
+        ),
+        CheckConstraint("version > 0", name="ck_paper_cost_policies_version_positive"),
+        CheckConstraint(
+            "fee_rate >= 0 AND fee_rate < 1",
+            name="ck_paper_cost_policies_fee_rate_range",
+        ),
+        CheckConstraint(
+            "slippage_buffer_rate >= 0 AND slippage_buffer_rate < 1",
+            name="ck_paper_cost_policies_slippage_rate_range",
+        ),
+        CheckConstraint(
+            "status IN ('DRAFT', 'APPROVED', 'RETIRED')",
+            name="ck_paper_cost_policies_status",
+        ),
+        CheckConstraint(
+            "(status = 'DRAFT' AND approved_at IS NULL) OR "
+            "(status IN ('APPROVED', 'RETIRED') AND approved_at IS NOT NULL)",
+            name="ck_paper_cost_policies_approval_timestamp",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    quote_currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    fee_rate: Mapped[Decimal] = mapped_column(Numeric(12, 10), nullable=False)
+    slippage_buffer_rate: Mapped[Decimal] = mapped_column(Numeric(12, 10), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="DRAFT")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class PaperCashReservationModel(Base):
     """Cash reserved for a paper order; separate from the append-only cash ledger."""
 
