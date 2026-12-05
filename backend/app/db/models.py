@@ -265,6 +265,61 @@ class PaperCostPolicyModel(Base):
     approval_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
+class PaperTradingRuleModel(Base):
+    """Versioned, auditable Spot market filters; new records are never approved by default."""
+
+    __tablename__ = "paper_trading_rules"
+    __table_args__ = (
+        UniqueConstraint(
+            "symbol", "quote_currency", "version",
+            name="uq_paper_trading_rules_market_version",
+        ),
+        CheckConstraint("version > 0", name="ck_paper_trading_rules_version_positive"),
+        CheckConstraint("tick_size > 0", name="ck_paper_trading_rules_tick_positive"),
+        CheckConstraint("step_size > 0", name="ck_paper_trading_rules_step_positive"),
+        CheckConstraint("min_quantity > 0", name="ck_paper_trading_rules_min_quantity_positive"),
+        CheckConstraint("max_quantity >= min_quantity", name="ck_paper_trading_rules_quantity_range"),
+        CheckConstraint("min_notional > 0", name="ck_paper_trading_rules_min_notional_positive"),
+        CheckConstraint(
+            "status IN ('DRAFT', 'APPROVED', 'RETIRED')",
+            name="ck_paper_trading_rules_status",
+        ),
+        CheckConstraint(
+            "(status = 'DRAFT' AND approved_at IS NULL AND approved_by IS NULL AND approval_reason IS NULL) OR "
+            "(status IN ('APPROVED', 'RETIRED') AND approved_at IS NOT NULL "
+            "AND approved_by IS NOT NULL AND length(trim(approved_by)) > 0 "
+            "AND approval_reason IS NOT NULL AND length(trim(approval_reason)) > 0)",
+            name="ck_paper_trading_rules_approval_audit",
+        ),
+        Index(
+            "uq_paper_trading_rules_one_approved_per_market",
+            "symbol", "quote_currency", unique=True,
+            sqlite_where=text("status = 'APPROVED'"),
+            postgresql_where=text("status = 'APPROVED'"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    quote_currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_reference: Mapped[str] = mapped_column(String(500), nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    tick_size: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    step_size: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    min_quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    max_quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    min_notional: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="DRAFT")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    approval_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
 class PaperCashReservationModel(Base):
     """Cash reserved for a paper order; separate from the append-only cash ledger."""
 
