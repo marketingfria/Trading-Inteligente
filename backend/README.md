@@ -162,3 +162,16 @@ export MARKET_DATA_SYMBOLS="BTCUSDT,ETHUSDT"
 Si se activa el feed sin símbolos, el inicio falla con un error explícito. El apagado de FastAPI señala el evento de parada, cancela la tarea y espera su finalización. El adaptador también cancela y recoge las tareas internas de recepción y espera si el proceso se interrumpe durante una lectura. El endpoint `GET /api/v1/market-data/status` informa si está habilitado/configurado, si la tarea sigue activa, conexión, símbolos, mensajes, cotizaciones aceptadas/rechazadas, reconexiones, último mensaje y último error.
 
 Las pruebas de ciclo de vida inyectan un conector falso: comprueban el valor seguro por defecto, arranque con símbolos y apagado ordenado, y rechazo de configuración vacía. Esto no demuestra conectividad real ni recepción de datos en vivo. El feed sigue separado de PaperOrderService, PaperPositionService y el gestor de riesgo; no puede crear órdenes, fills ni posiciones. GitHub Actions run #168 terminó success para el SHA `cffbb3ac79c5bcb1a10d87a489a53644b3e96bc8`; validó instalación, migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL. Las pruebas usan un conector falso y no verifican conectividad real.
+
+
+## Evaluación previa de órdenes paper — entrega 16
+
+Se añadió `PaperOrderEvaluationModel`, la migración `0007_paper_order_evaluations` y el servicio interno `PaperOrderEvaluationService`. La evaluación lee la intención persistida, consulta una cotización vigente y registra una decisión independiente e idempotente. LONG usa ask y SHORT usa bid; LIMIT LONG requiere ask <= límite y LIMIT SHORT requiere bid >= límite.
+
+Decisiones posibles verificadas: `WAITING_FOR_FEED`, `WAITING_FOR_PRICE`, `LIMIT_NOT_MET`, `BLOCKED_RISK_POLICY` y `CANCELLED`. MARKET y LIMIT alcanzadas siguen bloqueadas porque los límites 1%/10% son provisionales y no hay una política interna versionada y aprobada. La evaluación no cambia el estado de la orden.
+
+El servicio no tiene endpoint HTTP público y no crea fills, posiciones, reservas de exposición ni movimientos contables; tampoco envía órdenes a Binance. Los campos de auditoría mantienen `execution_authorized=false`, `fills_created=false`, `positions_changed=false` y `ledger_changed=false`.
+
+GitHub Actions [run #195](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47471370610) terminó success para el commit `f78d5fd32a83aeb511728cbe8c0a8ec4d51a421f`, con migraciones SQLite/PostgreSQL 16 y suite completa PostgreSQL. El feed continúa desactivado por defecto y no se ha probado conectividad real. Tampoco están implementadas reglas verificadas tick/lot/min-notional ni costes internos versionados.
+
+Antes de cualquier fill deben resolverse política de riesgo, costes, reglas del mercado, reserva/liberación concurrente de exposición y contabilidad completa de cierre: el servicio actual de cierre solo cambia el estado de posición, sin precio de salida, P&L ni abono de efectivo.
