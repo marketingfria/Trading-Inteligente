@@ -175,3 +175,10 @@ El servicio no tiene endpoint HTTP público y no crea fills, posiciones, reserva
 GitHub Actions [run #195](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47471370610) terminó success para el commit `f78d5fd32a83aeb511728cbe8c0a8ec4d51a421f`, con migraciones SQLite/PostgreSQL 16 y suite completa PostgreSQL. El feed continúa desactivado por defecto y no se ha probado conectividad real. Tampoco están implementadas reglas verificadas tick/lot/min-notional ni costes internos versionados.
 
 Antes de cualquier fill deben resolverse política de riesgo, costes, reglas del mercado, reserva/liberación concurrente de exposición y contabilidad completa de cierre: el servicio actual de cierre solo cambia el estado de posición, sin precio de salida, P&L ni abono de efectivo.
+
+
+### Correcciones de auditoría posteriores a CI #195
+
+La evaluación exige ahora `last_message_at` además de feed habilitado/activo/conectado. La lectura de cotización acepta la sesión transaccional del evaluador para que el bloqueo de cartera/orden, la lectura del snapshot y la escritura de auditoría compartan transacción. La FK del historial de evaluaciones impide borrar órdenes con auditorías asociadas mediante `ON DELETE RESTRICT`.
+
+Estas correcciones son posteriores al commit probado por CI #195 y están pendientes de una nueva ejecución de GitHub Actions. Aunque evaluación y cancelación bloquean cartera→orden en el mismo orden, falta todavía una prueba específica de carrera contra PostgreSQL.
