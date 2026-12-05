@@ -1,6 +1,6 @@
 # Estado de implementación — Trading Inteligente
 
-**Actualizado:** 4 de diciembre de 2026  
+**Actualizado:** 5 de diciembre de 2026  
 **Rama:** feature/market-data-health-monitoring (PR #1; pendiente de integración en main)  
 **Plataforma objetivo inicial:** Android + backend Python  
 **Modo permitido en esta fase:** PAPER (simulación), sin dinero real.
@@ -467,4 +467,4 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - Las pruebas incluyen ausencia de reglas, filtros incorrectos, límites, snapshot exacto, rechazo de snapshot manipulado en base de datos, inmutabilidad y liberación al cancelar.
 - No se han cargado reglas reales ni se han inventado valores. Los fixtures son sintéticos y solo sirven para pruebas.
 - El servicio sigue siendo interno y no está conectado al motor. Una reserva sigue siendo una inmovilización de efectivo, no un fill ni una autorización de ejecución.
-- CI: ejecuciones #276–#280 detectaron problemas de migración/identificador de revisión durante el desarrollo. Se corrigió el identificador Alembic para respetar el límite de PostgreSQL; la validación final de esta revisión está pendiente.
+- CI: los runs iniciales #276–#285 detectaron y permitieron corregir el identificador Alembic de 32 caracteres y un fixture que ahora es rechazado correctamente por el trigger de integridad. El run final [#286](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47524252397) terminó **success**: migraciones SQLite y PostgreSQL 16 correctas; **174 pruebas aprobadas**.
