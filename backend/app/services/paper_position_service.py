@@ -54,7 +54,8 @@ class PaperPositionService:
                 if existing is not None:
                     if not self._same_open_request(existing, request):
                         raise PositionIdempotencyConflictError
-                    return self._response(existing, "ALREADY_OPEN")
+                    decision = "ALREADY_OPEN" if existing.status == "OPEN" else "ALREADY_CLOSED"
+                    return self._response(existing, decision)
 
                 equity_value = session.scalar(select(func.coalesce(
                     func.sum(LedgerEntryModel.amount), 0
@@ -81,7 +82,6 @@ class PaperPositionService:
                     raise PositionRiskRejectedError(risk.suggested_quantity)
 
                 position_id = str(uuid4())
-                assessment_id = str(uuid4())
                 now = datetime.now(timezone.utc)
                 notional = request.quantity * request.entry_price
                 position = PaperPositionModel(
@@ -96,7 +96,6 @@ class PaperPositionService:
                     id=str(uuid4()), position_id=position_id, action="OPEN",
                     idempotency_key=request.idempotency_key,
                     payload={
-                        "risk_assessment_id": assessment_id,
                         "symbol": request.symbol, "side": request.side,
                         "quantity": str(request.quantity),
                         "entry_price": str(request.entry_price),
@@ -111,7 +110,7 @@ class PaperPositionService:
                     created_at=now,
                 ))
                 session.flush()
-                return self._response(position, "OPENED", UUID(assessment_id))
+                return self._response(position, "OPENED")
         except IntegrityError as exc:
             raise PositionIdempotencyConflictError from exc
 
@@ -167,16 +166,13 @@ class PaperPositionService:
         )
 
     @staticmethod
-    def _response(
-        position: PaperPositionModel, decision: str, assessment_id: UUID | None = None
-    ) -> PaperPositionResponse:
+    def _response(position: PaperPositionModel, decision: str) -> PaperPositionResponse:
         return PaperPositionResponse(
             position_id=UUID(position.id), symbol=position.symbol, side=position.side,
             quantity=position.quantity, entry_price=position.entry_price,
             stop_price=position.stop_price, notional_usdt=position.notional_usdt,
             status=position.status, opened_at=position.opened_at,
-            closed_at=position.closed_at, risk_assessment_id=assessment_id,
-            decision=decision,
+            closed_at=position.closed_at, decision=decision,
         )
 
 
