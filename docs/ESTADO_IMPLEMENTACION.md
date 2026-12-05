@@ -331,3 +331,16 @@ Después de #201 se endureció la frescura de `last_message_at`: máximo 10 segu
 **Verificación final de esta revisión documental:** GitHub Actions [run #204](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47472777082) terminó **success** para el código endurecido, incluido el límite de antigüedad de 10 segundos, tolerancia futura de 2 segundos y la prueba de idempotencia concurrente en PostgreSQL. Posteriormente, el documento y el cuerpo del PR se actualizaron en el SHA `ce94d06912cb76428ad79162a5ac27b398b4fec2`. GitHub Actions [run #206](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47472843188) terminó **success** para ese SHA. El job `tests` y sus pasos de instalación, migración SQLite, migración PostgreSQL 16 y suite completa PostgreSQL finalizaron correctamente.
 
 El PR #1 permanece abierto, en borrador y sin merge. No hay conectividad Binance real verificada ni autorización de ejecución. La Entrega 16 no crea fills, posiciones, reservas de exposición ni movimientos contables.
+
+
+## Entrega 17 — diseño de contabilidad y liquidación de posiciones paper
+
+**Estado: diseño documentado; implementación pendiente.**
+
+Documento: [DISENO_ENTREGA_17_CONTABILIDAD_POSICIONES.md](DISENO_ENTREGA_17_CONTABILIDAD_POSICIONES.md).
+
+La revisión confirmó que la apertura actual de posiciones no descuenta efectivo del ledger y el cierre solo cambia el estado a `CLOSED`: todavía no registra precio de salida, comisiones, P&L ni crédito de efectivo. El equity usado por el cálculo de riesgo tampoco incluye valoración de posiciones abiertas.
+
+El diseño establece una primera versión limitada a LONG Spot en USDT; SHORT permanece bloqueado hasta diseñar préstamo/margen, colateral e intereses. Define efectivo disponible, reservas separadas, valoración de posiciones, P&L realizado neto, ledger append-only, idempotencia, orden de bloqueos, conciliación y pruebas de concurrencia/rollback.
+
+No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autorización para activar simulación automática. La implementación deberá pasar migraciones y pruebas SQLite/PostgreSQL 16 antes de considerar la contabilidad verificada.
