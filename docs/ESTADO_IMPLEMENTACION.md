@@ -393,9 +393,23 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - Solo utiliza una política `APPROVED` que coincida exactamente con símbolo y moneda. Cero políticas aprobadas bloquea el cálculo; más de una también lo bloquea por ambigüedad.
 - Calcula nominal, comisión estimada y colchón de deslizamiento con `Decimal`; cada importe se redondea hacia arriba a 8 decimales para no infravalorar efectivo.
 - El servicio es estrictamente de lectura. No crea registros en `paper_cash_reservations`, no modifica el ledger, órdenes, posiciones ni evaluaciones, y no crea fills.
-- Se añaden pruebas para política ausente/DRAFT, políticas aprobadas ambiguas, órdenes no admitidas, cálculo exacto y ausencia de efectos laterales.
+- Se añaden pruebas para política ausente/DRAFT, exclusividad de política aprobada por mercado, órdenes no admitidas, cálculo exacto y ausencia de efectos laterales.
 - No se ha creado ninguna política aprobada ni se han introducido tasas predeterminadas. La tabla sigue sin autorizar reservas mientras no exista una aprobación operativa controlada y evidencia de costes.
 - La integración de reservas sigue bloqueada: primero hay que implementar y probar aprobación/versionado inmutable, saldo disponible neto de reservas, retiros concurrentes y cancelación/liberación atómica.
 
 
 **CI Entrega 17A-4:** GitHub Actions [run #220](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47519067474) y [run #221](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47519090883) terminaron **success**. Ambos completaron instalación, migración SQLite, migración PostgreSQL 16 y suite completa de pruebas PostgreSQL. El servicio de estimación queda validado en CI; esta validación no activa reservas ni autoriza fills.
+
+
+### Entrega 17B-1 — aprobación auditable e inmutabilidad de políticas de costes
+
+**Estado: servicio interno y controles de base de datos añadidos; CI pendiente. No activa reservas.**
+
+- Migración `0010_cost_policy_approval_controls`: añade `approved_by` y `approval_reason`, endurece las restricciones de coherencia y crea un índice único parcial que permite como máximo una política `APPROVED` por símbolo y moneda cotizada.
+- La base de datos impide actualizar o eliminar políticas, salvo las transiciones controladas `DRAFT → APPROVED` y `APPROVED → RETIRED`. Los campos de mercado, versión y tasas no pueden cambiar durante esas transiciones.
+- Se implementa `PaperCostPolicyApprovalService` como servicio interno, sin endpoint HTTP: crea versiones DRAFT consecutivas y aprueba una versión dentro de una transacción, retirando la anterior en la misma operación.
+- Una nueva versión requiere un nuevo registro. La versión anterior conserva sus tasas, responsable y motivo de aprobación.
+- La aprobación requiere responsable y motivo no vacíos. Esos datos son declarados por el llamador interno; todavía no existe autenticación/autorización de operadores ni identidad verificada. Por eso el servicio no se expone a HTTP ni a la aplicación.
+- El índice único parcial actúa como última barrera ante dos aprobaciones concurrentes para el mismo mercado. Un conflicto revierte toda la transacción.
+- Se añaden pruebas de aprobación, reintento idempotente, sustitución de versión, bloqueo de modificaciones/borrados y validación de entradas.
+- No se crean políticas reales, no se asignan tasas por defecto, no se habilitan reservas ni fills. Antes de usar este mecanismo operativamente habrá que conectar identidad autenticada y un proceso de revisión de costes respaldado por evidencia.
