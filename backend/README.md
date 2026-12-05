@@ -38,6 +38,7 @@ Documentación interactiva: `/docs`.
 - `GET /api/v1/system/status`
 - `POST /api/v1/portfolio`: crea una cartera virtual; saldo inicial por defecto 1000 USDT, configurable.
 - `GET /api/v1/portfolio`: consulta la cartera y su libro de movimientos.
+- `GET /api/v1/portfolio/reconciliation`: verifica la coherencia del libro sin modificar datos.
 - `POST /api/v1/portfolio/deposits`: registra un depósito virtual positivo.
 - `POST /api/v1/portfolio/withdrawals`: registra un retiro virtual; rechaza importes superiores al saldo disponible.
 - `POST /api/v1/risk/position-size`: calcula límites informativos de tamaño de posición; no crea órdenes.
@@ -72,3 +73,8 @@ Las pruebas de persistencia usan SQLite local. Esto comprueba la lógica transac
 - El resultado de riesgo siempre devuelve `approved_for_simulation=false`.
 - El sistema no envía órdenes a exchanges, no requiere claves API y no gestiona dinero real.
 - No introducir claves API ni secretos en el repositorio.
+
+
+## Conciliación del libro virtual
+
+`GET /api/v1/portfolio/reconciliation` comprueba que exista exactamente un asiento inicial, que coincida con el capital configurado, que cada movimiento tenga moneda y signo válidos y que el saldo acumulado no sea negativo. Devuelve `CONSISTENT` o `INCONSISTENT`, el saldo calculado, el número de asientos y una lista de incidencias. Es una comprobación de integridad del libro; no compara contra un saldo materializado independiente porque el libro contable es la fuente de verdad.
