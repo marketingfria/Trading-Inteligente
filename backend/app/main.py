@@ -15,7 +15,7 @@ from app.services.portfolio_service import (
     PortfolioNotFoundError,
     portfolio_service,
 )
-from app.services.risk_service import risk_assessment_service
+from app.services.risk_service import PortfolioMissingForRiskError, risk_assessment_service
 from app.services.system_service import get_system_status
 
 app = FastAPI(
@@ -123,6 +123,8 @@ def reconcile_portfolio() -> ReconciliationResponse:
 def risk_position_size(request: RiskCheckRequest) -> RiskCheckResponse:
     try:
         return risk_assessment_service.assess(request)
+    except PortfolioMissingForRiskError:
+        raise HTTPException(status_code=404, detail="Primero debes crear la cartera virtual.")
     except Exception as exc:
         raise HTTPException(status_code=503, detail="No se pudo guardar la auditoría de riesgo.") from exc
 
