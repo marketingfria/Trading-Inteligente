@@ -361,10 +361,9 @@ def test_database_rejects_reservation_snapshot_that_differs_from_approved_rule(
     portfolio_id, _, symbol, policy_id, rule_id = reservation_context
     order_id = _add_order(portfolio_id, symbol)
     with SessionLocal() as session:
-        policy = session.get(__import__("app.db.models", fromlist=["PaperCostPolicyModel"]).PaperCostPolicyModel, str(policy_id))
         rule = session.get(PaperTradingRuleModel, str(rule_id))
-        with pytest.raises(DBAPIError):
-            with SessionLocal.begin() as write_session:
+    with pytest.raises(DBAPIError):
+        with SessionLocal.begin() as write_session:
                 write_session.add(
                     PaperCashReservationModel(
                         id=str(uuid4()), portfolio_id=portfolio_id, order_id=order_id,
