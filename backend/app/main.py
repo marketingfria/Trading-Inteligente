@@ -15,6 +15,7 @@ from app.schemas.risk import RiskAssessmentHistoryResponse, RiskCheckRequest, Ri
 from app.schemas.system import SystemStatus
 from app.services.binance_ticker_stream import BinanceTickerStream
 from app.services.market_data_service import MarketDataService
+from app.services.market_data_health_service import MarketDataHealthService
 from app.services.portfolio_service import (
     IdempotencyConflictError,
     InsufficientBalanceError,
@@ -54,12 +55,14 @@ def create_app(
         application.state.market_feed = None
         application.state.market_feed_task = None
         application.state.market_feed_stop = None
+        application.state.market_data_service = None
         if enabled:
             if not symbols:
                 raise ValueError(
                     "MARKET_DATA_ENABLED=true requiere MARKET_DATA_SYMBOLS con al menos un símbolo."
                 )
             market_data = MarketDataService(session_factory=market_data_session_factory)
+            application.state.market_data_service = market_data
             stream = BinanceTickerStream(
                 symbols=symbols,
                 market_data=market_data,
@@ -97,6 +100,7 @@ def create_app(
     application.state.market_feed = None
     application.state.market_feed_task = None
     application.state.market_feed_stop = None
+    application.state.market_data_service = None
 
     @application.get("/health", tags=["Sistema"])
     def health() -> dict[str, str]:
@@ -138,6 +142,27 @@ def create_app(
             "last_message_at": feed.last_message_at,
             "last_error": feed.last_error,
         }
+
+    @application.get("/api/v1/market-data/health", tags=["Datos de mercado"])
+    def market_data_health(request: Request) -> dict:
+        stream = request.app.state.market_feed
+        task = request.app.state.market_feed_task
+        enabled_now = request.app.state.market_data_enabled
+        symbols_now = request.app.state.market_data_symbols
+        if not enabled_now:
+            service = MarketDataHealthService(MarketDataService(session_factory=market_data_session_factory))
+            return service.inspect(
+                symbols_now, enabled=False, connected=False, feed_active=False
+            )
+        service = MarketDataHealthService(request.app.state.market_data_service)
+        feed_status = stream.status() if stream is not None else None
+        return service.inspect(
+            symbols_now,
+            enabled=True,
+            connected=bool(feed_status and feed_status.connected),
+            feed_active=task is not None and not task.done(),
+            last_message_at=feed_status.last_message_at if feed_status else None,
+        )
 
     @application.post(
         "/api/v1/portfolio",
