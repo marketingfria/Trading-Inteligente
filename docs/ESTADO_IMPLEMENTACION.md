@@ -281,7 +281,7 @@ GitHub Actions runs #184 (`47469354295`) y #185 (`47469378290`) terminaron **suc
 
 
 
-## Entrega 16 — evaluación previa de órdenes paper (base validada en CI #195; correcciones de auditoría pendientes de CI)
+## Entrega 16 — evaluación previa de órdenes paper (CI verificado)
 
 ### Código incorporado en la rama del PR #1
 
@@ -317,7 +317,7 @@ GitHub Actions [run #195](https://github.com/marketingfria/Trading-Inteligente/a
 La validación corresponde al commit de código probado. Este documento actualiza el estado de la rama; no significa que la Entrega 16 esté fusionada en `main`.
 
 
-### Auditoría técnica adicional — CI #201 superado; nueva revisión temporal en CI
+### Auditoría técnica adicional — CI #201, #204 y #206 superados
 
 GitHub Actions [run #201](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47472398496) terminó **success** para el commit `c7a21f83cddca9ae92af65be3895a88140853105`. Se confirmaron instalación, migraciones SQLite/PostgreSQL 16 y suite completa PostgreSQL. Ese run incluyó:
 
@@ -328,6 +328,6 @@ GitHub Actions [run #201](https://github.com/marketingfria/Trading-Inteligente/a
 
 Después de #201 se endureció la frescura de `last_message_at`: máximo 10 segundos y tolerancia de futuro de 2 segundos. Se añadieron pruebas para timestamp obsoleto y timestamp demasiado futuro, y una prueba PostgreSQL de dos evaluaciones concurrentes sobre la misma orden/cotización para verificar idempotencia.
 
-**Estado de la última revisión:** estos cambios posteriores están en la rama y sus ejecuciones CI están en curso. No se declaran validados hasta que el run del último SHA `eb8f73e11809545d074c551d218881b775716136` termine correctamente.
+**Verificación final de esta revisión documental:** GitHub Actions [run #204](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47472777082) terminó **success** para el código endurecido, incluido el límite de antigüedad de 10 segundos, tolerancia futura de 2 segundos y la prueba de idempotencia concurrente en PostgreSQL. Posteriormente, el documento y el cuerpo del PR se actualizaron en el SHA `ce94d06912cb76428ad79162a5ac27b398b4fec2`. GitHub Actions [run #206](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47472843188) terminó **success** para ese SHA. El job `tests` y sus pasos de instalación, migración SQLite, migración PostgreSQL 16 y suite completa PostgreSQL finalizaron correctamente.
 
 El PR #1 permanece abierto, en borrador y sin merge. No hay conectividad Binance real verificada ni autorización de ejecución. La Entrega 16 no crea fills, posiciones, reservas de exposición ni movimientos contables.
