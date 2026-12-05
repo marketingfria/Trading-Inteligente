@@ -143,4 +143,4 @@ Se añadió `BinanceTickerStream` como adaptador asíncrono de solo lectura. Con
 - Rechaza símbolos que no estén en la suscripción y contabiliza mensajes recibidos, cotizaciones aceptadas/rechazadas y reconexiones.
 - La conexión es inyectable para pruebas; la suite usa un stream falso y no depende de Binance externo.
 
-**Estado operativo:** el adaptador está incorporado como componente, pero todavía no está iniciado desde FastAPI ni desde un supervisor de proceso. Por tanto, no hay feed en vivo activo ni endpoint de estado. No actualiza órdenes, no evalúa riesgo, no crea fills ni posiciones. La validación CI del SHA de esta entrega está pendiente.
+**Estado operativo:** el adaptador está incorporado como componente y su CI terminó correctamente en el run #158 (`47461371314`), que validó instalación, migraciones SQLite/PostgreSQL 16 y pruebas completas PostgreSQL. Sin embargo, todavía no está iniciado desde FastAPI ni desde un supervisor de proceso. Por tanto, no hay feed en vivo activo ni endpoint de estado. Las pruebas usan sockets falsos y no verifican conectividad real. No actualiza órdenes, no evalúa riesgo, no crea fills ni posiciones.
