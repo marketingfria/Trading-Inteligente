@@ -317,7 +317,10 @@ def test_reservation_cost_snapshot_cannot_be_modified(reservation_context):
             session.execute(
                 update(PaperCashReservationModel)
                 .where(PaperCashReservationModel.id == str(reservation.id))
-                .values(amount=Decimal("11"))
+                .values(
+                    amount=Decimal("11.03"),
+                    notional=Decimal("11"),
+                )
             )
 
     with SessionLocal() as session:
