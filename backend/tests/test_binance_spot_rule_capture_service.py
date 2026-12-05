@@ -67,9 +67,10 @@ def test_capture_creates_unapproved_draft_with_exact_decimals_and_hash():
 
 
 def test_capture_is_idempotent_for_same_symbol_and_response():
-    service, _ = _service()
-    first = service.capture_symbol("BTCUSDT")
-    second = service.capture_symbol("BTCUSDT")
+    symbol = f"IDEM{uuid4().hex[:8].upper()}USDT"
+    service, _ = _service(_payload(symbol=symbol))
+    first = service.capture_symbol(symbol)
+    second = service.capture_symbol(symbol)
 
     assert first.rule.id == second.rule.id
     assert first.rule.version == second.rule.version == 1
@@ -78,7 +79,7 @@ def test_capture_is_idempotent_for_same_symbol_and_response():
     with SessionLocal() as session:
         count = session.scalar(
             select(func.count()).select_from(PaperTradingRuleModel).where(
-                PaperTradingRuleModel.symbol == "BTCUSDT"
+                PaperTradingRuleModel.symbol == symbol
             )
         )
     assert count == 1
