@@ -37,8 +37,75 @@ def upgrade() -> None:
             "AND amount = notional + fee_allowance + slippage_allowance)",
         )
 
+    bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        op.execute("""
+            CREATE TRIGGER trg_paper_cash_reservations_immutable_update
+            BEFORE UPDATE ON paper_cash_reservations
+            WHEN NOT (
+                OLD.status = 'ACTIVE'
+                AND NEW.status IN ('RELEASED', 'CONSUMED')
+                AND NEW.resolved_at IS NOT NULL
+                AND NEW.id = OLD.id
+                AND NEW.portfolio_id = OLD.portfolio_id
+                AND NEW.order_id = OLD.order_id
+                AND NEW.cost_policy_id IS OLD.cost_policy_id
+                AND NEW.cost_policy_version IS OLD.cost_policy_version
+                AND NEW.notional IS OLD.notional
+                AND NEW.fee_allowance IS OLD.fee_allowance
+                AND NEW.slippage_allowance IS OLD.slippage_allowance
+                AND NEW.amount = OLD.amount
+                AND NEW.currency = OLD.currency
+                AND NEW.idempotency_key = OLD.idempotency_key
+                AND NEW.created_at = OLD.created_at
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'paper cash reservation snapshot is immutable');
+            END;
+        """)
+    elif bind.dialect.name == "postgresql":
+        op.execute("""
+            CREATE FUNCTION prevent_paper_cash_reservation_mutation()
+            RETURNS trigger AS $
+            BEGIN
+                IF OLD.status = 'ACTIVE'
+                   AND NEW.status IN ('RELEASED', 'CONSUMED')
+                   AND NEW.resolved_at IS NOT NULL
+                   AND NEW.id IS NOT DISTINCT FROM OLD.id
+                   AND NEW.portfolio_id IS NOT DISTINCT FROM OLD.portfolio_id
+                   AND NEW.order_id IS NOT DISTINCT FROM OLD.order_id
+                   AND NEW.cost_policy_id IS NOT DISTINCT FROM OLD.cost_policy_id
+                   AND NEW.cost_policy_version IS NOT DISTINCT FROM OLD.cost_policy_version
+                   AND NEW.notional IS NOT DISTINCT FROM OLD.notional
+                   AND NEW.fee_allowance IS NOT DISTINCT FROM OLD.fee_allowance
+                   AND NEW.slippage_allowance IS NOT DISTINCT FROM OLD.slippage_allowance
+                   AND NEW.amount IS NOT DISTINCT FROM OLD.amount
+                   AND NEW.currency IS NOT DISTINCT FROM OLD.currency
+                   AND NEW.idempotency_key IS NOT DISTINCT FROM OLD.idempotency_key
+                   AND NEW.created_at IS NOT DISTINCT FROM OLD.created_at
+                THEN
+                    RETURN NEW;
+                END IF;
+
+                RAISE EXCEPTION 'paper cash reservation snapshot is immutable';
+            END;
+            $ LANGUAGE plpgsql;
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_paper_cash_reservations_immutable
+            BEFORE UPDATE ON paper_cash_reservations
+            FOR EACH ROW EXECUTE FUNCTION prevent_paper_cash_reservation_mutation();
+        """)
+
 
 def downgrade() -> None:
+    bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        op.execute("DROP TRIGGER IF EXISTS trg_paper_cash_reservations_immutable_update")
+    elif bind.dialect.name == "postgresql":
+        op.execute("DROP TRIGGER IF EXISTS trg_paper_cash_reservations_immutable ON paper_cash_reservations")
+        op.execute("DROP FUNCTION IF EXISTS prevent_paper_cash_reservation_mutation()")
+
     with op.batch_alter_table("paper_cash_reservations") as batch_op:
         batch_op.drop_constraint(
             "ck_paper_cash_reservations_cost_snapshot", type_="check"
