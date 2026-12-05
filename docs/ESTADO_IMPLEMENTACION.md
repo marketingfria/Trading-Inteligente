@@ -344,3 +344,16 @@ La revisión confirmó que la apertura actual de posiciones no descuenta efectiv
 El diseño establece una primera versión limitada a LONG Spot en USDT; SHORT permanece bloqueado hasta diseñar préstamo/margen, colateral e intereses. Define efectivo disponible, reservas separadas, valoración de posiciones, P&L realizado neto, ledger append-only, idempotencia, orden de bloqueos, conciliación y pruebas de concurrencia/rollback.
 
 No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autorización para activar simulación automática. La implementación deberá pasar migraciones y pruebas SQLite/PostgreSQL 16 antes de considerar la contabilidad verificada.
+
+
+
+### Entrega 17A — fundamento de reservas de efectivo (implementación inicial)
+
+**Estado: esquema de persistencia añadido; sin servicio de reserva ni integración con órdenes.**
+
+- Se añade `PaperCashReservationModel` y la migración `0008_paper_cash_reservations`.
+- Una reserva está asociada a una cartera y a una orden paper, con importe positivo, moneda, clave idempotente y estado `ACTIVE`, `RELEASED` o `CONSUMED`.
+- La base de datos impide más de una reserva por orden, claves idempotentes duplicadas, importes no positivos y combinaciones incoherentes entre estado y fecha de resolución.
+- La reserva es un registro separado del ledger: crear este esquema no debita efectivo ni crea asientos contables.
+- No hay todavía servicio público/interno que cree, consuma o libere reservas. No se conectó con evaluación, órdenes, posiciones ni fills.
+- Se añadieron pruebas de persistencia y restricciones de base de datos. La migración y la suite PostgreSQL deben aprobar CI antes de marcar esta base como validada.
