@@ -126,7 +126,7 @@ Se incorporó MarketDataService y el modelo MarketQuoteModel para recibir evento
 - Conserva por separado el timestamp de origen y el instante de recepción.
 - Rechaza eventos con más de 5 segundos de antigüedad y timestamps más de 2 segundos en el futuro.
 - get_latest_quote() vuelve a comprobar frescura; si no existe cotización o está obsoleta, falla de forma cerrada.
-- La capa no tiene endpoint público, no abre conexiones de red, no modifica órdenes, no evalúa riesgo y no crea fills ni posiciones. La recepción real desde el WebSocket de Binance y su supervisión/reconexión siguen pendientes.
+- `MarketDataService` no abre conexiones de red ni tiene endpoint público: valida y persiste eventos que recibe un adaptador. La conexión de red está separada en `BinanceTickerStream`, descrito más abajo. Ninguna de las dos capas modifica órdenes, evalúa riesgo ni crea fills/posiciones.
 
 El evento 24hrTicker de Binance WebSocket publica E (event time), s (symbol), b (best bid), a (best ask) y c (last price), por lo que se usa el timestamp de origen y no se inventa uno desde el reloj local. Documentación: https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md.
 
