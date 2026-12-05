@@ -112,3 +112,22 @@ Los retiros se validan contra `available_balance`. Depósitos siguen aumentando 
 Las consultas de cartera, conciliación y movimientos bloquean primero la fila de cartera. Los futuros servicios de creación/cancelación de reservas deben respetar ese mismo orden raíz y después bloquear orden y reserva. La conciliación también detecta moneda incompatible, orden asociada no válida y reservas que superen el efectivo contable.
 
 La implementación ya está cubierta por pruebas PostgreSQL de retiros concurrentes con efectivo reservado. Sin embargo, todavía no existe un servicio de creación/liberación de reservas. El esquema de reserva debe ampliarse para guardar el ID y la versión exacta de la política de costes usada antes de habilitar ese servicio.
+
+
+## 10. Estado posterior a Entrega 17B-3 — reserva y liberación transaccionales
+
+Se ha implementado `PaperCashReservationService` como servicio interno. Para reservar:
+1. Bloquea la cartera.
+2. Bloquea la orden perteneciente a esa cartera.
+3. Bloquea/lee la política APPROVED del símbolo.
+4. Calcula el nominal y costes con `Decimal` desde la orden y política persistidas.
+5. Calcula el efectivo libre como ledger menos reservas activas.
+6. Crea una reserva ACTIVE con referencia a ID/versión de política y snapshot de nominal, comisión y deslizamiento.
+
+La migración `0011_paper_reservation_cost_snapshot` añade FK a la política y restricciones para que el importe reservado sea igual a nominal + comisión + colchón. Los triggers permiten cambiar solo estado/fecha de resolución (ACTIVE → RELEASED o ACTIVE → CONSUMED); no permiten modificar el snapshot económico.
+
+`PaperOrderService.cancel()` mantiene el mismo orden de bloqueo y, si hay reserva ACTIVE, libera esa reserva y cancela la orden dentro de una transacción única. El evento de cancelación conserva el ID e importe liberado. Una reserva con estado inesperado bloquea la cancelación.
+
+La suite PostgreSQL cubre reserva idempotente, política ausente, fondos insuficientes, órdenes no admitidas, liberación atómica y dos órdenes concurrentes que compiten por efectivo.
+
+**Límites pendientes:** el servicio es interno, sin endpoint HTTP ni integración al motor. No existen políticas aprobadas por defecto. No se han implementado filtros de mercado tick-size, step-size ni min-notional, matching, fills, P&L o liquidación. La reserva solo inmoviliza efectivo según el límite de una intención paper; no autoriza una operación ni implica que la orden sea ejecutable.
