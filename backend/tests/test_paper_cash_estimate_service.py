@@ -62,6 +62,8 @@ def _policy(symbol="BTCUSDT", **overrides):
         "status": "APPROVED",
         "created_at": datetime.now(timezone.utc),
         "approved_at": datetime.now(timezone.utc),
+        "approved_by": "internal-test-operator",
+        "approval_reason": "Validated paper cost assumptions for test.",
     }
     values.update(overrides)
     return PaperCostPolicyModel(**values)
