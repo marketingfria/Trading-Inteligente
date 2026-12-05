@@ -113,3 +113,8 @@ El cálculo de riesgo tampoco es todavía un control de ejecución: no recibe co
 2. Implementar movimientos virtuales idempotentes y conciliación del saldo.
 3. Ampliar el gestor de riesgo con costes, límites de cartera y exposición agregada.
 4. Implementar órdenes simuladas únicamente después de validar los controles anteriores.
+
+
+### Verificación de la etapa 2
+
+Los archivos y endpoints de cartera y cálculo de riesgo están incorporados en main. Se añadieron pruebas automatizadas para los escenarios principales. La consulta de ejecuciones de GitHub Actions no devolvió una ejecución asociada a los últimos commits, por lo que **la nueva suite todavía no se considera verificada en CI**. La ejecución inicial de CI anterior había fallado por un error de sintaxis ya corregido en el contrato de estado; no se debe confundir esa ejecución con una validación satisfactoria de esta etapa.
