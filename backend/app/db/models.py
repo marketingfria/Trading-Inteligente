@@ -1,0 +1,44 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base
+
+
+class PortfolioModel(Base):
+    __tablename__ = "portfolios"
+    __table_args__ = (UniqueConstraint("singleton_key", name="uq_portfolios_singleton_key"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    singleton_key: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    initial_balance: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+    ledger: Mapped[list["LedgerEntryModel"]] = relationship(
+        back_populates="portfolio", cascade="all, delete-orphan", order_by="LedgerEntryModel.created_at"
+    )
+
+
+class LedgerEntryModel(Base):
+    __tablename__ = "ledger_entries"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_ledger_entries_idempotency_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    portfolio_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    entry_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    description: Mapped[str] = mapped_column(String(240), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+    portfolio: Mapped[PortfolioModel] = relationship(back_populates="ledger")
