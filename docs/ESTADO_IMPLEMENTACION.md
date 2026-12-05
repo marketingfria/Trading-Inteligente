@@ -463,4 +463,4 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - No se han cargado reglas de ningún símbolo ni se han inventado valores. Los datos de prueba usan fixtures sintéticos y no representan filtros reales de mercado.
 - Pendiente: guardar el ID/versión y snapshot de regla en cada reserva, integrar la validación en `PaperCashReservationService.reserve()`, ampliar conciliación y pruebas de rollback/concurrencia.
 - Hasta completar esa integración, el servicio de reserva actual no consulta estas reglas nuevas. Esta entrega parcial no debe conectarse al motor ni interpretarse como autorización de operación.
-- CI: runs #261–#264 terminaron success; run #265 está en curso para el validador y las nuevas pruebas.
+- CI: runs #261–#265 validaron los commits de documentación, modelo, migración y servicios. Las primeras ejecuciones de la suite nueva (#266–#269) detectaron y permitieron corregir imports y fixtures de pruebas. El run final [#270](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47522347765) terminó **success** con migraciones SQLite/PostgreSQL 16 y **165 pruebas aprobadas**.
