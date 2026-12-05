@@ -7,7 +7,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0013_reservation_market_rule_snapshot"
+revision = "0013_resv_market_rules"
 down_revision = "0012_paper_trading_rules"
 branch_labels = None
 depends_on = None
