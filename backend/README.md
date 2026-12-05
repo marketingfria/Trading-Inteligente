@@ -1,10 +1,12 @@
 # Backend — Trading Inteligente
 
-API inicial basada en FastAPI. Expone salud, estado, cartera virtual de demostración y cálculo informativo de tamaño de posición.
+API FastAPI para el proyecto Trading Inteligente. Incluye estado del sistema, cartera virtual persistente y cálculo informativo de riesgo. No envía órdenes ni opera con dinero real.
 
 ## Requisitos
 
 - Python 3.11 o superior.
+- PostgreSQL 15 o superior para un entorno persistente compartido.
+- SQLite local se utiliza por defecto únicamente para desarrollo y pruebas básicas.
 
 ## Instalación y ejecución
 
@@ -14,10 +16,19 @@ Desde esta carpeta:
 python -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
+```
+
+Configura la conexión PostgreSQL mediante la variable de entorno `DATABASE_URL`. Ejemplo:
+
+```bash
+export DATABASE_URL="postgresql+psycopg://usuario:contraseña@localhost:5432/trading_inteligente"
+alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
-En Windows, activar el entorno con `.venv\\Scripts\\activate`.
+No guardes credenciales en el repositorio. En Windows, configura `DATABASE_URL` desde el entorno de ejecución antes de iniciar la API.
+
+Si no se define `DATABASE_URL`, se utiliza `sqlite:///./trading_inteligente.db` en la carpeta desde la que se inicia el backend. Este modo es local y no sustituye PostgreSQL en un despliegue.
 
 Documentación interactiva: `/docs`.
 
@@ -27,7 +38,17 @@ Documentación interactiva: `/docs`.
 - `GET /api/v1/system/status`
 - `POST /api/v1/portfolio`: crea una cartera virtual; saldo inicial por defecto 1000 USDT, configurable.
 - `GET /api/v1/portfolio`: consulta la cartera y su libro de movimientos.
-- `POST /api/v1/risk/position-size`: calcula límites de tamaño de posición; no crea órdenes.
+- `POST /api/v1/risk/position-size`: calcula límites informativos de tamaño de posición; no crea órdenes.
+
+## Base de datos y migraciones
+
+- SQLAlchemy 2.x gestiona las sesiones y modelos.
+- Alembic mantiene el esquema versionado.
+- La cartera tiene una clave única de instancia para impedir carteras duplicadas.
+- El libro contable utiliza una clave de idempotencia única por movimiento.
+- La creación de la cartera y su depósito inicial se confirman dentro de una única transacción.
+- Ejecuta `alembic upgrade head` antes de iniciar una instalación PostgreSQL nueva.
+- No se crean tablas automáticamente al arrancar la API; las migraciones son explícitas.
 
 ## Pruebas
 
@@ -35,12 +56,13 @@ Documentación interactiva: `/docs`.
 pytest
 ```
 
+Las pruebas de persistencia usan SQLite local. Esto comprueba la lógica transaccional básica, pero no sustituye pruebas de concurrencia, bloqueos y recuperación ejecutadas contra PostgreSQL real.
+
 ## Limitaciones y seguridad
 
-- La cartera es temporal y vive en memoria; reiniciar el proceso borra sus datos. No usar como almacenamiento real.
-- El libro solo registra el depósito inicial en esta etapa; no existen todavía operaciones simuladas.
-- El cálculo de riesgo aplica un máximo orientativo del 1% del equity por riesgo al stop y un máximo del 10% de exposición nocional por posición.
+- La cartera y el depósito inicial ya se guardan en la base de datos configurada; los movimientos adicionales, retiros y operaciones simuladas aún no están implementados.
+- El cálculo de riesgo aplica límites provisionales del 1% del equity por riesgo al stop y del 10% de exposición nocional por posición.
 - No se permite apalancamiento en el cálculo.
-- El resultado de riesgo es informativo y siempre devuelve `approved_for_simulation=false`.
+- El resultado de riesgo siempre devuelve `approved_for_simulation=false`.
 - El sistema no envía órdenes a exchanges, no requiere claves API y no gestiona dinero real.
 - No introducir claves API ni secretos en el repositorio.
