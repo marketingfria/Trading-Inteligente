@@ -317,13 +317,17 @@ GitHub Actions [run #195](https://github.com/marketingfria/Trading-Inteligente/a
 La validación corresponde al commit de código probado. Este documento actualiza el estado de la rama; no significa que la Entrega 16 esté fusionada en `main`.
 
 
-### Auditoría técnica adicional — correcciones aplicadas, aún no validadas por CI
+### Auditoría técnica adicional — CI #201 superado; nueva revisión temporal en CI
 
-En commits posteriores al run #195 se corrigieron estos puntos:
+GitHub Actions [run #201](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47472398496) terminó **success** para el commit `c7a21f83cddca9ae92af65be3895a88140853105`. Se confirmaron instalación, migraciones SQLite/PostgreSQL 16 y suite completa PostgreSQL. Ese run incluyó:
 
-- La evaluación exige feed habilitado, activo, conectado y con al menos un mensaje recibido; si falta `last_message_at`, falla a `WAITING_FOR_FEED`.
-- `MarketDataService.get_latest_quote()` acepta una sesión de SQLAlchemy existente. El evaluador reutiliza la misma transacción que bloquea cartera y orden para leer la cotización y persistir la auditoría.
-- La FK de `paper_order_evaluations.order_id` usa `ON DELETE RESTRICT`, evitando que borrar una orden elimine en cascada su historial.
-- Se añadió una prueba para feed conectado sin mensajes recibidos, incluso si hay un snapshot reciente almacenado.
+- Feed habilitado, activo, conectado y con primer mensaje obligatorio.
+- Lectura de cotización, locks de cartera/orden y auditoría en una sola sesión/transacción.
+- FK `ON DELETE RESTRICT` en modelo y migración.
+- Pruebas PostgreSQL de carrera evaluación/cancelación y retención del historial.
 
-La cancelación y evaluación bloquean cartera y luego orden, en el mismo orden; esto serializa la carrera en PostgreSQL por diseño. Sin embargo, todavía falta una prueba de concurrencia específica de esa carrera contra PostgreSQL. Las correcciones anteriores están pendientes de una nueva ejecución CI y no se consideran validadas hasta que esta termine correctamente.
+Después de #201 se endureció la frescura de `last_message_at`: máximo 10 segundos y tolerancia de futuro de 2 segundos. Se añadieron pruebas para timestamp obsoleto y timestamp demasiado futuro, y una prueba PostgreSQL de dos evaluaciones concurrentes sobre la misma orden/cotización para verificar idempotencia.
+
+**Estado de la última revisión:** estos cambios posteriores están en la rama y sus ejecuciones CI están en curso. No se declaran validados hasta que el run del último SHA `eb8f73e11809545d074c551d218881b775716136` termine correctamente.
+
+El PR #1 permanece abierto, en borrador y sin merge. No hay conectividad Binance real verificada ni autorización de ejecución. La Entrega 16 no crea fills, posiciones, reservas de exposición ni movimientos contables.
