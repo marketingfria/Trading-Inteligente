@@ -112,6 +112,6 @@ La serialización concurrente depende de que todos los escritores futuros bloque
 
 Se añadió `PaperOrderService` como componente interno. Registra órdenes MARKET/LIMIT en estado `AWAITING_PRICE`, conserva símbolo, lado, cantidad, stop y, para LIMIT, precio límite. Las órdenes pueden cancelarse y cada transición se registra en `paper_order_events`.
 
-**Importante:** `AWAITING_PRICE` no significa que la orden esté autorizada ni enviada al mercado. La creación devuelve `risk_decision=NOT_EVALUATED`, no reserva exposición y no crea una posición. La cancelación tampoco representa una cancelación en exchange: solo cambia el registro local.
+**Importante:** `AWAITING_PRICE` no significa que la orden esté autorizada ni enviada al mercado. La creación devuelve `risk_decision=NOT_EVALUATED`, no reserva exposición y no crea una posición. La cancelación tampoco representa una cancelación en exchange: solo cambia el registro local. La migración 0005 y la suite de pruebas quedaron verificadas en GitHub Actions run #130 contra SQLite y PostgreSQL 16: https://github.com/marketingfria/Trading-Inteligente/actions/runs/47458932854.
 
 No hay endpoint público, feed de cotizaciones, evaluación final de riesgo, motor de matching ni fills. Antes de implementar fills se necesita una fuente de precios validada y un flujo que vuelva a ejecutar el guard de riesgo atómicamente justo antes de crear la posición.
