@@ -14,27 +14,19 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "paper_cost_policies",
-        sa.Column("approved_by", sa.String(length=128), nullable=True),
-    )
-    op.add_column(
-        "paper_cost_policies",
-        sa.Column("approval_reason", sa.String(length=500), nullable=True),
-    )
-    op.drop_constraint(
-        "ck_paper_cost_policies_approval_timestamp",
-        "paper_cost_policies",
-        type_="check",
-    )
-    op.create_check_constraint(
-        "ck_paper_cost_policies_approval_audit",
-        "paper_cost_policies",
-        "(status = 'DRAFT' AND approved_at IS NULL AND approved_by IS NULL AND approval_reason IS NULL) OR "
-        "(status IN ('APPROVED', 'RETIRED') AND approved_at IS NOT NULL "
-        "AND approved_by IS NOT NULL AND length(trim(approved_by)) > 0 "
-        "AND approval_reason IS NOT NULL AND length(trim(approval_reason)) > 0)",
-    )
+    with op.batch_alter_table("paper_cost_policies") as batch_op:
+        batch_op.add_column(sa.Column("approved_by", sa.String(length=128), nullable=True))
+        batch_op.add_column(sa.Column("approval_reason", sa.String(length=500), nullable=True))
+        batch_op.drop_constraint(
+            "ck_paper_cost_policies_approval_timestamp", type_="check"
+        )
+        batch_op.create_check_constraint(
+            "ck_paper_cost_policies_approval_audit",
+            "(status = 'DRAFT' AND approved_at IS NULL AND approved_by IS NULL AND approval_reason IS NULL) OR "
+            "(status IN ('APPROVED', 'RETIRED') AND approved_at IS NOT NULL "
+            "AND approved_by IS NOT NULL AND length(trim(approved_by)) > 0 "
+            "AND approval_reason IS NOT NULL AND length(trim(approval_reason)) > 0)",
+        )
     op.create_index(
         "uq_paper_cost_policies_one_approved_per_market",
         "paper_cost_policies",
@@ -154,16 +146,14 @@ def downgrade() -> None:
         "uq_paper_cost_policies_one_approved_per_market",
         table_name="paper_cost_policies",
     )
-    op.drop_constraint(
-        "ck_paper_cost_policies_approval_audit",
-        "paper_cost_policies",
-        type_="check",
-    )
-    op.create_check_constraint(
-        "ck_paper_cost_policies_approval_timestamp",
-        "paper_cost_policies",
-        "(status = 'DRAFT' AND approved_at IS NULL) OR "
-        "(status IN ('APPROVED', 'RETIRED') AND approved_at IS NOT NULL)",
-    )
-    op.drop_column("paper_cost_policies", "approval_reason")
-    op.drop_column("paper_cost_policies", "approved_by")
+    with op.batch_alter_table("paper_cost_policies") as batch_op:
+        batch_op.drop_constraint(
+            "ck_paper_cost_policies_approval_audit", type_="check"
+        )
+        batch_op.create_check_constraint(
+            "ck_paper_cost_policies_approval_timestamp",
+            "(status = 'DRAFT' AND approved_at IS NULL) OR "
+            "(status IN ('APPROVED', 'RETIRED') AND approved_at IS NOT NULL)",
+        )
+        batch_op.drop_column("approval_reason")
+        batch_op.drop_column("approved_by")
