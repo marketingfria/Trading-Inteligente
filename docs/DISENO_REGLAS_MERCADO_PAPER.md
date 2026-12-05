@@ -80,7 +80,7 @@ Los límites dinámicos o filtros adicionales del proveedor que no estén repres
 
 ## Integración transaccional con reservas
 
-**Implementado parcialmente en la rama; sujeto a CI completo.** `PaperCashReservationService.reserve()` bloquea y comprueba, en una sola transacción:
+**Implementado y validado en CI:** [run #286](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47524252397), migraciones SQLite/PostgreSQL 16 correctas y 174 pruebas aprobadas. `PaperCashReservationService.reserve()` bloquea y comprueba, en una sola transacción:
 1. cartera;
 2. orden;
 3. política de costes aprobada;
@@ -138,7 +138,7 @@ Cada rechazo debe dejar la orden y el ledger sin cambios y no crear reserva. La 
 4. FK y snapshot inmutable de reglas en reservas: implementado en migración `0013_resv_market_rules`.
 5. Integración fail-closed en `PaperCashReservationService.reserve()`: implementada.
 6. Conciliación, cancelación, pruebas de snapshot y validación de base de datos: implementadas.
-7. CI SQLite/PostgreSQL 16: pendiente de confirmación final para el commit actual.
+7. CI SQLite/PostgreSQL 16: validado en run #286; 174 pruebas aprobadas.
 8. Actualizar estado y PR; mantener el PR en draft y sin merge.
 
 ## Criterio de salida
