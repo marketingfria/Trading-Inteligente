@@ -761,3 +761,28 @@ def test_concurrent_reservations_for_same_order_create_only_one_hold(reservation
         ).all()
         assert len(reservations) == 1
         assert reservations[0].status == "ACTIVE"
+
+
+def test_cancel_releases_percent_price_reservation_without_changing_evidence(reservation_context):
+    _, order_id, symbol, _, _ = reservation_context
+    _enable_percent_price_rule(symbol, str(uuid4()))
+    selector = _ReservationPercentPriceSelector(_reservation_reference(symbol))
+    reservation = PaperCashReservationService(
+        percent_price_selector=selector
+    ).reserve(order_id, idempotency_key="reserve-pct-cancel-evidence-01")
+    original_evidence = reservation.percent_price_evidence.copy()
+
+    response = PaperOrderService().cancel(
+        order_id,
+        CancelPaperOrderRequest(idempotency_key="cancel-pct-evidence-01"),
+    )
+
+    assert response.status == "CANCELLED"
+    with SessionLocal() as session:
+        saved = session.get(PaperCashReservationModel, str(reservation.id))
+        assert saved.status == "RELEASED"
+        assert saved.resolved_at is not None
+        assert saved.percent_price_evidence == original_evidence
+        assert saved.percent_price_evidence["accepted"] is True
+
+    assert portfolio_service.get().reserved_cash == Decimal("0")
