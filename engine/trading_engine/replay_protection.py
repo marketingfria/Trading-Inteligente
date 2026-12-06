@@ -5,11 +5,11 @@ Use a durable local path (not :memory:) and preserve the database across restart
 """
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import sqlite3
 from pathlib import Path
-from typing import Any
 
 from .source_manifest import SourceDatasetManifest, canonical_manifest_bytes
 
@@ -33,7 +33,7 @@ class SQLiteReplayProtectionStore:
         if raw_path != "file::memory:":
             Path(raw_path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
         try:
-            with self._connect() as connection:
+            with closing(self._connect()) as connection:
                 connection.execute(
                     """
                     CREATE TABLE IF NOT EXISTS authenticated_source_receipts (
