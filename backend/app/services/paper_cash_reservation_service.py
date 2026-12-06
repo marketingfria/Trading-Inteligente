@@ -294,11 +294,6 @@ class PaperCashReservationService:
                     raise CashReservationPercentPriceError(
                         "La regla de mercado cambió durante la consulta; no se crea la reserva."
                     )
-                if len(rule_rows) != 1:
-                    raise CashReservationTradingRuleNotApprovedError(
-                        "No existe una única regla de mercado APPROVED para el símbolo."
-                    )
-                rule = rule_rows[0]
                 captured_at = self._utc(rule.captured_at)
                 rule_age = datetime.now(timezone.utc) - captured_at
                 if rule_age < timedelta(seconds=-2) or rule_age > self._max_rule_age:
