@@ -280,8 +280,8 @@ def test_limit_evaluation_records_accepted_percent_price_evidence(evaluation_con
     assert result["decision"] == "BLOCKED_RISK_POLICY"
     assert result["percent_price"]["applicable"] is True
     assert result["percent_price"]["accepted"] is True
-    assert result["percent_price"]["lower_bound"] == "90.0"
-    assert result["percent_price"]["upper_bound"] == "110.0"
+    assert result["percent_price"]["lower_bound"] == "90.00000000"
+    assert result["percent_price"]["upper_bound"] == "110.00000000"
     assert result["percent_price"]["source"] == "BINANCE_LAST_TRADE"
     assert selector.calls == [("BTCUSDT", 0)]
     assert result["execution_authorized"] is False
@@ -311,8 +311,8 @@ def test_limit_evaluation_blocks_percent_price_outside_dynamic_bounds(evaluation
     assert result["decision"] == "BLOCKED_RISK_POLICY"
     assert result["percent_price"]["accepted"] is False
     assert result["percent_price"]["reason"] == "OUTSIDE_PERCENT_PRICE"
-    assert result["percent_price"]["lower_bound"] == "90.0"
-    assert result["percent_price"]["upper_bound"] == "110.0"
+    assert result["percent_price"]["lower_bound"] == "90.00000000"
+    assert result["percent_price"]["upper_bound"] == "110.00000000"
     assert result["execution_authorized"] is False
 
 
