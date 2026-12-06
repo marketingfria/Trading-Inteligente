@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
@@ -19,6 +20,7 @@ from app.services.paper_trading_rule_validator import (
     TradingRuleQuantityBoundsError,
     TradingRuleQuantityStepError,
     TradingRuleMinimumNotionalError,
+    TradingRulePercentPriceNotIntegratedError,
     PaperTradingRuleValidator,
 )
 
@@ -233,3 +235,20 @@ def test_percent_price_rule_cannot_be_approved_before_dynamic_evaluation_is_read
         )
 
     assert service.get_approved(symbol=draft.symbol) is None
+
+
+
+def test_percent_price_rule_remains_blocked_from_reservation_validation():
+    draft = _draft(
+        symbol=f"PCTRESERVE{uuid4().hex[:8].upper()}USDT",
+        percent_price_multiplier_up=Decimal("1.05"),
+        percent_price_multiplier_down=Decimal("0.95"),
+        percent_price_avg_price_mins=5,
+    )
+    validated_approved_snapshot = replace(
+        draft, status="APPROVED", validation_status="VALIDATED"
+    )
+    order = _order(draft.symbol)
+
+    with pytest.raises(TradingRulePercentPriceNotIntegratedError):
+        PaperTradingRuleValidator().validate(order, validated_approved_snapshot)
