@@ -655,6 +655,35 @@ def test_reservation_rejects_rule_change_during_reference_lookup(reservation_con
         ) == 0
 
 
+
+def test_cancellation_during_percent_price_lookup_prevents_reservation(reservation_context):
+    _, order_id, symbol, _, _ = reservation_context
+    _enable_percent_price_rule(symbol, str(uuid4()))
+
+    def cancel_while_reference_is_requested(_symbol):
+        PaperOrderService().cancel(
+            order_id,
+            CancelPaperOrderRequest(idempotency_key="cancel-during-reference-lookup"),
+        )
+
+    selector = _ReservationPercentPriceSelector(
+        _reservation_reference(symbol),
+        callback=cancel_while_reference_is_requested,
+    )
+    service = PaperCashReservationService(percent_price_selector=selector)
+
+    with pytest.raises(CashReservationOrderStateError):
+        service.reserve(order_id, idempotency_key="reserve-after-concurrent-cancel")
+
+    with SessionLocal() as session:
+        order = session.get(PaperOrderModel, str(order_id))
+        assert order.status == "CANCELLED"
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationModel).where(
+                PaperCashReservationModel.order_id == order_id
+            )
+        ) == 0
+
 def test_percent_price_reservation_evidence_is_immutable(reservation_context):
     _, order_id, symbol, _, _ = reservation_context
     _enable_percent_price_rule(symbol, str(uuid4()))
