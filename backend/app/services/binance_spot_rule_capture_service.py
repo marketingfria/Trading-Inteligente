@@ -130,6 +130,7 @@ class BinanceSpotRuleCaptureService:
                 provider="BINANCE_SPOT",
                 source_reference=source_reference,
                 captured_at=captured_at,
+                validation_status="VALIDATED",
                 **filters,
             )
         except Exception as exc:
