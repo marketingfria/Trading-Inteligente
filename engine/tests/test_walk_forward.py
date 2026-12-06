@@ -1,6 +1,8 @@
+from dataclasses import replace
+
 import pytest
 
-from trading_engine.validation import SplitError, build_walk_forward_plan
+from trading_engine.validation import SplitError, build_walk_forward_plan, validate_walk_forward_plan
 
 from test_validation import make_dataset
 
@@ -86,3 +88,39 @@ def test_walk_forward_rejects_insufficient_dataset():
             validation_bars=4,
             step_bars=2,
         )
+
+
+
+def test_walk_forward_rejects_indices_outside_source_dataset_bounds():
+    plan = build_walk_forward_plan(
+        make_dataset(30),
+        train_bars=10,
+        validation_bars=4,
+        step_bars=4,
+        max_windows=1,
+    )
+    original = plan.windows[0]
+    forged = replace(
+        original,
+        train_start_index=original.train_start_index + 100,
+        train_end_index=original.train_end_index + 100,
+        validation_start_index=original.validation_start_index + 100,
+        validation_end_index=original.validation_end_index + 100,
+    )
+    altered = replace(plan, windows=(forged,))
+
+    with pytest.raises(SplitError, match="exceden el tamaño del dataset de origen"):
+        validate_walk_forward_plan(altered)
+
+
+def test_walk_forward_plan_records_source_dataset_bar_count():
+    dataset = make_dataset(30)
+    plan = build_walk_forward_plan(
+        dataset,
+        train_bars=10,
+        validation_bars=4,
+        step_bars=4,
+    )
+
+    assert plan.source_bar_count == len(dataset.bars)
+    validate_walk_forward_plan(plan)
