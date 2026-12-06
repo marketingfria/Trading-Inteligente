@@ -56,3 +56,16 @@ El módulo `engine/trading_engine/validation.py` genera segmentos train, validat
 - Si las fracciones y márgenes dejan un segmento vacío o insuficiente, la función falla de forma explícita.
 
 Esta separación por barras es una protección temporal básica. En estrategias con etiquetas o ventanas de características solapadas, los tamaños de purge/embargo deben derivarse del horizonte real de información; no se deben elegir arbitrariamente. El periodo test debe permanecer fuera de la selección de parámetros.
+
+
+## Walk-forward rolling implementado
+
+`build_walk_forward_plan` crea ventanas de entrenamiento de longitud fija y validaciones posteriores. El llamador declara `train_bars`, `validation_bars`, `step_bars`, `purge_bars` y `embargo_bars`; la función no optimiza parámetros ni ejecuta estrategias.
+
+- Cada ventana conserva índices de origen, datasets validados y hashes de train, validation, ventana y plan.
+- El holdout final debe separarse antes de llamar a la función; nunca se entrega al plan walk-forward.
+- Purge elimina barras al final de train; embargo elimina barras entre el límite nominal y el comienzo de validation.
+- Si `step_bars < validation_bars`, las ventanas de validación se solapan. No deben tratarse como muestras independientes al agregar resultados. Para ventanas no solapadas, usar un step al menos igual a validation_bars.
+- La longitud de entrenamiento es fija (rolling), no expanding.
+- El plan no elige la mejor configuración. Toda selección basada en varias ventanas sigue teniendo riesgo de sobreajuste por pruebas múltiples; registrar el número de configuraciones intentadas y limitar la búsqueda.
+- Tras congelar la configuración usando solo train/validation, ejecutar una única evaluación final sobre el holdout reservado. No reajustar tras ver ese resultado.
