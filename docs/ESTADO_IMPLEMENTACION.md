@@ -545,3 +545,19 @@ La inspección del código confirma que el validador actual solo aplica `tickSiz
 Antes de habilitar esos filtros deben ampliarse conjuntamente el modelo versionado, el snapshot de aprobación, la captura Binance, las restricciones de inmutabilidad de base de datos, el snapshot de reserva y la evaluación auditable. El precio promedio aislado no es suficiente: también deben definirse la semántica del intervalo cero, la frescura y la persistencia del dato de referencia usado en cada evaluación.
 
 **Estado de seguridad:** paper solamente. No hay matching, fills, P&L de cierre, trading real, credenciales Binance ni conexión autenticada.
+
+## Actualización — Entrega 17B-7: captura segura de PERCENT_PRICE
+
+**Fecha:** 6 de diciembre de 2026.  
+**Commit de código validado:** `c4ec645d4021f40e15e5c7ffb980a033cde0be0a`.
+
+- El capturador Binance Spot reconoce `PERCENT_PRICE` y persiste `multiplierUp`, `multiplierDown` y `avgPriceMins` en la regla versionada.
+- Los tres campos deben estar presentes y ser válidos; los multiplicadores deben ser positivos y finitos y la ventana debe ser un entero no negativo.
+- La migración `0015_percent_price_rule_parameters` añade restricciones para SQLite y PostgreSQL, además de controles que impiden modificar los parámetros después de su captura.
+- Toda regla que incluya `PERCENT_PRICE` permanece `PENDING`, incluso si el llamador intenta crearla como validada. La aprobación y el validador continúan rechazando ese estado.
+- `PERCENT_PRICE_BY_SIDE` continúa sin soporte y debe seguir bloqueando la captura/aprobación.
+- Se corrigió el fixture de filtros no soportados para que ya no clasifique `PERCENT_PRICE` como desconocido, sin retirar el rechazo de `PERCENT_PRICE_BY_SIDE`.
+
+**Verificación CI:** GitHub Actions [run #321](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47598294731) terminó **success** para el commit indicado. El job completó instalación, migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL.
+
+**Límite funcional:** se captura y conserva la regla, pero todavía no se evalúan límites dinámicos en órdenes. El proveedor `/api/v3/avgPrice` existente no resuelve por sí solo `avgPriceMins=0`, ni demuestra que se haya identificado el precio de referencia alternativo que Binance pueda usar. No se ha habilitado aprobación, reserva adicional, matching, fills ni ejecución. El sistema sigue siendo paper-only.
