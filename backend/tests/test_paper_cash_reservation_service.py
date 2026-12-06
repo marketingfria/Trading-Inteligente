@@ -573,6 +573,29 @@ def test_reservation_accepts_and_persists_percent_price_evidence(reservation_con
     assert selector.calls == [(symbol, 0)]
 
 
+
+def test_percent_price_reservation_retry_is_idempotent_when_provider_is_unavailable(
+    reservation_context,
+):
+    _, order_id, symbol, _, _ = reservation_context
+    _enable_percent_price_rule(symbol, str(uuid4()))
+    selector = _ReservationPercentPriceSelector(_reservation_reference(symbol))
+    service = PaperCashReservationService(percent_price_selector=selector)
+
+    first = service.reserve(order_id, idempotency_key="reserve-pct-provider-retry-01")
+    selector.error = RuntimeError("provider unavailable on retry")
+
+    second = service.reserve(order_id, idempotency_key="reserve-pct-provider-retry-01")
+
+    assert second.id == first.id
+    assert selector.calls == [(symbol, 0)]
+    with SessionLocal() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationModel).where(
+                PaperCashReservationModel.order_id == order_id
+            )
+        ) == 1
+
 def test_reservation_rejects_percent_price_outside_bounds_without_hold(reservation_context):
     _, order_id, symbol, _, _ = reservation_context
     _enable_percent_price_rule(symbol, str(uuid4()))
