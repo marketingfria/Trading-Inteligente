@@ -28,6 +28,7 @@ from app.services.paper_cash_reservation_service import (
     CashReservationPercentPriceError,
     CashReservationIdempotencyConflictError,
     CashReservationInsufficientCashError,
+    CashReservationLedgerInvariantError,
     CashReservationOrderStateError,
     CashReservationTradingRuleNotApprovedError,
     CashReservationTradingRuleStaleError,
@@ -901,3 +902,36 @@ def test_cancel_idempotency_key_cannot_cancel_another_order(reservation_context)
                 PaperOrderEventModel.idempotency_key == request.idempotency_key
             )
         ) == 1
+
+
+def test_new_reservation_fails_closed_when_initial_ledger_snapshot_is_inconsistent(
+    reservation_context,
+):
+    _, order_id, _, _, _ = reservation_context
+    with SessionLocal.begin() as session:
+        portfolio = session.query(PortfolioModel).one()
+        portfolio.initial_balance = Decimal("1200")
+
+    with pytest.raises(CashReservationLedgerInvariantError):
+        PaperCashReservationService().reserve(
+            order_id, idempotency_key="reserve-ledger-mismatch-0001"
+        )
+
+    with SessionLocal() as session:
+        assert session.query(PaperCashReservationModel).count() == 0
+
+
+def test_idempotent_reservation_retry_returns_existing_snapshot_before_ledger_guard(
+    reservation_context,
+):
+    _, order_id, _, _, _ = reservation_context
+    service = PaperCashReservationService()
+    first = service.reserve(order_id, idempotency_key="reserve-ledger-retry-0001")
+
+    with SessionLocal.begin() as session:
+        portfolio = session.query(PortfolioModel).one()
+        portfolio.initial_balance = Decimal("1200")
+
+    retry = service.reserve(order_id, idempotency_key="reserve-ledger-retry-0001")
+    assert retry.id == first.id
+    assert retry.status == "ACTIVE"
