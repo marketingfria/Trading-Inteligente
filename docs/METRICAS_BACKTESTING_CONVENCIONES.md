@@ -82,3 +82,15 @@ El módulo `engine/trading_engine/walk_forward.py` agrega resultados `BacktestRe
 - Si no hay solapamiento pero hay menos de `minimum_windows`, el estado es `INSUFFICIENT_WINDOWS`; las estadísticas descriptivas se muestran, pero la muestra se marca insuficiente.
 - `configuration_count` y `maximum_configurations` hacen visible y limitan el número declarado de configuraciones probadas. El contador debe incluir todos los intentos de la investigación; el módulo no puede detectar configuraciones ensayadas fuera de este proceso.
 - Un resultado agregado no demuestra rentabilidad futura. La selección de una configuración debe concluirse sin consultar el holdout; después se realiza una única evaluación final sobre ese holdout, sin reajustes posteriores.
+
+
+## Ejecutor walk-forward offline
+
+`engine/trading_engine/walk_forward_runner.py` conecta el planificador, el simulador causal y el agregador sin tocar el backend ni el motor de producción.
+
+- Crea una instancia nueva de estrategia por ventana y llama a `fit` exclusivamente con el dataset train de esa ventana.
+- La estrategia ajustada recibe una sola barra cerrada cada vez y el estado booleano de posición; no recibe el dataset de validación completo ni barras futuras.
+- Las señales deben estar fechadas al cierre de la barra y se ejecutan, como pronto, en el open de la barra siguiente.
+- Cada ventana empieza con el mismo capital inicial y el mismo modelo de comisiones, spread y slippage; las posiciones no se liquidan artificialmente al final.
+- El resultado de cada ventana se valida y agrega con el evaluador walk-forward existente. El holdout final sigue fuera del plan y fuera de este ejecutor.
+- La interfaz es un contrato de código, no una sandbox de seguridad: las estrategias personalizadas deben revisarse para asegurar que no acceden a datos externos o a estado global con información futura.
