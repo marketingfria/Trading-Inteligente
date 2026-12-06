@@ -15,6 +15,7 @@ from app.db.models import PaperCashReservationModel, PaperCostPolicyModel, Paper
 from app.schemas.portfolio import LedgerMovementRequest
 from app.services.portfolio_service import (
     InsufficientBalanceError,
+    PortfolioLedgerInvariantError,
     PortfolioService,
     portfolio_service,
 )
@@ -416,3 +417,30 @@ def test_database_rejects_mutation_of_active_reservation_market_rule_snapshot():
     payload = client.get("/api/v1/portfolio/reconciliation").json()
     assert payload["status"] == "CONSISTENT"
     assert payload["issues"] == []
+
+
+@pytest.mark.parametrize("movement_type", ["deposit", "withdraw"])
+def test_cash_movements_fail_closed_when_ledger_initial_snapshot_is_corrupt(
+    movement_type,
+):
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    with SessionLocal.begin() as session:
+        portfolio = session.query(PortfolioModel).one()
+        portfolio.initial_balance = Decimal("1200")
+
+    request = LedgerMovementRequest(
+        amount=Decimal("10"),
+        idempotency_key=f"corrupt-ledger-{movement_type}-0001",
+        description="Must not change an inconsistent ledger",
+    )
+    service = PortfolioService()
+    operation = service.deposit if movement_type == "deposit" else service.withdraw
+
+    with pytest.raises(PortfolioLedgerInvariantError):
+        operation(request)
+
+    with SessionLocal() as session:
+        entries = session.query(__import__(
+            "app.db.models", fromlist=["LedgerEntryModel"]
+        ).LedgerEntryModel).all()
+        assert len(entries) == 1
