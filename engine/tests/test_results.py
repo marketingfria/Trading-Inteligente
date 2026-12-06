@@ -69,3 +69,15 @@ def test_rejects_fills_with_wrong_symbol_or_execution_before_signal():
     invalid_time = replace(fill, signal_time=fill.execution_time)
     with pytest.raises(BacktestError, match="después"):
         build_backtest_result(data, [invalid_time], starting_cash=Decimal("1000"), costs=COSTS)
+
+
+def test_rejects_fill_price_or_signal_not_supported_by_dataset():
+    data = dataset(bar(0), bar(1), bar(2))
+    fill = make_buy_fills(data)[0]
+    wrong_price = replace(fill, price=fill.price + Decimal("0.01"))
+    wrong_notional = replace(wrong_price, notional=wrong_price.quantity * wrong_price.price)
+    with pytest.raises(BacktestError, match="spread y slippage"):
+        build_backtest_result(data, [wrong_notional], starting_cash=Decimal("1000"), costs=COSTS)
+    wrong_signal = replace(fill, signal_time=fill.signal_time - __import__("datetime").timedelta(minutes=1))
+    with pytest.raises(BacktestError, match="barra inmediatamente anterior"):
+        build_backtest_result(data, [wrong_signal], starting_cash=Decimal("1000"), costs=COSTS)
