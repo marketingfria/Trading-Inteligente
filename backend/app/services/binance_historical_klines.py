@@ -29,6 +29,20 @@ _ENDPOINT = "https://data-api.binance.vision/api/v3/klines"
 _SOURCE = "BINANCE_SPOT_REST"
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+_INTERVAL_DURATION = {
+    "1m": timedelta(minutes=1),
+    "3m": timedelta(minutes=3),
+    "5m": timedelta(minutes=5),
+    "15m": timedelta(minutes=15),
+    "30m": timedelta(minutes=30),
+    "1h": timedelta(hours=1),
+    "2h": timedelta(hours=2),
+    "4h": timedelta(hours=4),
+    "6h": timedelta(hours=6),
+    "8h": timedelta(hours=8),
+    "12h": timedelta(hours=12),
+    "1d": timedelta(days=1),
+}
 
 
 class BinanceHistoricalDataError(RuntimeError):
@@ -224,6 +238,12 @@ class BinanceHistoricalKlineClient:
                 raise BinanceHistoricalDataError("El cursor de Binance no avanzó; se detuvo la descarga.")
             cursor = next_cursor
 
+        if bars:
+            expected_last_open = requested_end - _INTERVAL_DURATION[interval]
+            if bars[0].open_time != requested_start:
+                raise BinanceHistoricalDataError("Falta la primera vela del rango solicitado.")
+            if bars[-1].open_time != expected_last_open:
+                raise BinanceHistoricalDataError("Falta la última vela del rango solicitado.")
         try:
             dataset = validate_ohlcv_dataset(
                 bars,
