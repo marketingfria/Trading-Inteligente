@@ -1,4 +1,5 @@
 from datetime import timedelta
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -6,7 +7,7 @@ import pytest
 from trading_engine.validation import SplitError, split_dataset_chronologically
 
 from test_backtest import CAPTURED, START, bar
-from trading_engine.ohlcv import validate_ohlcv_dataset
+from trading_engine.ohlcv import OHLCVValidationError, validate_ohlcv_dataset
 
 
 def make_dataset(count):
@@ -16,6 +17,21 @@ def make_dataset(count):
         requested_end=START + timedelta(minutes=count + 1),
         captured_at=CAPTURED,
     )
+
+
+
+def test_ohlcv_rejects_close_time_at_or_after_next_bar_open():
+    malformed = replace(
+        bar(0),
+        close_time=bar(0).open_time + timedelta(minutes=1),
+    )
+    with pytest.raises(OHLCVValidationError, match="anterior a la apertura"):
+        validate_ohlcv_dataset(
+            [malformed],
+            requested_start=START,
+            requested_end=START + timedelta(minutes=2),
+            captured_at=CAPTURED,
+        )
 
 
 def test_chronological_split_is_ordered_disjoint_and_audits_purged_bars():
