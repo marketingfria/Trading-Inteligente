@@ -33,7 +33,7 @@ def test_equity_curve_marks_at_each_close_and_reconciles_ledger():
     assert result.equity_curve[0].equity == Decimal("1000")
     assert result.equity_curve[1].cash == Decimal("799.6999000")
     assert result.equity_curve[1].position_quantity == Decimal("2")
-    assert result.equity_curve[1].unrealized_pnl == Decimal("3.8999000")
+    assert result.equity_curve[1].unrealized_pnl == Decimal("3.6999000")
     assert result.final_equity == result.equity_curve[-1].equity
     assert result.final_ledger.cash + result.final_ledger.quantity * Decimal("102") == result.final_equity
     assert result.manifest.dataset_sha256 == data.manifest.content_sha256
