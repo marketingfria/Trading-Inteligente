@@ -72,7 +72,7 @@ class SQLiteReplayProtectionStore:
         manifest_sha256 = hashlib.sha256(signed_bytes).hexdigest()
         accepted_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         try:
-            with self._connect() as connection:
+            with closing(self._connect()) as connection:
                 connection.execute("BEGIN IMMEDIATE")
                 try:
                     connection.execute(
