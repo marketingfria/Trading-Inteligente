@@ -42,7 +42,7 @@ def test_signed_source_manifest_verifies_and_binds_exact_dataset():
     assert manifest.normalized_sha256 == dataset.manifest.content_sha256
     assert manifest.bar_count == len(dataset.bars)
     assert canonical_manifest_bytes(manifest).startswith(
-        b"TRADING-INTELIGENTE-SOURCE-MANIFEST-V1\\x00"
+        b"TRADING-INTELIGENTE-SOURCE-MANIFEST-V1\x00"
     )
 
 
