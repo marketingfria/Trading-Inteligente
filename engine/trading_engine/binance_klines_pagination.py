@@ -41,6 +41,13 @@ def _utc_milliseconds(value: datetime, field: str) -> int:
     return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
 
 
+def _interval_milliseconds(interval: str) -> int:
+    duration = _INTERVALS.get(interval)
+    if duration is None:
+        raise BinanceKlinePaginationError("Intervalo Binance Spot no soportado.")
+    return duration.days * 86_400_000 + duration.seconds * 1000
+
+
 def build_binance_klines_params(
     *,
     symbol: str,
@@ -50,14 +57,21 @@ def build_binance_klines_params(
     limit: int = MAX_KLINES_LIMIT,
 ) -> dict[str, str | int]:
     """Build one bounded Binance REST page; requested_end is exclusive."""
-    if not isinstance(symbol, str) or not symbol.isascii() or not symbol.isalnum() or symbol != symbol.upper():
-        raise BinanceKlinePaginationError("symbol debe estar normalizado en mayúsculas.")
-    if interval not in _INTERVALS:
-        raise BinanceKlinePaginationError("Intervalo Binance Spot no soportado.")
+    if (
+        not isinstance(symbol, str)
+        or not symbol.isascii()
+        or not symbol.isalnum()
+        or symbol != symbol.upper()
+        or not 5 <= len(symbol) <= 20
+    ):
+        raise BinanceKlinePaginationError("symbol debe ser un identificador Binance válido en mayúsculas.")
+    interval_ms = _interval_milliseconds(interval)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_KLINES_LIMIT:
         raise BinanceKlinePaginationError("limit debe estar entre 1 y 1000.")
     start_ms = _utc_milliseconds(cursor, "cursor")
     end_ms = _utc_milliseconds(requested_end, "requested_end")
+    if start_ms % interval_ms:
+        raise BinanceKlinePaginationError("cursor no está alineado con el intervalo solicitado.")
     if end_ms <= start_ms:
         raise BinanceKlinePaginationError("requested_end debe ser posterior al cursor.")
     return {
@@ -76,12 +90,9 @@ def next_binance_klines_cursor(
     requested_end: datetime,
 ) -> datetime | None:
     """Return the next non-overlapping page cursor, or None at range end."""
-    duration = _INTERVALS.get(interval)
-    if duration is None:
-        raise BinanceKlinePaginationError("Intervalo Binance Spot no soportado.")
+    duration_ms = _interval_milliseconds(interval)
     last_ms = _utc_milliseconds(last_open_time, "last_open_time")
     end_ms = _utc_milliseconds(requested_end, "requested_end")
-    duration_ms = duration.days * 86_400_000 + duration.seconds * 1000
     if last_ms % duration_ms:
         raise BinanceKlinePaginationError(
             "last_open_time no está alineado con el intervalo solicitado."
@@ -90,7 +101,7 @@ def next_binance_klines_cursor(
         raise BinanceKlinePaginationError(
             "last_open_time debe ser anterior al final exclusivo solicitado."
         )
-    next_cursor = last_open_time + duration
+    next_cursor = last_open_time + _INTERVALS[interval]
     if _utc_milliseconds(next_cursor, "next_cursor") >= end_ms:
         return None
     return next_cursor
