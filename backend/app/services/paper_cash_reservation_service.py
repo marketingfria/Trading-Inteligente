@@ -152,18 +152,23 @@ class PaperCashReservationService:
                     PaperTradingRuleModel.status == "APPROVED",
                 )
             ).all()
-            if len(pre_rule_rows) != 1:
+            if len(pre_rule_rows) > 1:
                 raise CashReservationTradingRuleNotApprovedError(
-                    "No existe una única regla de mercado APPROVED para el símbolo."
+                    "Existe más de una regla de mercado APPROVED para el símbolo."
                 )
-            pre_rule = PaperTradingRuleApprovalService._snapshot(pre_rule_rows[0])
+            pre_rule = (
+                PaperTradingRuleApprovalService._snapshot(pre_rule_rows[0])
+                if pre_rule_rows else None
+            )
             order_snapshot = (
                 pre_order.symbol, pre_order.side, pre_order.order_type,
                 pre_order.quantity, pre_order.limit_price, pre_order.status,
             )
 
         percent_price_evidence = None
-        has_percent_price = pre_rule.percent_price_multiplier_up is not None
+        has_percent_price = (
+            pre_rule is not None and pre_rule.percent_price_multiplier_up is not None
+        )
         if has_percent_price:
             try:
                 reference = self._percent_price_selector.get_reference(
@@ -276,6 +281,10 @@ class PaperCashReservationService:
                 if current_order_snapshot != order_snapshot:
                     raise CashReservationPercentPriceError(
                         "La orden cambió mientras se consultaba la referencia; reintenta."
+                    )
+                if pre_rule is None:
+                    raise CashReservationPercentPriceError(
+                        "Apareció una regla aprobada después de la prelectura; reintenta."
                     )
                 current_rule_snapshot = PaperTradingRuleApprovalService._snapshot(rule)
                 if (
