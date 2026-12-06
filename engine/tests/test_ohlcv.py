@@ -61,6 +61,7 @@ def test_valid_dataset_has_stable_manifest_hash():
         {"low": Decimal("101")},
         {"high": Decimal("101")},
         {"close_time": START},
+        {"close_time": START + timedelta(minutes=1)},
         {"is_closed": False},
         {"open_time": datetime(2026, 1, 1)},
     ],
