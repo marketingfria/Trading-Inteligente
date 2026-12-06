@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
+import math
+import re
 import time
 from typing import Callable
 from urllib.error import HTTPError, URLError
@@ -29,6 +31,7 @@ _ENDPOINT = "https://data-api.binance.vision/api/v3/klines"
 _SOURCE = "BINANCE_SPOT_REST"
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+_DECIMAL_RE = re.compile(r"^[0-9]+(?:\\.[0-9]+)?$")
 _INTERVAL_DURATION = {
     "1m": timedelta(minutes=1),
     "3m": timedelta(minutes=3),
@@ -75,8 +78,8 @@ def _datetime_ms(value: object, field: str) -> datetime:
 
 
 def _decimal(value: object, field: str, *, allow_zero: bool = False) -> Decimal:
-    if not isinstance(value, str):
-        raise BinanceHistoricalDataError(f"{field} debe llegar como texto decimal.")
+    if not isinstance(value, str) or not _DECIMAL_RE.fullmatch(value):
+        raise BinanceHistoricalDataError(f"{field} debe llegar como decimal Binance sin formato ambiguo.")
     try:
         result = Decimal(value)
     except (InvalidOperation, ValueError) as exc:
@@ -95,11 +98,26 @@ class BinanceHistoricalKlineClient:
         transport: Callable[[dict[str, str | int], float], bytes] | None = None,
         timeout: float = 8.0,
         max_retries: int = 3,
-        max_pages: int = 100,
+        max_pages: int = 150,
         max_range: timedelta = timedelta(days=90),
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        if timeout <= 0 or max_retries < 0 or max_pages < 1 or max_range <= timedelta(0):
+        if (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+            or isinstance(max_retries, bool)
+            or not isinstance(max_retries, int)
+            or max_retries < 0
+            or isinstance(max_pages, bool)
+            or not isinstance(max_pages, int)
+            or max_pages < 1
+            or not isinstance(max_range, timedelta)
+            or max_range <= timedelta(0)
+            or not callable(sleep)
+            or (transport is not None and not callable(transport))
+        ):
             raise ValueError("La configuración del descargador no es válida.")
         self._transport = transport or self._http_get
         self._timeout = timeout
@@ -162,6 +180,8 @@ class BinanceHistoricalKlineClient:
             raise BinanceHistoricalDataError("El rango solicitado está vacío o supera el máximo permitido.")
         if end_ms > captured_ms:
             raise BinanceHistoricalDataError("El final solicitado no puede estar en el futuro.")
+        if not isinstance(allow_gaps, bool):
+            raise BinanceHistoricalDataError("allow_gaps debe ser booleano.")
         bars: list[OHLCVBar] = []
         raw_digest = sha256()
         cursor = requested_start
@@ -210,6 +230,17 @@ class BinanceHistoricalKlineClient:
                 last_open = open_at
                 if open_at < requested_start or open_at >= requested_end:
                     raise BinanceHistoricalDataError("Binance devolvió una vela fuera del rango solicitado.")
+                expected_close = open_at + _INTERVAL_DURATION[interval] - timedelta(milliseconds=1)
+                if close_at != expected_close:
+                    raise BinanceHistoricalDataError("close_time no coincide con el intervalo Binance.")
+                # Validate every documented Binance kline field, not only OHLCV.
+                _decimal(row[7], "quote_asset_volume", allow_zero=True)
+                if isinstance(row[8], bool) or not isinstance(row[8], int) or row[8] < 0:
+                    raise BinanceHistoricalDataError("number_of_trades debe ser entero no negativo.")
+                _decimal(row[9], "taker_buy_base_volume", allow_zero=True)
+                _decimal(row[10], "taker_buy_quote_volume", allow_zero=True)
+                if not isinstance(row[11], str):
+                    raise BinanceHistoricalDataError("El campo ignore de Binance debe ser texto.")
                 if close_at >= captured:
                     continue
                 bars.append(OHLCVBar(
