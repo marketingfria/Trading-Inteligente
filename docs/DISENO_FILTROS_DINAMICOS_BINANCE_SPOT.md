@@ -126,3 +126,26 @@ Se añadió `backend/app/services/binance_average_price_service.py` y sus prueba
 - Devuelve un snapshot inmutable con símbolo, precio, intervalo, timestamp de origen, recepción y edad.
 
 **Límite actual:** este proveedor todavía no está conectado al parser de reglas ni al validador de órdenes. La captura sigue rechazando `PERCENT_PRICE` y `PERCENT_PRICE_BY_SIDE`; no hay cambio de autorización ni de ejecución. Los 10/2 segundos son umbrales iniciales conservadores de esta integración y deberán revisarse con pruebas de disponibilidad y latencia antes de habilitar el filtro.
+
+
+## 8. Implementación parcial: captura de PERCENT_PRICE (CI #321)
+
+La captura está implementada, pero **la evaluación dinámica continúa deshabilitada**.
+
+- Se persisten `multiplierUp`, `multiplierDown` y `avgPriceMins` en la regla inmutable.
+- La captura valida presencia, positividad/finitez de multiplicadores y que `avgPriceMins` sea entero no negativo.
+- Las reglas con este filtro quedan siempre `PENDING`; no se permite aprobarlas ni validarlas para órdenes.
+- La migración `0015_percent_price_rule_parameters` aplica restricciones equivalentes en SQLite y PostgreSQL y protege la inmutabilidad.
+- CI [run #321](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47598294731) terminó **success** para el commit `c4ec645d4021f40e15e5c7ffb980a033cde0be0a`.
+
+### Precisión semántica pendiente antes de implementar el evaluador
+
+La regla de filtros documenta el uso de un precio de referencia del símbolo cuando está disponible; en su ausencia, se usa VWAP de operaciones previas para `avgPriceMins`; con `avgPriceMins=0`, el fallback documentado es el último precio. No debe asumirse que el endpoint `/api/v3/referencePrice` añadido para la regla PRICE_RANGE sea automáticamente la fuente del filtro `PERCENT_PRICE`.
+
+Por tanto:
+1. El proveedor existente `/api/v3/avgPrice` solo cubre ventanas positivas coincidentes; no cubre el caso cero.
+2. Antes de conectar una fuente de referencia alternativa, verificar su semántica exacta para este filtro en documentación oficial y respuestas reales de mercado.
+3. Si no se puede demostrar la fuente correcta, el intervalo, la frescura y el timestamp, la evaluación debe fallar cerrada.
+4. La implementación futura debe registrar un snapshot reproducible de precio, fuente, intervalo, timestamp de origen/recepción y versión/hash de regla.
+
+**No habilitar todavía:** aprobación de reglas con `PERCENT_PRICE`, reservas basadas en ellas ni evaluación de órdenes. `PERCENT_PRICE_BY_SIDE` permanece fuera de alcance.
