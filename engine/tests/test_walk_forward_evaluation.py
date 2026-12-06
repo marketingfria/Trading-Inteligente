@@ -193,3 +193,22 @@ def test_walk_forward_report_rejects_drawdown_inconsistent_with_equity_curve():
             minimum_observations=2,
             minimum_ratio_observations=2,
         )
+
+
+
+def test_standalone_evaluator_rejects_tampered_walk_forward_plan():
+    from dataclasses import replace
+
+    plan = make_plan()
+    altered_window = replace(plan.windows[0], validation_end_index=999)
+    altered_plan = replace(
+        plan,
+        windows=(altered_window, *plan.windows[1:]),
+    )
+
+    with pytest.raises(WalkForwardEvaluationError, match="Plan walk-forward inválido"):
+        evaluate_walk_forward_results(
+            altered_plan,
+            make_results(plan),
+            periods_per_year=365,
+        )
