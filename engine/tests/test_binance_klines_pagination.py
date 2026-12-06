@@ -120,3 +120,13 @@ def test_rejects_non_millisecond_precision():
             cursor=START + timedelta(microseconds=1),
             requested_end=START + timedelta(minutes=5),
         )
+
+
+def test_rejects_exclusive_end_not_aligned_to_interval():
+    with pytest.raises(BinanceKlinePaginationError, match="requested_end.*alineado"):
+        build_binance_klines_params(
+            symbol="BTCUSDT",
+            interval="1m",
+            cursor=START,
+            requested_end=START + timedelta(minutes=5, seconds=1),
+        )
