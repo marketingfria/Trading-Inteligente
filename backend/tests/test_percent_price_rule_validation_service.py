@@ -84,7 +84,7 @@ def test_validates_pending_rule_and_persists_immutable_reference_evidence(valida
 
     assert result["validation_status"] == "VALIDATED"
     assert result["source"] == "BINANCE_REFERENCE_PRICE"
-    assert result["reference_price"] == "100"
+    assert Decimal(result["reference_price"]) == Decimal("100")
     assert selector.calls == 1
     with factory() as session:
         saved_rule = session.get(PaperTradingRuleModel, str(rule.id))
