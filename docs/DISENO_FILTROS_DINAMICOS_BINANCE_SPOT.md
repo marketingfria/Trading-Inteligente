@@ -1,0 +1,115 @@
+# Diseño — filtros dinámicos de Binance Spot
+
+**Estado:** diseño técnico; no implementado ni habilitado para aprobación.  
+**Alcance:** validación previa de órdenes paper LIMIT LONG USDT. No crea fills ni conecta ejecución.
+
+## Objetivo de seguridad
+
+Ampliar la captura y validación de reglas sin aceptar silenciosamente restricciones que el sistema no pueda reproducir. Toda regla debe conservar su procedencia, versión y estado de validación. Si falta un dato dinámico, está vencido, no coincide con el intervalo requerido o no puede calcularse de forma determinista, la evaluación se bloquea.
+
+La documentación oficial de Binance distingue filtros de símbolo, de exchange y de activo. Los filtros porcentuales dependen de un precio de referencia; los límites de posición y número de órdenes dependen además del estado de la cuenta. No deben tratarse como constantes estáticas del símbolo.
+
+## 1. Filtros dependientes del precio de referencia
+
+### PERCENT_PRICE
+
+Persistir como parte de la versión inmutable de la regla:
+- `multiplierUp`
+- `multiplierDown`
+- `avgPriceMins`
+
+Para una orden LIMIT, validar el precio límite contra:
+- máximo = precio de referencia válido × `multiplierUp`
+- mínimo = precio de referencia válido × `multiplierDown`
+
+### PERCENT_PRICE_BY_SIDE
+
+Persistir:
+- `bidMultiplierUp`, `bidMultiplierDown`
+- `askMultiplierUp`, `askMultiplierDown`
+- `avgPriceMins`
+
+En el alcance actual, LONG Spot equivale a una orden BUY; usar exclusivamente los multiplicadores bid. No reutilizar multiplicadores ask ni aceptar SHORT.
+
+### Fuente del precio de referencia
+
+Binance documenta que estos filtros usan un precio de referencia del símbolo cuando existe; de lo contrario, usan el VWAP de operaciones previas durante `avgPriceMins`. Si el intervalo es cero, el fallback documentado es el último precio.
+
+Diseño de implementación:
+1. Crear un proveedor de referencia de precio independiente del `last_price` del ticker.
+2. Preferir una fuente pública documentada de Binance para el promedio, verificando que el intervalo comunicado coincide exactamente con `avgPriceMins`.
+3. Si el intervalo no coincide, no adaptar un promedio de 5 minutos a otro intervalo. Calcular el VWAP desde operaciones públicas con una ventana temporal exacta y reglas explícitas para el caso sin operaciones recientes, o mantener el filtro bloqueado hasta que esa fuente esté implementada y probada.
+4. No usar `lastPrice`, `weightedAvgPrice` de 24 horas, bid, ask ni una vela como sustituto del VWAP requerido.
+5. Validar símbolo, precio Decimal finito y positivo, intervalo, timestamp de cierre/última operación, antigüedad máxima y tolerancia de futuro. Rechazar respuestas vacías, desordenadas, contradictorias o fuera de ventana.
+6. Guardar en cada evaluación el valor de referencia, fuente, intervalo, timestamp de origen, hora de recepción y edad. No modificar la regla capturada.
+7. Definir un TTL conservador y configurable por política; el valor no se debe inventar ni confundir con la frescura del feed de cotizaciones. Si supera el TTL, bloquear.
+
+El endpoint público `GET /api/v3/avgPrice` devuelve `mins`, `price` y `closeTime`; el stream `<symbol>@avgPrice` publica intervalo, precio y hora de última operación. La implementación deberá comprobar que el intervalo entregado coincide con el requerido por la regla antes de usarlo.
+
+## 2. Límites dependientes de cuenta
+
+### MAX_POSITION
+
+Binance define la posición del activo base como la suma de saldo libre, saldo bloqueado y cantidad de órdenes BUY abiertas. Una BUY se rechaza si excede el máximo.
+
+Para simularlo fielmente se necesita un libro de activos por cartera y una consulta transaccional que sume:
+- saldo base libre;
+- saldo base reservado/bloqueado;
+- cantidad restante de todas las órdenes BUY paper abiertas del símbolo.
+
+Comparar la suma más la cantidad nueva contra `maxPosition`. No derivar el saldo base de USDT ni de las posiciones nocionales actuales. Hasta que exista libro de activos y reservas de cantidad, este filtro permanece no soportado y bloquea la aprobación.
+
+### MAX_NUM_ORDERS
+
+El límite cuenta órdenes abiertas del símbolo, tanto normales como algorítmicas. La simulación debe definir con precisión qué estados cuentan como abiertos y contar las órdenes paper pendientes de esa cartera/símbolo dentro de la misma transacción que crea o reserva una nueva intención.
+
+No basta con contar filas sin bloqueo: la comprobación y la reserva de cupo deben ser atómicas para impedir que dos órdenes concurrentes superen el límite. Como el proyecto no consulta una cuenta Binance autenticada, este cálculo solo representa la cuenta virtual interna; no certifica el estado de una cuenta real.
+
+## 3. NOTIONAL y límites adicionales
+
+Extender el modelo para conservar `maxNotional` cuando sea positivo y validar el intervalo de nominal permitido. Conservar también los indicadores de aplicación a órdenes MARKET y los parámetros de promedio cuando existan. En el alcance actual LIMIT, aplicar los límites correspondientes a LIMIT; no reinterpretar indicadores de MARKET como exención para LIMIT.
+
+La captura debe rechazar valores mal formados, negativos, no finitos, duplicados o con precisión no representable. No descartar `maxNotional` porque el validador actual solo tenga mínimo.
+
+Filtros de exchange/activo y cualquier filtro nuevo no implementado deben seguir bloqueando la aprobación. La lista de filtros ignorables solo puede contener filtros cuya irrelevancia para LIMIT LONG paper esté documentada y probada.
+
+## 4. Cambios de persistencia previstos
+
+Una futura migración deberá añadir campos tipados y restricciones para:
+- multiplicadores y ventana de promedio de PERCENT_PRICE;
+- multiplicadores por lado y ventana de PERCENT_PRICE_BY_SIDE;
+- máximo de nominal y banderas/ventana de NOTIONAL;
+- máximo de posición;
+- máximo de órdenes por símbolo.
+
+Los campos deben formar parte del snapshot inmutable de regla, del hash/procedencia y de la comparación de versión. No actualizar reglas aprobadas in situ: una nueva captura crea una nueva versión DRAFT.
+
+Para datos dinámicos de referencia, crear un registro de snapshot separado o adjuntar un snapshot inmutable a la evaluación. No guardar un precio dinámico dentro de la regla de exchangeInfo.
+
+## 5. Orden de implementación
+
+1. Ampliar parser y modelo para capturar los campos estáticos, sin marcar automáticamente como aprobadas reglas con filtros aún no validados.
+2. Implementar proveedor de referencia VWAP con intervalo exacto, frescura, trazabilidad y pruebas con fixtures; rechazar mismatch de intervalo.
+3. Implementar validación Decimal de ambos filtros porcentuales para LIMIT BUY.
+4. Implementar libro de activos base y reservas de cantidad antes de habilitar MAX_POSITION.
+5. Implementar conteo/reserva transaccional de órdenes abiertas antes de habilitar MAX_NUM_ORDERS.
+6. Completar NOTIONAL máximo y restricciones de aplicación.
+7. Probar migraciones SQLite y PostgreSQL 16, reglas antiguas, filtros ausentes/duplicados/desconocidos, valores extremos, timestamps futuros/obsoletos, idempotencia y carreras concurrentes.
+8. Mantener ejecución, matching, fills, P&L y conexión autenticada fuera de esta entrega.
+
+## 6. Criterios de aceptación
+
+- Un filtro desconocido o parcialmente parseado nunca produce `VALIDATED`.
+- Un precio de referencia no disponible, obsoleto o con intervalo incorrecto bloquea la evaluación.
+- El cálculo usa Decimal y no redondea ni altera el precio o cantidad de la orden.
+- Los filtros por cuenta se evalúan con estado de la cartera virtual consistente y bloqueos transaccionales.
+- Las evaluaciones registran todos los datos usados para reproducir la decisión.
+- Las migraciones y pruebas pasan en SQLite y PostgreSQL 16.
+- Ninguna prueba ni endpoint puede crear fills, modificar ledger o habilitar ejecución.
+
+## Fuentes oficiales consultadas
+
+- Binance Spot Filters: https://github.com/binance/binance-spot-api-docs/blob/master/filters.md
+- Binance REST API — Current Average Price: https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#current-average-price
+- Binance WebSocket Streams — Average Price: https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md#average-price
+- Binance Market Data Only: https://github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md
