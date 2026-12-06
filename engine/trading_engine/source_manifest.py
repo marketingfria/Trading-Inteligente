@@ -183,6 +183,7 @@ def sign_source_dataset_manifest(
     key_id: str,
     private_key: Ed25519PrivateKey,
     raw_payload: bytes | None = None,
+    raw_payload_sha256: str | None = None,
     normalizer_version: str = "1",
 ) -> SourceDatasetManifest:
     """Create a signed manifest; the caller must protect the private key."""
@@ -192,7 +193,15 @@ def sign_source_dataset_manifest(
         raise SourceManifestError("private_key debe ser Ed25519PrivateKey.")
     if raw_payload is not None and not isinstance(raw_payload, bytes):
         raise SourceManifestError("raw_payload debe ser bytes.")
-    raw_payload_sha256 = hashlib.sha256(raw_payload).hexdigest() if raw_payload is not None else None
+    if raw_payload is not None and raw_payload_sha256 is not None:
+        raise SourceManifestError("Indica raw_payload o raw_payload_sha256, no ambos.")
+    if raw_payload is not None:
+        raw_payload_sha256 = hashlib.sha256(raw_payload).hexdigest()
+    if raw_payload_sha256 is not None and (
+        not isinstance(raw_payload_sha256, str)
+        or not _SHA256_RE.fullmatch(raw_payload_sha256)
+    ):
+        raise SourceManifestError("raw_payload_sha256 debe ser SHA-256 hexadecimal.")
     source = dataset.manifest
     unsigned = SourceDatasetManifest(
         manifest_version=1,
@@ -232,6 +241,7 @@ def verify_source_dataset_manifest(
     dataset: ValidatedDataset,
     trusted_public_keys: Mapping[str, Ed25519PublicKey],
     raw_payload: bytes | None = None,
+    raw_payload_sha256: str | None = None,
 ) -> None:
     """Verify signer trust, signature and exact correspondence to the dataset."""
     if not isinstance(manifest, SourceDatasetManifest):
@@ -249,10 +259,22 @@ def verify_source_dataset_manifest(
 
     if raw_payload is not None and not isinstance(raw_payload, bytes):
         raise SourceManifestError("raw_payload debe ser bytes.")
+    if raw_payload is not None and raw_payload_sha256 is not None:
+        raise SourceManifestError("Indica raw_payload o raw_payload_sha256, no ambos.")
+    supplied_raw_digest = (
+        hashlib.sha256(raw_payload).hexdigest()
+        if raw_payload is not None
+        else raw_payload_sha256
+    )
+    if raw_payload_sha256 is not None and (
+        not isinstance(raw_payload_sha256, str)
+        or not _SHA256_RE.fullmatch(raw_payload_sha256)
+    ):
+        raise SourceManifestError("raw_payload_sha256 debe ser SHA-256 hexadecimal.")
     if manifest.raw_payload_sha256 is not None:
-        if raw_payload is None or hashlib.sha256(raw_payload).hexdigest() != manifest.raw_payload_sha256:
+        if supplied_raw_digest != manifest.raw_payload_sha256:
             raise SourceManifestError("El payload bruto no coincide con su huella firmada.")
-    elif raw_payload is not None:
+    elif supplied_raw_digest is not None:
         raise SourceManifestError("El manifiesto no declara una huella de payload bruto.")
 
     source = dataset.manifest
