@@ -431,6 +431,7 @@ class PaperCashReservationModel(Base):
     min_quantity: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     max_quantity: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     min_notional: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    percent_price_evidence: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     currency: Mapped[str] = mapped_column(String(8), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ACTIVE", index=True)
