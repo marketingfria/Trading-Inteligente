@@ -26,7 +26,7 @@ El repositorio contiene una base inicial de backend y motor Python. La API ofrec
 | Android | Pendiente | No se ha creado el proyecto móvil. |
 
 | Proveedores de referencia PERCENT_PRICE | Implementados de forma aislada | Referencia Binance, promedio exacto, última operación y VWAP exacto; todavía sin integración en evaluación ni aprobación. |
-| Selector de referencia PERCENT_PRICE | Implementado; CI pendiente | Aplica precedencia de referencia primaria, promedio exacto, VWAP exacto por ventana y última operación cuando avgPriceMins=0. Fail-closed ante fuentes inválidas. |
+| Selector de referencia PERCENT_PRICE | Implementado; CI #332 success | Aplica precedencia de referencia primaria, promedio exacto, VWAP exacto por ventana y última operación cuando avgPriceMins=0. Fail-closed ante fuentes inválidas. |
 
 ## Endpoints disponibles
 
@@ -586,5 +586,17 @@ El selector no aprueba reglas, no evalúa órdenes, no crea fills ni se conecta 
 ### Verificación
 
 - CI #329: éxito para la corrección del proveedor VWAP, SHA `b9eb1b28d2f4a953cf3f27165bc1dc62fb2fe811`.
-- CI #331: pendiente para el selector y sus pruebas, SHA `d5180f43c9c3229e34fb660b5e2f49fea0738223`.
-- No considerar la entrega 17B-7 validada hasta que CI #331 termine correctamente en SQLite y PostgreSQL.
+- CI #331: **success** para el selector y sus pruebas, SHA `d5180f43c9c3229e34fb660b5e2f49fea0738223`.
+- CI #332: **success** para el commit documental `dcbc0f0e2e55f255dd4d9e69fd595e4f5fde50dc`; instalación, migración SQLite, migración PostgreSQL 16 y suite completa PostgreSQL correctas. El selector queda validado en CI.
+
+
+## Entrega 17B-8 — evaluador aislado PERCENT_PRICE (CI pendiente)
+
+- Añadido `backend/app/services/percent_price_evaluator.py`: evaluación Decimal de precio límite contra `reference_price × multiplierDown` y `reference_price × multiplierUp`, con fronteras inclusivas.
+- Exige regla `APPROVED` y `VALIDATED`, símbolo coincidente, fuente admitida, ventana exacta para promedio/VWAP/última operación y referencia temporalmente fresca.
+- Rechaza de forma cerrada parámetros incompletos, precios inválidos, referencia ausente, caducada o futura.
+- Añadido `backend/tests/test_percent_price_evaluator.py` con pruebas de límites, fuera de rango, regla no aprobada, símbolo/intervalo incorrectos, ventana cero y frescura.
+- Corrección aplicada al fixture de referencia caducada: ahora representa un timestamp anterior, no futuro.
+- Commits: servicio `9bd7c408a963bf02e0e6b9db4fe5dcd72c09a123`; pruebas `3398b34ace4d59d5d3b58b0658e9be163984c3d9`; corrección del fixture `bd9c908b5e2f8c555b2d1dbf7f723378bd7637ad`.
+- **Pendiente:** GitHub Actions todavía no ha publicado un resultado asociado al último commit. No declarar esta entrega validada hasta que pase CI.
+- **Límite:** el evaluador es puro y aislado; no está conectado a órdenes, reservas, fills, posiciones ni ledger. No autoriza ejecución.
