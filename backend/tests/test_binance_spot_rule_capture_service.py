@@ -221,3 +221,63 @@ def test_capture_does_not_call_exchange_when_fetcher_is_injected():
     )
     service.capture_symbol("BTCUSDT")
     assert calls == ["BTCUSDT"]
+
+
+
+def test_capture_percent_price_persists_parameters_but_keeps_rule_pending():
+    from app.services.paper_trading_rule_approval_service import (
+        PaperTradingRuleApprovalService,
+        TradingRuleStateError,
+    )
+
+    payload = _payload()
+    payload["symbols"][0]["filters"].append({
+        "filterType": "PERCENT_PRICE",
+        "multiplierUp": "1.30000000",
+        "multiplierDown": "0.70000000",
+        "avgPriceMins": 5,
+    })
+    service, _ = _service(payload)
+    result = service.capture_symbol("BTCUSDT")
+
+    assert result.rule.percent_price_multiplier_up == Decimal("1.30000000")
+    assert result.rule.percent_price_multiplier_down == Decimal("0.70000000")
+    assert result.rule.percent_price_avg_price_mins == 5
+    assert result.rule.validation_status == "PENDING"
+    with pytest.raises(TradingRuleStateError, match="validación pendiente"):
+        PaperTradingRuleApprovalService().approve(
+            result.rule.id, approved_by="test-operator",
+            approval_reason="PERCENT_PRICE must remain blocked",
+        )
+
+
+@pytest.mark.parametrize(
+    "percent_filter",
+    [
+        {"filterType": "PERCENT_PRICE", "multiplierUp": "1.2", "multiplierDown": "0.8"},
+        {"filterType": "PERCENT_PRICE", "multiplierUp": "NaN", "multiplierDown": "0.8", "avgPriceMins": 5},
+        {"filterType": "PERCENT_PRICE", "multiplierUp": "1.2", "multiplierDown": "0", "avgPriceMins": 5},
+        {"filterType": "PERCENT_PRICE", "multiplierUp": "1.2", "multiplierDown": "0.8", "avgPriceMins": -1},
+        {"filterType": "PERCENT_PRICE", "multiplierUp": "1.2", "multiplierDown": "0.8", "avgPriceMins": True},
+    ],
+)
+def test_capture_rejects_malformed_percent_price_parameters(percent_filter):
+    payload = _payload()
+    payload["symbols"][0]["filters"].append(percent_filter)
+    service, _ = _service(payload)
+    with pytest.raises(BinanceRuleSourceError):
+        service.capture_symbol("BTCUSDT")
+
+
+def test_capture_percent_price_allows_zero_interval_but_keeps_rule_pending():
+    payload = _payload()
+    payload["symbols"][0]["filters"].append({
+        "filterType": "PERCENT_PRICE",
+        "multiplierUp": "1.2",
+        "multiplierDown": "0.8",
+        "avgPriceMins": 0,
+    })
+    service, _ = _service(payload)
+    result = service.capture_symbol("BTCUSDT")
+    assert result.rule.percent_price_avg_price_mins == 0
+    assert result.rule.validation_status == "PENDING"
