@@ -173,3 +173,119 @@ def test_authenticated_runner_requires_and_consumes_persistent_replay_claim(tmp_
         run_authenticated_walk_forward_backtest(
             authenticated, NoSignalStrategy, **options
         )
+
+
+
+def test_store_backed_builder_and_runner_recheck_revocation_before_backtest(tmp_path):
+    from trading_engine.trusted_keys import SQLiteTrustedKeyStore
+    from trading_engine.replay_protection import SQLiteReplayProtectionStore
+    from trading_engine.authenticated_walk_forward import (
+        build_authenticated_walk_forward_plan_from_store,
+    )
+    from trading_engine.backtest import BacktestError, CostModel
+    from trading_engine.walk_forward_runner import (
+        run_authenticated_walk_forward_backtest_from_store,
+    )
+    from test_validation import make_dataset
+
+    dataset = make_dataset(40)
+    private_key = Ed25519PrivateKey.generate()
+    issued_at = dataset.manifest.captured_at + timedelta(seconds=1)
+    manifest = sign_source_dataset_manifest(
+        dataset,
+        manifest_id="store-manifest-001",
+        ingestion_id="store-ingestion-001",
+        market="SPOT",
+        endpoint="/api/v3/klines",
+        issued_at=issued_at,
+        key_id="store-key-1",
+        private_key=private_key,
+    )
+    key_store = SQLiteTrustedKeyStore(tmp_path / "trusted.sqlite3")
+    key_store.add_key(
+        "store-key-1",
+        private_key.public_key(),
+        created_at=dataset.manifest.captured_at - timedelta(seconds=1),
+    )
+    authenticated = build_authenticated_walk_forward_plan_from_store(
+        dataset,
+        manifest,
+        trusted_key_store=key_store,
+        train_bars=12,
+        validation_bars=5,
+        step_bars=8,
+        purge_bars=1,
+        embargo_bars=2,
+    )
+
+    class FittedNoSignal:
+        def generate_signal(self, bar, *, has_open_position):
+            return None
+
+    class NoSignalStrategy:
+        def fit(self, training_data):
+            return FittedNoSignal()
+
+    key_store.revoke_key(
+        "store-key-1",
+        reason="test revocation",
+        revoked_at=issued_at + timedelta(seconds=1),
+    )
+    replay_store = SQLiteReplayProtectionStore(tmp_path / "replay.sqlite3")
+    with pytest.raises(BacktestError, match="procedencia de origen no autenticada"):
+        run_authenticated_walk_forward_backtest_from_store(
+            authenticated,
+            NoSignalStrategy,
+            trusted_key_store=key_store,
+            replay_protection_store=replay_store,
+            starting_cash=Decimal("1000"),
+            costs=CostModel(
+                fee_bps_per_side=Decimal("0"),
+                spread_bps=Decimal("0"),
+                slippage_bps=Decimal("0"),
+            ),
+            periods_per_year=525600,
+            minimum_windows=1,
+            minimum_observations=2,
+            minimum_closed_trades=1,
+            minimum_ratio_observations=2,
+            minimum_ratio_trades=1,
+        )
+
+    # Failed trust validation must happen before consuming the replay receipt.
+    with pytest.raises(Exception, match="no fueron consumidos|consumidos"):
+        replay_store.claim(
+            authenticated.source_manifest,
+            dataset_sha256=dataset.manifest.content_sha256,
+        )
+
+
+def test_store_backed_builder_rejects_unknown_key(tmp_path):
+    from trading_engine.trusted_keys import SQLiteTrustedKeyStore
+    from trading_engine.authenticated_walk_forward import (
+        build_authenticated_walk_forward_plan_from_store,
+    )
+    from test_validation import make_dataset
+
+    dataset = make_dataset(40)
+    private_key = Ed25519PrivateKey.generate()
+    manifest = sign_source_dataset_manifest(
+        dataset,
+        manifest_id="unknown-store-manifest",
+        ingestion_id="unknown-store-ingestion",
+        market="SPOT",
+        endpoint="/api/v3/klines",
+        issued_at=dataset.manifest.captured_at + timedelta(seconds=1),
+        key_id="missing-store-key",
+        private_key=private_key,
+    )
+    store = SQLiteTrustedKeyStore(tmp_path / "trusted.sqlite3")
+    with pytest.raises(AuthenticatedWalkForwardError, match="no confiable"):
+        build_authenticated_walk_forward_plan_from_store(
+            dataset,
+            manifest,
+            trusted_key_store=store,
+            train_bars=12,
+            validation_bars=5,
+            step_bars=8,
+        )
