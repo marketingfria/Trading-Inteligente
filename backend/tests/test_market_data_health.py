@@ -45,6 +45,7 @@ def test_reports_fresh_quote_and_does_not_authorize_execution():
     assert result["status"] == "HEALTHY"
     assert result["symbols"][0]["status"] == "FRESH"
     assert result["symbols"][0]["age_seconds"] == 2
+    assert result["last_message_age_seconds"] == 0
     assert result["execution_authorized"] is False
 
 
@@ -85,7 +86,8 @@ def test_waits_when_feed_connected_but_no_message_received():
 
 def test_reports_feed_stopped_separately():
     result = MarketDataHealthService(QuoteSource()).inspect(
-        ["BTCUSDT"], enabled=True, connected=False, feed_active=False, now=NOW,
+        ["BTCUSDT"], enabled=True, connected=False, feed_active=False,
+        last_message_at=NOW, now=NOW,
     )
     assert result["status"] == "FEED_STOPPED"
 
@@ -116,3 +118,24 @@ def test_unexpected_quote_source_error_is_degraded_without_leaking_details():
     assert result["status"] == "DEGRADED"
     assert result["symbols"][0]["status"] == "ERROR"
     assert "secret db detail" not in str(result)
+
+
+def test_stale_feed_message_degrades_health_even_with_a_fresh_stored_quote():
+    result = MarketDataHealthService(QuoteSource(fresh_quote())).inspect(
+        ["BTCUSDT"], enabled=True, connected=True, feed_active=True,
+        last_message_at=NOW - timedelta(seconds=10), now=NOW,
+    )
+    assert result["status"] == "DEGRADED"
+    assert result["last_message_age_seconds"] == 10
+    assert result["symbols"][0]["status"] == "FRESH"
+    assert result["execution_authorized"] is False
+
+
+def test_feed_message_far_in_future_degrades_health():
+    result = MarketDataHealthService(QuoteSource(fresh_quote())).inspect(
+        ["BTCUSDT"], enabled=True, connected=True, feed_active=True,
+        last_message_at=NOW + timedelta(seconds=3), now=NOW,
+    )
+    assert result["status"] == "DEGRADED"
+    assert result["last_message_age_seconds"] == 0
+    assert result["execution_authorized"] is False
