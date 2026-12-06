@@ -27,7 +27,6 @@ class PercentPriceEvaluator:
     _WINDOW_SOURCES = {
         "BINANCE_AVERAGE_PRICE",
         "BINANCE_AGG_TRADES_VWAP",
-        "BINANCE_LAST_TRADE",
     }
 
     def __init__(
@@ -90,7 +89,10 @@ class PercentPriceEvaluator:
             if getattr(reference, "interval_minutes", None) is not None:
                 return blocked("REFERENCE_INTERVAL_INVALID")
         elif source in self._WINDOW_SOURCES:
-            if getattr(reference, "interval_minutes", None) != interval:
+            if interval == 0 or getattr(reference, "interval_minutes", None) != interval:
+                return blocked("REFERENCE_INTERVAL_MISMATCH")
+        elif source == "BINANCE_LAST_TRADE":
+            if interval != 0 or getattr(reference, "interval_minutes", None) != 0:
                 return blocked("REFERENCE_INTERVAL_MISMATCH")
         else:
             return blocked("REFERENCE_SOURCE_UNSUPPORTED")
