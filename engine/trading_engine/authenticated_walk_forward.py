@@ -7,9 +7,10 @@ management; callers must still supply an independently trusted key set.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import json
-from typing import Mapping
+from typing import Mapping, Protocol
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -148,3 +149,76 @@ def validate_authenticated_walk_forward_plan(
         raise AuthenticatedWalkForwardError(
             "La vinculación criptográfica entre manifiesto, dataset y plan fue alterada."
         )
+
+
+class TrustedPublicKeyStore(Protocol):
+    """Persisted source of currently active public signing keys."""
+
+    def load_active_public_keys(
+        self, *, as_of: datetime | None = None
+    ) -> Mapping[str, Ed25519PublicKey]: ...
+
+
+def _load_trusted_keys(
+    trusted_key_store: TrustedPublicKeyStore,
+) -> Mapping[str, Ed25519PublicKey]:
+    loader = getattr(trusted_key_store, "load_active_public_keys", None)
+    if not callable(loader):
+        raise AuthenticatedWalkForwardError(
+            "Se requiere un almacén de claves confiables persistente."
+        )
+    try:
+        keys = loader(as_of=datetime.now(timezone.utc))
+    except Exception as exc:
+        raise AuthenticatedWalkForwardError(
+            "No se pudieron cargar las claves públicas confiables."
+        ) from exc
+    if not isinstance(keys, Mapping):
+        raise AuthenticatedWalkForwardError(
+            "El almacén no devolvió un mapa válido de claves públicas."
+        )
+    return keys
+
+
+def build_authenticated_walk_forward_plan_from_store(
+    dataset: ValidatedDataset,
+    source_manifest: SourceDatasetManifest,
+    *,
+    trusted_key_store: TrustedPublicKeyStore,
+    train_bars: int,
+    validation_bars: int,
+    step_bars: int,
+    purge_bars: int = 0,
+    embargo_bars: int = 0,
+    max_windows: int | None = None,
+    raw_payload: bytes | None = None,
+) -> AuthenticatedWalkForwardPlan:
+    """Build a plan using only keys currently active in the configured store."""
+    keys = _load_trusted_keys(trusted_key_store)
+    return build_authenticated_walk_forward_plan(
+        dataset,
+        source_manifest,
+        trusted_public_keys=keys,
+        train_bars=train_bars,
+        validation_bars=validation_bars,
+        step_bars=step_bars,
+        purge_bars=purge_bars,
+        embargo_bars=embargo_bars,
+        max_windows=max_windows,
+        raw_payload=raw_payload,
+    )
+
+
+def validate_authenticated_walk_forward_plan_from_store(
+    authenticated_plan: AuthenticatedWalkForwardPlan,
+    *,
+    trusted_key_store: TrustedPublicKeyStore,
+    raw_payload: bytes | None = None,
+) -> None:
+    """Re-read the trust registry on every validation; never cache trust state."""
+    keys = _load_trusted_keys(trusted_key_store)
+    validate_authenticated_walk_forward_plan(
+        authenticated_plan,
+        trusted_public_keys=keys,
+        raw_payload=raw_payload,
+    )
