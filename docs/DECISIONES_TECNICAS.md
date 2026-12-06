@@ -153,9 +153,9 @@ GitHub Actions run #195 terminó success para el commit `f78d5fd32a83aeb511728cb
 
 Antes de diseñar fills deben resolverse, como mínimo, la política aprobada, costes, filtros tick/lot/min-notional, reserva concurrente de exposición y contabilidad de cierre. El servicio actual de cierre de posiciones no calcula precio de salida, P&L ni acredita efectivo.
 
-## 14. Procedencia autenticada de datasets históricos — diseño previo a implementación
+## 14. Procedencia autenticada de datasets históricos
 
-**Estado: base criptográfica implementada y validada en CI; integración operativa y autenticación de datasets todavía no habilitadas.** Las huellas SHA-256 del dataset, de cada barra y del plan walk-forward detectan alteraciones respecto de los valores conservados, pero no autentican por sí solas el origen: quien pueda sustituir los datos también podría recalcular las huellas.
+**Estado: base criptográfica y puerta de verificación para walk-forward implementadas y validadas en CI; confianza operativa y protección anti-replay todavía pendientes.** Las huellas SHA-256 del dataset, de cada barra y del plan walk-forward detectan alteraciones respecto de los valores conservados, pero no autentican por sí solas el origen: quien pueda sustituir los datos también podría recalcular las huellas.
 
 ### 14.1 Modelo de confianza
 
@@ -181,16 +181,18 @@ La implementación inicial usa un formato JSON restringido y versionado: claves 
 - Rechazar manifiestos con versión desconocida, campos requeridos ausentes, firma inválida, clave desconocida/revocada, hash discordante, fechas incoherentes o identificador repetido cuando la política de ingestión requiera unicidad.
 - El key_id resuelve exclusivamente a una clave pública ya confiada por configuración. La rotación requiere publicar y desplegar la nueva clave confiable antes de firmar con ella; la revocación debe bloquear verificaciones futuras según política explícita y conservar trazabilidad histórica.
 - La verificación debe ser determinista y offline; no debe descargar claves desde URLs indicadas por el manifiesto.
-- Los planes walk-forward conservarán el identificador y hash del manifiesto verificado además de los fingerprints por barra. No se aceptará como autenticado un dataset que solo tenga hashes locales.
+- La envoltura AuthenticatedWalkForwardPlan conserva el manifiesto firmado y el dataset completo de origen junto con el plan. Su binding SHA-256 enlaza el hash del plan, el hash del dataset y la identidad del manifiesto firmado. La validación re-verifica la firma y compara recuento, timestamps y fingerprints de todas las barras de origen.
 - La ausencia de manifiesto firmado o de una clave confiable implica estado UNVERIFIED y bloquea cualquier evaluación que exija procedencia autenticada. No se degradará silenciosamente a confianza por SHA-256.
 
-### 14.4 Estado real y secuencia pendiente
+### 14.4 Estado real de implementación y pendientes
 
-La primera implementación está en engine/trading_engine/source_manifest.py. Incluye modelo inmutable versionado, serialización determinista con separación de dominio, firma y verificación Ed25519 contra un mapa de claves públicas confiables suministrado por el llamador, comparación exacta con el dataset normalizado y verificación opcional del payload bruto cuando se declara su hash. Las pruebas usan claves efímeras generadas en tests; no hay claves privadas reales en Git.
+La base criptográfica está en engine/trading_engine/source_manifest.py: modelo inmutable versionado, serialización determinista con separación de dominio, firma/verificación Ed25519 contra claves públicas confiables suministradas por el llamador, correspondencia exacta con el dataset normalizado y comprobación del payload bruto cuando el manifiesto declara su hash.
 
-GitHub Actions run #476 terminó success para el commit 8606ecfb90ff5070b87c957108561d7fa1a190d1: 434 pruebas aprobadas y 1 advertencia. Esto valida el módulo aislado, no su integración ni una cadena de confianza de producción.
+La integración walk-forward está en engine/trading_engine/authenticated_walk_forward.py. Construye el plan solo después de verificar el manifiesto y conserva el dataset de origen y la evidencia firmada. La validación vuelve a comprobar la firma, los fingerprints de todas las barras y el binding entre manifiesto, dataset y plan. La entrada run_authenticated_walk_forward_backtest() del ejecutor verifica esa evidencia antes de ajustar estrategias o simular. El runner normal sigue disponible para investigación no autenticada; por tanto, esta puerta se debe usar expresamente en cualquier evaluación que exija procedencia autenticada.
 
-Siguen pendientes: almacén confiable de claves fuera del manifiesto, gestión/rotación/revocación de claves en despliegue, registro persistente contra replay de manifest_id/ingestion_id, conexión del manifiesto al ValidatedDataset y al plan walk-forward, y bloqueo explícito de evaluaciones que exijan procedencia autenticada. Hasta completar esos puntos, el motor no debe etiquetar un dataset ni un backtest como autenticado.
+CI #478 terminó success para ee7fe98bcf1c17261f155e2541a2cd897a76f52a; CI #479 terminó success para d529fa0426e0e4671281ff68d4ede7b60eb37595. Ambos validan instalación, migraciones SQLite/PostgreSQL y suite de pruebas. No se infiere una cantidad exacta de tests a partir del estado del job.
+
+Siguen pendientes: almacén de claves confiables gestionado por despliegue, rotación/revocación con política operativa, registro persistente anti-replay para manifest_id/ingestion_id y política que obligue a usar la entrada autenticada en todos los procesos que declaren requerir procedencia. La verificación de una firma acredita al servicio de ingestión configurado, no a Binance ni a la exactitud económica del dato. Hasta cerrar estos puntos, no se debe etiquetar el sistema completo como autenticado de extremo a extremo.
 
 ### 14.5 Secuencia de implementación
 
