@@ -133,6 +133,29 @@ class BinanceSpotRuleCaptureService:
                 **filters,
             )
         except Exception as exc:
+            # Two workers can both miss the initial lookup. The unique
+            # market/version constraint arbitrates the insert; after the
+            # losing transaction rolls back, recover the exact same-source
+            # DRAFT instead of surfacing a false capture failure.
+            with self._session_factory() as session:
+                concurrent = session.scalar(
+                    select(PaperTradingRuleModel).where(
+                        PaperTradingRuleModel.symbol == normalized,
+                        PaperTradingRuleModel.quote_currency == "USDT",
+                        PaperTradingRuleModel.provider == "BINANCE_SPOT",
+                        PaperTradingRuleModel.source_reference == source_reference,
+                        PaperTradingRuleModel.status == "DRAFT",
+                    )
+                )
+                if concurrent is not None:
+                    return BinanceRuleCaptureResult(
+                        symbol=normalized,
+                        quote_currency="USDT",
+                        response_sha256=digest,
+                        captured_at=self._utc(concurrent.captured_at),
+                        rule=self._approval_service._snapshot(concurrent),
+                        created=False,
+                    )
             raise BinanceRuleCaptureError("No se pudo persistir el borrador de reglas.") from exc
 
         return BinanceRuleCaptureResult(
