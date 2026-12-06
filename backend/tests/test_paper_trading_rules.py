@@ -193,3 +193,43 @@ def test_validator_rejects_market_filter_violations(quantity, price, error):
     expected = TradingRulePriceTickError if error is None else error
     with pytest.raises(expected):
         PaperTradingRuleValidator().validate(order, approved)
+
+
+
+def test_percent_price_rule_forces_pending_even_when_caller_requests_validated():
+    service = PaperTradingRuleApprovalService()
+    draft = _draft(
+        service,
+        symbol=f"PCTPENDING{uuid4().hex[:8].upper()}USDT",
+        percent_price_multiplier_up=Decimal("1.05"),
+        percent_price_multiplier_down=Decimal("0.95"),
+        percent_price_avg_price_mins=5,
+        validation_status="VALIDATED",
+    )
+
+    assert draft.percent_price_multiplier_up == Decimal("1.05")
+    assert draft.percent_price_multiplier_down == Decimal("0.95")
+    assert draft.percent_price_avg_price_mins == 5
+    assert draft.validation_status == "PENDING"
+    assert draft.status == "DRAFT"
+
+
+def test_percent_price_rule_cannot_be_approved_before_dynamic_evaluation_is_ready():
+    service = PaperTradingRuleApprovalService()
+    draft = _draft(
+        service,
+        symbol=f"PCTBLOCK{uuid4().hex[:8].upper()}USDT",
+        percent_price_multiplier_up=Decimal("1.10"),
+        percent_price_multiplier_down=Decimal("0.90"),
+        percent_price_avg_price_mins=0,
+        validation_status="VALIDATED",
+    )
+
+    with pytest.raises(TradingRuleStateError, match="validación pendiente"):
+        service.approve(
+            draft.id,
+            approved_by="test-operator",
+            approval_reason="Must remain blocked until integrated evaluation",
+        )
+
+    assert service.get_approved(symbol=draft.symbol) is None
