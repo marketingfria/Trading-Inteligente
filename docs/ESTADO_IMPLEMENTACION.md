@@ -590,13 +590,12 @@ El selector no aprueba reglas, no evalúa órdenes, no crea fills ni se conecta 
 - CI #332: **success** para el commit documental `dcbc0f0e2e55f255dd4d9e69fd595e4f5fde50dc`; instalación, migración SQLite, migración PostgreSQL 16 y suite completa PostgreSQL correctas. El selector queda validado en CI.
 
 
-## Entrega 17B-8 — evaluador aislado PERCENT_PRICE (CI pendiente)
+## Entrega 17B-8 — evaluador aislado PERCENT_PRICE
 
 - Añadido `backend/app/services/percent_price_evaluator.py`: evaluación Decimal de precio límite contra `reference_price × multiplierDown` y `reference_price × multiplierUp`, con fronteras inclusivas.
-- Exige regla `APPROVED` y `VALIDATED`, símbolo coincidente, fuente admitida, ventana exacta para promedio/VWAP/última operación y referencia temporalmente fresca.
-- Rechaza de forma cerrada parámetros incompletos, precios inválidos, referencia ausente, caducada o futura.
-- Añadido `backend/tests/test_percent_price_evaluator.py` con pruebas de límites, fuera de rango, regla no aprobada, símbolo/intervalo incorrectos, ventana cero y frescura.
-- Corrección aplicada al fixture de referencia caducada: ahora representa un timestamp anterior, no futuro.
-- Commits: servicio `9bd7c408a963bf02e0e6b9db4fe5dcd72c09a123`; pruebas `3398b34ace4d59d5d3b58b0658e9be163984c3d9`; corrección del fixture `bd9c908b5e2f8c555b2d1dbf7f723378bd7637ad`.
-- **Pendiente:** GitHub Actions todavía no ha publicado un resultado asociado al último commit. No declarar esta entrega validada hasta que pase CI.
+- Exige regla `APPROVED` y `VALIDATED`, símbolo coincidente, fuente admitida, ventana exacta para promedio/VWAP o última operación, y referencia temporalmente fresca.
+- Rechaza de forma cerrada parámetros incompletos, precios inválidos, referencia ausente, caducada o futura, recepción futura y orden temporal incoherente.
+- Añadidas pruebas para límites, fuera de rango, regla no aprobada, símbolo/intervalo incorrectos, ventana cero y timestamps de origen/recepción.
+- Se corrigió el fixture que marcaba la recepción como futura al probar un timestamp de origen futuro; ahora cada condición se prueba de forma independiente.
+- CI GitHub Actions [run #338](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47599994158): **success**, 302 pruebas aprobadas, migraciones SQLite y PostgreSQL 16 correctas.
 - **Límite:** el evaluador es puro y aislado; no está conectado a órdenes, reservas, fills, posiciones ni ledger. No autoriza ejecución.
