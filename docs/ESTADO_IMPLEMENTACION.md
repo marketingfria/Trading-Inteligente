@@ -621,3 +621,15 @@ El selector no aprueba reglas, no evalúa órdenes, no crea fills ni se conecta 
 
 - Se endureció la idempotencia concurrente: si otra solicitud completa la validación mientras una segunda espera el bloqueo, la segunda devuelve la evidencia ya persistida en vez de informar un falso conflicto.
 - GitHub Actions [run #351](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47633079511), SHA `93be28789354290181a5494708975e3f3f9cf7da`: **success**, 313 pruebas aprobadas, migraciones SQLite y PostgreSQL 16 correctas.
+
+## Actualización — evaluación PERCENT_PRICE y protección ante cambios concurrentes
+
+**Fecha:** 6 de diciembre de 2026.
+
+- GitHub Actions [run #47633871360](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47633871360), commit `54a58bafdeee036929d6317268b66db0390f57a6`: **success**. Migraciones SQLite y PostgreSQL 16 correctas; **316 pruebas aprobadas**, 1 warning de deprecación de Starlette/httpx.
+- La evaluación de órdenes LIMIT revalida la versión aprobada de PERCENT_PRICE después de consultar la referencia externa, sin mantener transacciones ni bloqueos durante la consulta.
+- Se detectó y corrigió una ventana TOCTOU: si no había regla aprobada durante la prelectura, pero aparece una regla aprobada antes de la fase transaccional, el evaluador ahora vuelve a consultar el mercado bajo bloqueo y registra el cambio. Si la regla nueva contiene PERCENT_PRICE, la evaluación queda bloqueada y conserva la versión observada en la evidencia; no intenta reutilizar una referencia que no fue consultada para esa versión.
+- Se añadió una prueba determinista que inserta una regla PERCENT_PRICE entre la prelectura y la fase bloqueada y comprueba el bloqueo, la evidencia y la ausencia de efectos laterales.
+- Los commits de esta corrección y su prueba están sometidos a GitHub Actions; el resultado del SHA final debe confirmarse antes de considerar validada esta revisión.
+
+**Límites sin cambios:** la decisión continúa en `BLOCKED_RISK_POLICY`; no se crean fills, posiciones, reservas ni asientos de ledger. No hay matching ni trading real. El PR #1 permanece abierto, en borrador y sin merge.
