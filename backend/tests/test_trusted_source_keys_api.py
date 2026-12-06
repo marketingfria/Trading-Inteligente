@@ -19,6 +19,7 @@ def test_trusted_source_key_store_is_disabled_without_configuration():
         "trust_store": "DISABLED",
         "active_trusted_keys": 0,
         "authenticated_ingestion_available": False,
+        "authenticated_backtest_service_available": False,
     }
 
 
@@ -86,3 +87,45 @@ def test_source_provenance_status_counts_active_keys_without_exposing_key_ids(tm
         "authenticated_ingestion_available": False,
     }
     assert "private-internal-key-id" not in response.text
+
+
+def test_authenticated_backtest_service_requires_both_persistent_stores(tmp_path):
+    trusted_database = tmp_path / "trusted.sqlite3"
+    replay_database = tmp_path / "replay.sqlite3"
+    application = create_app(
+        market_data_enabled=False,
+        trusted_source_keys_database_path=trusted_database,
+        authenticated_backtest_replay_database_path=replay_database,
+    )
+
+    with TestClient(application) as client:
+        response = client.get("/api/v1/source-provenance/status")
+
+    assert response.status_code == 200
+    assert response.json()["authenticated_ingestion_available"] is False
+    assert response.json()["authenticated_backtest_service_available"] is True
+    assert trusted_database.exists()
+    assert replay_database.exists()
+    assert application.state.authenticated_backtest_service is not None
+
+
+def test_authenticated_backtest_service_is_disabled_without_replay_store(tmp_path):
+    application = create_app(
+        market_data_enabled=False,
+        trusted_source_keys_database_path=tmp_path / "trusted.sqlite3",
+    )
+
+    with TestClient(application) as client:
+        response = client.get("/api/v1/source-provenance/status")
+
+    assert response.status_code == 200
+    assert response.json()["authenticated_backtest_service_available"] is False
+    assert application.state.authenticated_backtest_service is None
+
+
+def test_authenticated_replay_store_rejects_relative_path():
+    with pytest.raises(ValueError, match="ruta absoluta"):
+        create_app(
+            market_data_enabled=False,
+            authenticated_backtest_replay_database_path="var/replay.sqlite3",
+        )
