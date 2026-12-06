@@ -44,7 +44,9 @@ def _sqlite_guards() -> None:
         CREATE TRIGGER trg_paper_cash_reservations_market_rule_insert
         BEFORE INSERT ON paper_cash_reservations
         WHEN (
-            NEW.trading_rule_id IS NOT NULL AND NOT EXISTS (
+            (NEW.trading_rule_id IS NULL AND NEW.percent_price_evidence IS NOT NULL)
+            OR
+            (NEW.trading_rule_id IS NOT NULL AND NOT EXISTS (
                 SELECT 1 FROM paper_trading_rules r
                 WHERE r.id = NEW.trading_rule_id
                   AND r.version = NEW.trading_rule_version
@@ -65,7 +67,7 @@ def _sqlite_guards() -> None:
                      AND CAST(json_extract(NEW.percent_price_evidence, '$.rule_version') AS INTEGER) = r.version
                      AND json_extract(NEW.percent_price_evidence, '$.symbol') = r.symbol)
                   )
-            )
+            ))
         )
         BEGIN
             SELECT RAISE(ABORT, 'paper reservation market rule or PERCENT_PRICE evidence mismatch');
@@ -200,7 +202,82 @@ def downgrade() -> None:
             )
             BEGIN SELECT RAISE(ABORT, 'paper cash reservation snapshots are immutable'); END;
         """)
+        op.execute("""
+            CREATE TRIGGER trg_paper_cash_reservations_market_rule_insert
+            BEFORE INSERT ON paper_cash_reservations
+            WHEN NEW.trading_rule_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM paper_trading_rules r
+                WHERE r.id = NEW.trading_rule_id
+                  AND r.version = NEW.trading_rule_version
+                  AND r.symbol = (SELECT o.symbol FROM paper_orders o WHERE o.id = NEW.order_id)
+                  AND r.quote_currency = NEW.currency
+                  AND r.status = 'APPROVED'
+                  AND r.tick_size = NEW.tick_size AND r.step_size = NEW.step_size
+                  AND r.min_quantity = NEW.min_quantity AND r.max_quantity = NEW.max_quantity
+                  AND r.min_notional = NEW.min_notional
+            )
+            BEGIN SELECT RAISE(ABORT, 'paper reservation market rule snapshot does not match an approved rule'); END;
+        """)
     elif bind.dialect.name == "postgresql":
         op.execute("DROP TRIGGER IF EXISTS trg_paper_cash_reservations_market_rule_insert ON paper_cash_reservations")
         op.execute("DROP FUNCTION IF EXISTS validate_paper_cash_reservation_market_rule()")
+        op.execute("""
+            CREATE OR REPLACE FUNCTION prevent_paper_cash_reservation_mutation()
+            RETURNS trigger AS $fn$
+            BEGIN
+                IF OLD.status = 'ACTIVE' AND NEW.status IN ('RELEASED', 'CONSUMED')
+                   AND NEW.resolved_at IS NOT NULL
+                   AND NEW.id IS NOT DISTINCT FROM OLD.id
+                   AND NEW.portfolio_id IS NOT DISTINCT FROM OLD.portfolio_id
+                   AND NEW.order_id IS NOT DISTINCT FROM OLD.order_id
+                   AND NEW.cost_policy_id IS NOT DISTINCT FROM OLD.cost_policy_id
+                   AND NEW.cost_policy_version IS NOT DISTINCT FROM OLD.cost_policy_version
+                   AND NEW.notional IS NOT DISTINCT FROM OLD.notional
+                   AND NEW.fee_allowance IS NOT DISTINCT FROM OLD.fee_allowance
+                   AND NEW.slippage_allowance IS NOT DISTINCT FROM OLD.slippage_allowance
+                   AND NEW.trading_rule_id IS NOT DISTINCT FROM OLD.trading_rule_id
+                   AND NEW.trading_rule_version IS NOT DISTINCT FROM OLD.trading_rule_version
+                   AND NEW.tick_size IS NOT DISTINCT FROM OLD.tick_size
+                   AND NEW.step_size IS NOT DISTINCT FROM OLD.step_size
+                   AND NEW.min_quantity IS NOT DISTINCT FROM OLD.min_quantity
+                   AND NEW.max_quantity IS NOT DISTINCT FROM OLD.max_quantity
+                   AND NEW.min_notional IS NOT DISTINCT FROM OLD.min_notional
+                   AND NEW.amount IS NOT DISTINCT FROM OLD.amount
+                   AND NEW.currency IS NOT DISTINCT FROM OLD.currency
+                   AND NEW.idempotency_key IS NOT DISTINCT FROM OLD.idempotency_key
+                   AND NEW.created_at IS NOT DISTINCT FROM OLD.created_at
+                THEN RETURN NEW; END IF;
+                RAISE EXCEPTION 'paper cash reservation snapshots are immutable';
+            END;
+            $fn$ LANGUAGE plpgsql;
+        """)
+        op.execute("""
+            CREATE FUNCTION validate_paper_cash_reservation_market_rule()
+            RETURNS trigger AS $fn$
+            DECLARE rule_row paper_trading_rules%ROWTYPE;
+            order_symbol varchar(32);
+            BEGIN
+                IF NEW.trading_rule_id IS NULL THEN RETURN NEW; END IF;
+                SELECT symbol INTO order_symbol FROM paper_orders WHERE id = NEW.order_id;
+                SELECT * INTO rule_row FROM paper_trading_rules
+                WHERE id = NEW.trading_rule_id FOR SHARE;
+                IF NOT FOUND OR rule_row.status <> 'APPROVED'
+                   OR rule_row.version <> NEW.trading_rule_version
+                   OR rule_row.symbol <> order_symbol
+                   OR rule_row.quote_currency <> NEW.currency
+                   OR rule_row.tick_size <> NEW.tick_size
+                   OR rule_row.step_size <> NEW.step_size
+                   OR rule_row.min_quantity <> NEW.min_quantity
+                   OR rule_row.max_quantity <> NEW.max_quantity
+                   OR rule_row.min_notional <> NEW.min_notional
+                THEN RAISE EXCEPTION 'paper reservation market rule snapshot does not match an approved rule'; END IF;
+                RETURN NEW;
+            END;
+            $fn$ LANGUAGE plpgsql;
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_paper_cash_reservations_market_rule_insert
+            BEFORE INSERT ON paper_cash_reservations
+            FOR EACH ROW EXECUTE FUNCTION validate_paper_cash_reservation_market_rule();
+        """)
     op.drop_column("paper_cash_reservations", "percent_price_evidence")
