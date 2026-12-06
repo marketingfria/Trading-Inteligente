@@ -311,6 +311,7 @@ class PaperTradingRuleModel(Base):
     min_quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     max_quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     min_notional: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    validation_status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="DRAFT")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
