@@ -1,7 +1,8 @@
 """Read-only pre-trade evaluation for paper order intents.
 
-This service appends an audit decision only. It never mutates orders, positions,
-portfolio balances, exposure reservations, or exchange state.
+PERCENT_PRICE reference selection is performed outside DB transactions and locks.
+The order and approved rule are re-read under lock before their result is trusted.
+This service appends audit decisions only; it never reserves cash or executes.
 """
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -13,10 +14,18 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.db.models import (
     PaperOrderEvaluationModel,
     PaperOrderModel,
+    PaperTradingRuleModel,
     PortfolioModel,
 )
 from app.db.session import SessionLocal
 from app.services.market_data_service import MarketDataService, MarketQuoteError
+from app.services.paper_trading_rule_approval_service import (
+    PaperTradingRuleApprovalService,
+)
+from app.services.percent_price_evaluator import PercentPriceEvaluator
+from app.services.percent_price_reference_selector import (
+    PercentPriceReferenceSelector,
+)
 
 
 class EvaluationPortfolioMissingError(Exception):
@@ -28,7 +37,7 @@ class EvaluationOrderNotFoundError(Exception):
 
 
 class PaperOrderEvaluationService:
-    """Append-only evaluator; policy absence always blocks simulation eligibility."""
+    """Append-only evaluator; policy absence and uncertain filters always block."""
 
     def __init__(
         self,
@@ -36,6 +45,8 @@ class PaperOrderEvaluationService:
         session_factory: sessionmaker[Session] = SessionLocal,
         feed_message_max_age: timedelta = timedelta(seconds=10),
         feed_message_future_tolerance: timedelta = timedelta(seconds=2),
+        percent_price_selector: PercentPriceReferenceSelector | None = None,
+        percent_price_evaluator: PercentPriceEvaluator | None = None,
     ) -> None:
         if feed_message_max_age <= timedelta(0) or feed_message_future_tolerance < timedelta(0):
             raise ValueError("Las ventanas temporales del feed deben ser válidas.")
@@ -43,6 +54,8 @@ class PaperOrderEvaluationService:
         self._session_factory = session_factory
         self._feed_message_max_age = feed_message_max_age
         self._feed_message_future_tolerance = feed_message_future_tolerance
+        self._percent_price_selector = percent_price_selector or PercentPriceReferenceSelector()
+        self._percent_price_evaluator = percent_price_evaluator or PercentPriceEvaluator()
 
     def evaluate(
         self,
@@ -57,9 +70,67 @@ class PaperOrderEvaluationService:
         current = self._utc(now or datetime.now(timezone.utc))
         last_message = self._utc(last_message_at) if last_message_at is not None else None
 
+        # Phase 1: take detached snapshots. Never perform network I/O while holding
+        # a transaction or row lock.
+        with self._session_factory() as session:
+            initial_order = session.get(PaperOrderModel, str(order_id))
+            if initial_order is None:
+                raise EvaluationOrderNotFoundError
+            order_snapshot = (
+                initial_order.id, initial_order.portfolio_id, initial_order.symbol,
+                initial_order.side, initial_order.order_type, initial_order.limit_price,
+                initial_order.status,
+            )
+            rule_row = session.scalar(
+                select(PaperTradingRuleModel).where(
+                    PaperTradingRuleModel.symbol == initial_order.symbol,
+                    PaperTradingRuleModel.quote_currency == "USDT",
+                    PaperTradingRuleModel.status == "APPROVED",
+                )
+            )
+            rule_snapshot = (
+                PaperTradingRuleApprovalService._snapshot(rule_row)
+                if rule_row is not None else None
+            )
+
+        percent_reference = None
+        percent_result = None
+        percent_error = None
+        has_percent_filter = bool(
+            rule_snapshot is not None
+            and rule_snapshot.percent_price_multiplier_up is not None
+            and rule_snapshot.percent_price_multiplier_down is not None
+            and rule_snapshot.percent_price_avg_price_mins is not None
+        )
+        feed_precheck_ok = (
+            feed_enabled and feed_active and connected and last_message is not None
+            and current - last_message <= self._feed_message_max_age
+            and current - last_message >= -self._feed_message_future_tolerance
+        )
+        if (
+            has_percent_filter and initial_order.order_type == "LIMIT"
+            and initial_order.limit_price is not None and feed_precheck_ok
+        ):
+            try:
+                percent_reference = self._percent_price_selector.get_reference(
+                    initial_order.symbol,
+                    avg_price_mins=rule_snapshot.percent_price_avg_price_mins,
+                )
+                percent_result = self._percent_price_evaluator.evaluate(
+                    rule=rule_snapshot,
+                    reference=percent_reference,
+                    order_price=initial_order.limit_price,
+                    now=current,
+                )
+                if not percent_result.accepted:
+                    percent_error = percent_result.reason
+            except Exception:
+                # Provider/selector failures are deliberately collapsed to a
+                # stable fail-closed audit reason; no order state is changed.
+                percent_error = "PERCENT_PRICE_REFERENCE_UNAVAILABLE"
+
         with self._session_factory.begin() as session:
-            # Keep the global lock order identical to PaperOrderService.cancel():
-            # portfolio first, then order. This serializes evaluation/cancellation.
+            # Keep global lock order identical to PaperOrderService.cancel().
             portfolio = session.scalar(
                 select(PortfolioModel)
                 .where(PortfolioModel.singleton_key == 1)
@@ -79,15 +150,42 @@ class PaperOrderEvaluationService:
             if order is None:
                 raise EvaluationOrderNotFoundError
 
+            current_order_snapshot = (
+                order.id, order.portfolio_id, order.symbol, order.side,
+                order.order_type, order.limit_price, order.status,
+            )
+            order_changed = current_order_snapshot != order_snapshot
+
+            # Re-lock and compare the exact approved rule version after the
+            # external reference lookup (TOCTOU protection).
+            current_rule = None
+            rule_changed = False
+            if rule_snapshot is not None:
+                current_rule = session.scalar(
+                    select(PaperTradingRuleModel)
+                    .where(PaperTradingRuleModel.id == str(rule_snapshot.id))
+                    .with_for_update()
+                )
+                rule_changed = (
+                    current_rule is None
+                    or current_rule.status != "APPROVED"
+                    or current_rule.validation_status != "VALIDATED"
+                    or current_rule.version != rule_snapshot.version
+                    or current_rule.symbol != rule_snapshot.symbol
+                    or current_rule.percent_price_multiplier_up != rule_snapshot.percent_price_multiplier_up
+                    or current_rule.percent_price_multiplier_down != rule_snapshot.percent_price_multiplier_down
+                    or current_rule.percent_price_avg_price_mins != rule_snapshot.percent_price_avg_price_mins
+                )
+
             quote = None
             if order.status == "CANCELLED":
                 decision = "CANCELLED"
                 reason = "La intención fue cancelada antes de la evaluación."
+            elif order_changed:
+                decision = "BLOCKED_RISK_POLICY"
+                reason = "La orden cambió durante la evaluación; se requiere una nueva evaluación."
             elif (
-                not feed_enabled
-                or not feed_active
-                or not connected
-                or last_message is None
+                not feed_enabled or not feed_active or not connected or last_message is None
                 or current - last_message > self._feed_message_max_age
                 or current - last_message < -self._feed_message_future_tolerance
             ):
@@ -98,7 +196,6 @@ class PaperOrderEvaluationService:
                 )
             else:
                 try:
-                    # Reuse the transaction that holds the portfolio/order locks.
                     quote = self._market_data.get_latest_quote(
                         order.symbol, now=current, session=session
                     )
@@ -106,9 +203,7 @@ class PaperOrderEvaluationService:
                     decision = "WAITING_FOR_PRICE"
                     reason = "No hay una cotización vigente y válida para el símbolo."
                 else:
-                    reference_price = (
-                        quote.ask_price if order.side == "LONG" else quote.bid_price
-                    )
+                    reference_price = quote.ask_price if order.side == "LONG" else quote.bid_price
                     if order.order_type == "LIMIT":
                         limit_met = (
                             reference_price <= order.limit_price
@@ -118,11 +213,20 @@ class PaperOrderEvaluationService:
                         if not limit_met:
                             decision = "LIMIT_NOT_MET"
                             reason = "El precio de referencia aún no satisface el límite."
+                        elif has_percent_filter and (
+                            rule_changed or percent_error is not None or percent_result is None
+                        ):
+                            decision = "BLOCKED_RISK_POLICY"
+                            reason = (
+                                "PERCENT_PRICE no pudo verificarse de forma vigente "
+                                "contra la versión aprobada de la regla: "
+                                + (percent_error or "RULE_CHANGED_DURING_EVALUATION")
+                            )
                         else:
                             decision = "BLOCKED_RISK_POLICY"
                             reason = (
-                                "La cotización satisface el límite, pero no existe una "
-                                "política de riesgo interna aprobada."
+                                "La cotización y los filtros dinámicos son válidos, pero "
+                                "no existe una política de riesgo interna aprobada."
                             )
                     else:
                         decision = "BLOCKED_RISK_POLICY"
@@ -133,10 +237,15 @@ class PaperOrderEvaluationService:
 
             quote_key = (
                 f"{quote.provider}:{quote.source_event_at.isoformat()}"
-                if quote is not None
-                else f"NO_QUOTE:{decision}"
+                if quote is not None else f"NO_QUOTE:{decision}"
             )
-            raw_key = f"{order.id}|{quote_key}|{decision}"
+            percent_key = (
+                f"{rule_snapshot.version}:{percent_reference.source}:"
+                f"{percent_reference.source_timestamp.isoformat()}:{percent_reference.price}"
+                if percent_reference is not None and rule_snapshot is not None
+                else f"PERCENT_PRICE:{percent_error or 'NOT_APPLICABLE'}"
+            )
+            raw_key = f"{order.id}|{quote_key}|{percent_key}|{decision}"
             idempotency_key = "eval-" + sha256(raw_key.encode("utf-8")).hexdigest()
             prior = session.scalar(
                 select(PaperOrderEvaluationModel).where(
@@ -146,9 +255,9 @@ class PaperOrderEvaluationService:
             if prior is not None:
                 return {**prior.payload, "evaluation_id": prior.id}
 
-            reference_price = None
+            market_reference_price = None
             if quote is not None:
-                reference_price = (
+                market_reference_price = (
                     quote.ask_price if order.side == "LONG" else quote.bid_price
                 )
 
@@ -165,8 +274,23 @@ class PaperOrderEvaluationService:
                 "quote_source_event_at": quote.source_event_at.isoformat() if quote else None,
                 "bid_price": str(quote.bid_price) if quote else None,
                 "ask_price": str(quote.ask_price) if quote else None,
-                "reference_price": str(reference_price) if reference_price is not None else None,
+                "reference_price": str(market_reference_price) if market_reference_price is not None else None,
                 "limit_price": str(order.limit_price) if order.limit_price is not None else None,
+                "percent_price": {
+                    "applicable": has_percent_filter and order.order_type == "LIMIT",
+                    "rule_version": rule_snapshot.version if rule_snapshot else None,
+                    "source": percent_reference.source if percent_reference else None,
+                    "interval_minutes": percent_reference.interval_minutes if percent_reference else None,
+                    "reference_price": str(percent_reference.price) if percent_reference else None,
+                    "source_timestamp": percent_reference.source_timestamp.isoformat() if percent_reference else None,
+                    "received_at": percent_reference.received_at.isoformat() if percent_reference else None,
+                    "lower_bound": str(percent_result.lower_bound) if percent_result and percent_result.lower_bound is not None else None,
+                    "upper_bound": str(percent_result.upper_bound) if percent_result and percent_result.upper_bound is not None else None,
+                    "accepted": percent_result.accepted if percent_result else (False if percent_error else None),
+                    "reason": percent_error or (percent_result.reason if percent_result else "NOT_APPLICABLE"),
+                    "metadata": percent_reference.metadata if percent_reference else None,
+                    "rule_changed_during_evaluation": rule_changed,
+                },
                 "feed_last_message_at": last_message.isoformat() if last_message else None,
                 "market_symbol_health": "FRESH" if quote is not None else "UNAVAILABLE",
                 "risk_policy": "NOT_APPROVED",
