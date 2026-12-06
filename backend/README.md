@@ -153,3 +153,41 @@ no significa que la ingestión autenticada esté disponible; el endpoint lo
 declara explícitamente como `false`. La siguiente fase debe conectar un
 adaptador de ingestión con verificación basada en este almacén antes de
 permitir que sus datos alimenten el runner autenticado.
+
+
+### Servicio interno de backtesting con procedencia autenticada
+
+El backend puede inicializar el servicio interno de backtesting autenticado
+cuando están configuradas **ambas** rutas absolutas:
+
+- `TRUSTED_SOURCE_KEYS_DB_PATH`: registro persistente de claves públicas confiables.
+- `AUTHENTICATED_BACKTEST_REPLAY_DB_PATH`: registro persistente de manifiestos ya consumidos.
+
+Los dos registros deben usar archivos SQLite separados. En sistemas POSIX,
+el archivo anti-replay queda con permisos `0600`; el directorio padre debe
+tener permisos restrictivos administrados por el operador.
+
+Ejemplo de desarrollo:
+
+```bash
+mkdir -p ./var
+chmod 700 ./var
+export TRUSTED_SOURCE_KEYS_DB_PATH="$(pwd)/var/trusted-source-keys.sqlite3"
+export AUTHENTICATED_BACKTEST_REPLAY_DB_PATH="$(pwd)/var/authenticated-replay.sqlite3"
+uvicorn app.main:app --app-dir backend
+```
+
+El servicio queda disponible internamente en
+`app.state.authenticated_backtest_service`; no se expone una ruta HTTP para
+ejecutarlo y no acepta claves públicas enviadas por clientes. Antes de cada
+backtest vuelve a consultar las claves activas, valida firma y vinculación
+del manifiesto/dataset/plan y consume atómicamente los identificadores
+anti-replay antes de ajustar la estrategia. La estrategia debe ser provista
+por código interno controlado, nunca por una petición del cliente.
+
+El estado `authenticated_backtest_service_available=true` solo indica que
+ambos almacenes persistentes pudieron inicializarse. **No significa que haya
+ingestión autenticada disponible**: el backend todavía no recibe ni normaliza
+OHLCV ni emite manifiestos firmados. Por eso
+`authenticated_ingestion_available` continúa en `false`. El servicio no
+debe invocarse hasta que un pipeline interno de ingestión valide esos datos.
