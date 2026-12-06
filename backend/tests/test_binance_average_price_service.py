@@ -50,6 +50,7 @@ def test_rejects_window_mismatch_instead_of_substituting_another_average():
     {"mins": 5, "price": "0", "closeTime": CLOSE_MS},
     {"mins": 5, "price": "-1", "closeTime": CLOSE_MS},
     {"mins": 5, "price": "1", "closeTime": "invalid"},
+    {"mins": 5, "price": "1", "closeTime": 10**30},
 ])
 def test_rejects_malformed_or_nonpositive_reference(payload):
     with pytest.raises(BinanceAveragePriceSourceError):
