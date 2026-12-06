@@ -188,7 +188,7 @@ def create_app(
             "trust_store": "READY" if active_keys else "EMPTY",
             "active_trusted_keys": len(active_keys),
             "authenticated_ingestion_available": False,
-            "authenticated_backtest_service_available": request.app.state.authenticated_backtest_service is not None,
+            "authenticated_backtest_service_available": request.app.state.authenticated_backtest_service is not None and bool(active_keys),
         }
 
     @application.get("/api/v1/market-data/status", tags=["Datos de mercado"])
