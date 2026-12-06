@@ -111,21 +111,22 @@ class BinanceTradeVwapService:
                 if (
                     isinstance(agg_id, bool) or not isinstance(agg_id, int) or agg_id < 0
                     or isinstance(raw_time, bool) or not isinstance(raw_time, int) or raw_time <= 0
-                    or agg_id in seen_ids
-                    or (last_id is not None and agg_id <= last_id)
                 ):
-                    raise BinanceTradeVwapIncomplete("IDs o timestamps de operaciones no monotónicos.")
+                    raise BinanceTradeVwapSourceError("ID o timestamp de operación agregado inválido.")
+                if (
+                    agg_id in seen_ids
+                    or (last_id is not None and agg_id <= last_id)
+                    or (last_time is not None and raw_time < self._to_ms(last_time))
+                ):
+                    raise BinanceTradeVwapSourceError("IDs o timestamps de operaciones no monotónicos.")
                 try:
                     price, qty = Decimal(str(raw_price)), Decimal(str(raw_qty))
                 except (InvalidOperation, ValueError, TypeError) as exc:
                     raise BinanceTradeVwapSourceError("Precio o cantidad agregada inválida.") from exc
                 if not price.is_finite() or price <= 0 or not qty.is_finite() or qty <= 0:
                     raise BinanceTradeVwapSourceError("Precio y cantidad deben ser finitos y positivos.")
-                if raw_time < start_ms:
-                    raise BinanceTradeVwapIncomplete("La respuesta contiene operaciones anteriores a la ventana.")
-                if raw_time > end_ms:
-                    complete = True
-                    break
+                if raw_time < start_ms or raw_time > end_ms:
+                    raise BinanceTradeVwapSourceError("La respuesta contiene operaciones fuera de la ventana solicitada.")
                 trade_time = self._from_ms(raw_time)
                 if first_time is None:
                     first_time = trade_time
