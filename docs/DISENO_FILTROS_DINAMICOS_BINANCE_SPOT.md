@@ -173,3 +173,14 @@ Fuentes oficiales:
 - Binance Spot Filters, sección PERCENT_PRICE: https://github.com/binance/binance-spot-api-docs/blob/master/filters.md
 - Binance REST API, Query Reference Price y Query Reference Price Calculation: https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#query-reference-price
 - Binance Price Range Execution Rule FAQ: https://github.com/binance/binance-spot-api-docs/blob/master/faqs/price_range_execution_rules.md
+
+
+## 10. Proveedor aislado de última operación para avgPriceMins=0
+
+Se añadió:
+- `backend/app/services/binance_last_trade_service.py`
+- `backend/tests/test_binance_last_trade_service.py`
+
+El adaptador consulta el endpoint público `GET /api/v3/trades?symbol=...&limit=1`, exige exactamente una operación y conserva precio Decimal, ID de operación, timestamp de origen, hora de recepción y edad. Rechaza símbolos mal formados, precios no finitos/no positivos, timestamps inválidos, respuestas mal formadas y datos obsoletos/futuros. No utiliza el ticker `lastPrice`.
+
+**Alcance deliberado:** este proveedor no está integrado todavía con el selector de referencia ni con el validador. Tampoco resuelve el VWAP exacto de ventanas positivas cuando `/api/v3/avgPrice` no coincide con `avgPriceMins`. No cambia el estado `PENDING`, la aprobación ni la ejecución. Los límites iniciales de frescura de 5 s y tolerancia futura de 2 s son barreras conservadoras de esta etapa y deberán validarse antes de habilitar el filtro.
