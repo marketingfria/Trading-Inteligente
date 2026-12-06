@@ -12,7 +12,7 @@ from trading_engine.backtest import (
 )
 from trading_engine.metrics import MetricsError, calculate_performance_metrics
 
-from test_backtest import COSTS, START, CAPTURED, bar, dataset
+from test_backtest import COSTS, bar, dataset
 
 
 def closed_trade_result():
@@ -21,7 +21,7 @@ def closed_trade_result():
         bar(1),
         replace(bar(2), open=Decimal("110"), high=Decimal("115")),
         bar(3),
-        replace(bar(4), open=Decimal("90"), high=Decimal("105")),
+        replace(bar(4), open=Decimal("90"), high=Decimal("105"), low=Decimal("85")),
     ]
     data = dataset(*bars)
     ledger = SimulationLedger(Decimal("1000"))
