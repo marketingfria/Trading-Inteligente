@@ -46,6 +46,7 @@ class TradingRuleSnapshot:
     min_quantity: Decimal
     max_quantity: Decimal
     min_notional: Decimal
+    validation_status: str
     status: str
     created_at: datetime
     approved_at: datetime | None
@@ -72,6 +73,7 @@ class PaperTradingRuleApprovalService:
         min_quantity: Decimal,
         max_quantity: Decimal,
         min_notional: Decimal,
+        validation_status: str = "PENDING",
     ) -> TradingRuleSnapshot:
         normalized_symbol = symbol.strip().upper()
         normalized_quote = quote_currency.strip().upper()
@@ -84,6 +86,7 @@ class PaperTradingRuleApprovalService:
             or not source_provider or len(source_provider) > 32
             or not source_ref or len(source_ref) > 500
             or not isinstance(captured_at, datetime)
+            or validation_status not in {"PENDING", "VALIDATED"}
         ):
             raise TradingRuleInputError(
                 "Símbolo USDT, proveedor, referencia de fuente y captura UTC son obligatorios."
@@ -120,6 +123,7 @@ class PaperTradingRuleApprovalService:
                     min_quantity=min_quantity,
                     max_quantity=max_quantity,
                     min_notional=min_notional,
+                    validation_status=validation_status,
                     status="DRAFT",
                     created_at=datetime.now(timezone.utc),
                     approved_at=None,
@@ -162,6 +166,10 @@ class PaperTradingRuleApprovalService:
                     raise TradingRuleStateError("La regla ya está aprobada e inmutable.")
                 if target.status != "DRAFT":
                     raise TradingRuleStateError("Solo se puede aprobar una regla DRAFT.")
+                if target.validation_status != "VALIDATED":
+                    raise TradingRuleStateError(
+                        "La regla tiene validación pendiente; no se puede aprobar."
+                    )
 
                 current = session.scalars(
                     select(PaperTradingRuleModel)
@@ -219,6 +227,7 @@ class PaperTradingRuleApprovalService:
             min_quantity=rule.min_quantity,
             max_quantity=rule.max_quantity,
             min_notional=rule.min_notional,
+            validation_status=rule.validation_status,
             status=rule.status,
             created_at=rule.created_at,
             approved_at=rule.approved_at,
