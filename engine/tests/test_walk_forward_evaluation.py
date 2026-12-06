@@ -158,3 +158,38 @@ def test_walk_forward_report_rejects_inconsistent_total_return():
             minimum_observations=2,
             minimum_ratio_observations=2,
         )
+
+def test_walk_forward_report_rejects_different_cost_assumptions_between_windows():
+    from dataclasses import replace
+
+    plan = make_plan()
+    results = make_results(plan)
+    changed_manifest = replace(
+        results[1].manifest,
+        fee_bps_per_side=Decimal("25"),
+    )
+    results[1] = replace(results[1], manifest=changed_manifest)
+    with pytest.raises(WalkForwardEvaluationError, match="mismo capital inicial y modelo de costes"):
+        evaluate_walk_forward_results(
+            plan,
+            results,
+            periods_per_year=365,
+            minimum_observations=2,
+            minimum_ratio_observations=2,
+        )
+
+
+def test_walk_forward_report_rejects_drawdown_inconsistent_with_equity_curve():
+    from dataclasses import replace
+
+    plan = make_plan()
+    results = make_results(plan)
+    results[0] = replace(results[0], max_drawdown=Decimal("0.10"))
+    with pytest.raises(WalkForwardEvaluationError, match="max_drawdown no coincide"):
+        evaluate_walk_forward_results(
+            plan,
+            results,
+            periods_per_year=365,
+            minimum_observations=2,
+            minimum_ratio_observations=2,
+        )
