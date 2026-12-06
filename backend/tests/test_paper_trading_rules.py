@@ -40,6 +40,7 @@ def _draft(service=None, **overrides):
         "min_quantity": Decimal("0.001"),
         "max_quantity": Decimal("10"),
         "min_notional": Decimal("5"),
+        "validation_status": "VALIDATED",
     }
     values.update(overrides)
     return service.create_draft(**values)
@@ -92,6 +93,15 @@ def test_rule_draft_is_not_approved_and_versions_are_incremented():
 def test_rule_draft_rejects_invalid_or_unverifiable_inputs(overrides):
     with pytest.raises(TradingRuleInputError):
         _draft(**overrides)
+
+
+def test_rule_approval_fails_closed_when_validation_is_pending():
+    service = PaperTradingRuleApprovalService()
+    draft = _draft(service, validation_status="PENDING")
+    with pytest.raises(Exception, match="validación pendiente"):
+        service.approve(
+            draft.id, approved_by="operator", approval_reason="Should be blocked"
+        )
 
 
 def test_rule_approval_retires_previous_version_without_rewriting_filters():
