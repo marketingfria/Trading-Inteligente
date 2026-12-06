@@ -144,3 +144,23 @@ def test_rule_multiplier_order_and_invalid_values_fail_closed():
         rule=bad, reference=Reference(), order_price=Decimal("100"), now=NOW
     )
     assert result.reason == "RULE_PARAMETERS_INVALID"
+
+
+def test_rejects_received_timestamp_in_future_and_invalid_timestamp_order():
+    evaluator = PercentPriceEvaluator()
+    received_future = Reference(received_at=NOW.replace(minute=1))
+    result = evaluator.evaluate(
+        rule=Rule(), reference=received_future,
+        order_price=Decimal("100"), now=NOW,
+    )
+    assert result.reason == "REFERENCE_RECEIVED_IN_FUTURE"
+
+    source_after_receive = Reference(
+        source_timestamp=NOW.replace(minute=1),
+        received_at=NOW,
+    )
+    result = evaluator.evaluate(
+        rule=Rule(), reference=source_after_receive,
+        order_price=Decimal("100"), now=NOW,
+    )
+    assert result.reason == "REFERENCE_SOURCE_IN_FUTURE"
