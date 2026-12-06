@@ -105,6 +105,13 @@ def test_zero_window_requires_last_trade_source():
         rule=rule, reference=Reference(),
         order_price=Decimal("100"), now=NOW,
     ).reason == "REFERENCE_INTERVAL_MISMATCH"
+    wrong_zero_source = Reference(
+        source="BINANCE_LAST_TRADE", interval_minutes=5
+    )
+    assert PercentPriceEvaluator().evaluate(
+        rule=Rule(), reference=wrong_zero_source,
+        order_price=Decimal("100"), now=NOW,
+    ).reason == "REFERENCE_INTERVAL_MISMATCH"
 
 
 def test_rejects_stale_and_future_reference():
