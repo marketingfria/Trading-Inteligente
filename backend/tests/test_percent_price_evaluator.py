@@ -112,7 +112,7 @@ def test_rejects_stale_and_future_reference():
     stale = Reference(source_timestamp=NOW.replace(hour=11, minute=59))
     future = Reference(
         source_timestamp=NOW.replace(minute=1),
-        received_at=NOW.replace(minute=1),
+        received_at=NOW,
     )
     assert evaluator.evaluate(
         rule=Rule(), reference=stale, order_price=Decimal("100"), now=NOW
