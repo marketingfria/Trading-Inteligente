@@ -108,11 +108,23 @@ def run_walk_forward_backtest(
         raise BacktestError("strategy_factory debe ser invocable.")
     runs: list[WalkForwardWindowRun] = []
     results: list[BacktestResult] = []
+    strategy_instances: list[TrainableStrategy] = []
+    fitted_instances: list[FittedStrategy] = []
     for window in plan.windows:
         strategy = strategy_factory()
+        if any(strategy is previous for previous in strategy_instances):
+            raise BacktestError(
+                "strategy_factory debe devolver una instancia nueva por ventana."
+            )
+        strategy_instances.append(strategy)
         if not hasattr(strategy, "fit") or not callable(strategy.fit):
             raise BacktestError("La estrategia debe implementar fit(training_data).")
         fitted = strategy.fit(window.train)
+        if any(fitted is previous for previous in fitted_instances):
+            raise BacktestError(
+                "fit debe devolver una instancia ajustada nueva por ventana."
+            )
+        fitted_instances.append(fitted)
         if not hasattr(fitted, "generate_signal") or not callable(fitted.generate_signal):
             raise BacktestError("fit debe devolver una estrategia con generate_signal.")
         result = _run_validation_window(
