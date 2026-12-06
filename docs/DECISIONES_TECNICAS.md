@@ -152,3 +152,44 @@ La evaluación no modifica la orden original, no crea fills ni posiciones, no re
 GitHub Actions run #195 terminó success para el commit `f78d5fd32a83aeb511728cbe8c0a8ec4d51a421f`, con migraciones SQLite/PostgreSQL 16 y suite PostgreSQL. Referencia: https://github.com/marketingfria/Trading-Inteligente/actions/runs/47471370610.
 
 Antes de diseñar fills deben resolverse, como mínimo, la política aprobada, costes, filtros tick/lot/min-notional, reserva concurrente de exposición y contabilidad de cierre. El servicio actual de cierre de posiciones no calcula precio de salida, P&L ni acredita efectivo.
+
+## 14. Procedencia autenticada de datasets históricos — diseño previo a implementación
+
+**Estado: propuesta técnica; no implementada ni habilitada.** Las huellas SHA-256 del dataset, de cada barra y del plan walk-forward detectan alteraciones respecto de los valores conservados, pero no autentican por sí solas el origen: quien pueda sustituir los datos también podría recalcular las huellas.
+
+### 14.1 Modelo de confianza
+
+- Introducir un manifiesto de ingestión firmado por un servicio de ingestión controlado por el despliegue. La clave privada Ed25519 debe residir fuera del repositorio, preferentemente en KMS/HSM o un gestor de secretos con control de acceso.
+- El motor de investigación verificará la firma usando un almacén de claves públicas confiables configurado independientemente del manifiesto. Nunca confiará en una clave pública incluida en el mismo documento que se está verificando.
+- La firma demuestra que el servicio identificado emitió ese manifiesto y respalda la declaración de ingestión que contiene. **No demuestra que Binance haya firmado los datos ni que el proveedor no haya entregado datos incorrectos.** Binance Spot público no aporta aquí una firma criptográfica de cada barra.
+- Mantener separadas tres afirmaciones: integridad del contenido (hash), autenticidad del emisor del manifiesto (firma) y exactitud/veracidad del dato de mercado (no garantizada por ninguna de las dos anteriores).
+
+### 14.2 Contenido canónico del manifiesto
+
+La representación canónica versionada debe incluir, como mínimo:
+- manifest_version, manifest_id e ingestion_id únicos.
+- Proveedor, producto/mercado, endpoint o stream, símbolo, intervalo y parámetros/rango solicitados.
+- Número de barras, primer/último open_time, lista de huecos y política de huecos aplicada.
+- SHA-256 del payload bruto recibido cuando esté disponible y SHA-256 del dataset OHLCV normalizado; esquema y versión del normalizador.
+- captured_at, issued_at, versión de software de ingestión y key_id.
+- Campos necesarios para detectar repetición o sustitución de manifiestos, sin incluir secretos ni credenciales.
+
+La serialización firmada debe estar definida de forma inequívoca (JSON canónico RFC 8785 o un formato binario canónico versionado). La firma cubre todos los campos del manifiesto excepto el propio valor de firma. El hash del dataset normalizado debe coincidir con la representación canónica utilizada por el motor.
+
+### 14.3 Verificación y ciclo de vida de claves
+
+- Rechazar manifiestos con versión desconocida, campos requeridos ausentes, firma inválida, clave desconocida/revocada, hash discordante, fechas incoherentes o identificador repetido cuando la política de ingestión requiera unicidad.
+- El key_id resuelve exclusivamente a una clave pública ya confiada por configuración. La rotación requiere publicar y desplegar la nueva clave confiable antes de firmar con ella; la revocación debe bloquear verificaciones futuras según política explícita y conservar trazabilidad histórica.
+- La verificación debe ser determinista y offline; no debe descargar claves desde URLs indicadas por el manifiesto.
+- Los planes walk-forward conservarán el identificador y hash del manifiesto verificado además de los fingerprints por barra. No se aceptará como autenticado un dataset que solo tenga hashes locales.
+- La ausencia de manifiesto firmado o de una clave confiable implica estado UNVERIFIED y bloquea cualquier evaluación que exija procedencia autenticada. No se degradará silenciosamente a confianza por SHA-256.
+
+### 14.4 Secuencia de implementación
+
+1. Aprobar este contrato y fijar serialización canónica, campos y política de rotación/revocación.
+2. Añadir modelo inmutable de manifiesto y pruebas de canonicalización, firma válida/inválida, clave desconocida, revocación, replay y discrepancia de hash.
+3. Añadir verificador Ed25519 con claves públicas de prueba exclusivamente en tests; ninguna clave privada real ni secreto en Git.
+4. Integrar el manifiesto verificado en el dataset y en la identidad del plan walk-forward.
+5. Añadir configuración operativa para claves públicas confiables y documentación de despliegue/rotación.
+
+Hasta completar y probar todas las etapas, la procedencia criptográfica seguirá marcada como no disponible. Ningún resultado de backtest debe presentarse como autenticado por proveedor. Esta decisión no habilita trading, órdenes ni uso de dinero real.
