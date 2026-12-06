@@ -125,3 +125,31 @@ def test_metrics_reject_invalid_conventions(kwargs):
     result = closed_trade_result()
     with pytest.raises(MetricsError):
         calculate_performance_metrics(result, **kwargs)
+
+
+def test_profit_factor_is_undefined_when_there_are_only_winning_trades():
+    from trading_engine.results import build_backtest_result
+
+    first, second, third = bar(0), bar(1), replace(
+        bar(2), open=Decimal("110"), high=Decimal("115")
+    )
+    data = dataset(first, second, third)
+    signal = MarketSignal(SignalAction.ENTER_LONG, first.close_time, Decimal("1"))
+    buy, ledger = execute_signal_at_next_open(
+        signal, first, second, COSTS, SimulationLedger(Decimal("1000"))
+    )
+    exit_signal = MarketSignal(SignalAction.EXIT_LONG, second.close_time)
+    sell, _ = execute_signal_at_next_open(exit_signal, second, third, COSTS, ledger)
+    result = build_backtest_result(
+        data, [buy, sell], starting_cash=Decimal("1000"), costs=COSTS
+    )
+    metrics = calculate_performance_metrics(
+        result, periods_per_year=365, minimum_observations=2
+    )
+    assert metrics.closed_trades == 1
+    assert metrics.winning_trades == 1
+    assert metrics.profit_factor is None
+    assert metrics.profit_factor_status == "NO_LOSING_TRADES"
+    assert metrics.win_rate == Decimal("1")
+    assert metrics.average_loss is None
+    assert metrics.payoff_ratio is None
