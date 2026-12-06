@@ -786,3 +786,56 @@ def test_cancel_releases_percent_price_reservation_without_changing_evidence(res
         assert saved.percent_price_evidence["accepted"] is True
 
     assert portfolio_service.get().reserved_cash == Decimal("0")
+
+
+def test_reservation_fails_closed_when_approval_replaces_rule_during_reference_lookup(
+    reservation_context,
+):
+    _, order_id, symbol, _, _ = reservation_context
+    previous = _enable_percent_price_rule(symbol, str(uuid4()))
+    rule_service = PaperTradingRuleApprovalService()
+    replacement_draft = rule_service.create_draft(
+        symbol=symbol,
+        quote_currency="USDT",
+        provider="TEST_FIXTURE",
+        source_reference="https://example.invalid/replacement-rule",
+        captured_at=datetime.now(timezone.utc),
+        tick_size=Decimal("0.01"),
+        step_size=Decimal("0.001"),
+        min_quantity=Decimal("0.001"),
+        max_quantity=Decimal("100"),
+        min_notional=Decimal("5"),
+        validation_status="VALIDATED",
+    )
+
+    def approve_replacement(_symbol):
+        rule_service.approve(
+            replacement_draft.id,
+            approved_by="reservation-race-test",
+            approval_reason="Replace market rule during reference lookup",
+        )
+
+    selector = _ReservationPercentPriceSelector(
+        _reservation_reference(symbol),
+        callback=approve_replacement,
+    )
+    service = PaperCashReservationService(percent_price_selector=selector)
+
+    with pytest.raises(CashReservationPercentPriceError):
+        service.reserve(
+            order_id,
+            idempotency_key="reserve-rule-approval-race-01",
+        )
+
+    with SessionLocal() as session:
+        saved_previous = session.get(PaperTradingRuleModel, str(previous.id))
+        saved_replacement = session.get(
+            PaperTradingRuleModel, str(replacement_draft.id)
+        )
+        assert saved_previous.status == "RETIRED"
+        assert saved_replacement.status == "APPROVED"
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationModel).where(
+                PaperCashReservationModel.order_id == str(order_id)
+            )
+        ) == 0
