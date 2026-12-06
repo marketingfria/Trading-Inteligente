@@ -223,3 +223,37 @@ de seguridad. Esta implementación protege un motor que comparte el mismo archiv
 SQLite; no ofrece coordinación entre múltiples hosts ni sustituye un almacén
 transaccional compartido para despliegues distribuidos. El backend API todavía no
 ingiere manifiestos y no se afirma integración extremo a extremo entre ambos.
+
+
+### Registro persistente de claves públicas Ed25519
+
+Se añade `engine/trading_engine/trusted_keys.py` con `SQLiteTrustedKeyStore`.
+Este registro guarda únicamente claves públicas Ed25519 y su ciclo de vida; nunca
+almacena claves privadas. Los identificadores `key_id` son inmutables: no se
+pueden sobrescribir ni reutilizar después de una revocación. La revocación exige
+una razón, registra instante UTC y hace que la clave deje de aparecer en
+`load_active_public_keys()`. La carga solo devuelve claves activas cuya fecha
+de alta ya haya llegado. El llamador entrega ese mapa al verificador existente
+de manifiestos, que sigue rechazando claves desconocidas.
+
+La rotación se realiza registrando primero un nuevo `key_id`, desplegando el
+registro actualizado en los verificadores y cambiando el firmante; después se
+revoca la clave anterior. La revocación afecta verificaciones futuras: no
+reescribe ni invalida retroactivamente los informes históricos ya aceptados.
+Si una clave se compromete, el operador debe revocarla y decidir explícitamente
+si revalida los resultados históricos afectados.
+
+El almacén requiere un archivo SQLite duradero con permisos de sistema
+restringidos y copias de seguridad protegidas. Comparte decisiones entre
+procesos que abren el mismo archivo, pero no es un servicio distribuido para
+varios hosts. Para producción multi-host se debe migrar a un registro
+transaccional compartido o a un servicio/KMS administrado, con auditoría y
+control de acceso. La clave privada permanece en KMS/HSM o gestor de secretos,
+fuera del repositorio y fuera de este almacén.
+
+La suite nueva cubre persistencia entre instancias, rechazo de identificadores
+duplicados/desconocidos, rotación, revocación efectiva sobre verificación de
+manifiestos y timestamps UTC. La implementación no hace que el sistema completo
+sea autenticado extremo a extremo: el backend todavía debe cargar el registro
+de confianza desde configuración operativa y exigir el runner autenticado en
+cada flujo que requiera procedencia.
