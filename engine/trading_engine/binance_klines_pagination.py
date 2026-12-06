@@ -74,6 +74,8 @@ def build_binance_klines_params(
         raise BinanceKlinePaginationError("cursor no está alineado con el intervalo solicitado.")
     if end_ms <= start_ms:
         raise BinanceKlinePaginationError("requested_end debe ser posterior al cursor.")
+    if end_ms % interval_ms:
+        raise BinanceKlinePaginationError("requested_end no está alineado con el intervalo solicitado.")
     return {
         "symbol": symbol,
         "interval": interval,
