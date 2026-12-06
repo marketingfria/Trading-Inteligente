@@ -618,3 +618,6 @@ El selector no aprueba reglas, no evalúa órdenes, no crea fills ni se conecta 
 - Los runs fallidos anteriores corresponden a revisiones previas a la corrección; no se consideran verificación de la revisión final.
 
 **Límite actual:** PERCENT_PRICE ya puede pasar por una validación de fuente auditable y una aprobación manual posterior, pero sigue bloqueado en reservas hasta conectar el evaluador dinámico y persistir la referencia utilizada en cada decisión.
+
+- Se endureció la idempotencia concurrente: si otra solicitud completa la validación mientras una segunda espera el bloqueo, la segunda devuelve la evidencia ya persistida en vez de informar un falso conflicto.
+- GitHub Actions [run #351](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47633079511), SHA `93be28789354290181a5494708975e3f3f9cf7da`: **success**, 313 pruebas aprobadas, migraciones SQLite y PostgreSQL 16 correctas.
