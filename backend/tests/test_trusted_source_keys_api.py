@@ -92,8 +92,13 @@ def test_source_provenance_status_counts_active_keys_without_exposing_key_ids(tm
 
 
 def test_authenticated_backtest_service_requires_both_persistent_stores(tmp_path):
+    from trading_engine.trusted_keys import SQLiteTrustedKeyStore
+
     trusted_database = tmp_path / "trusted.sqlite3"
     replay_database = tmp_path / "replay.sqlite3"
+    SQLiteTrustedKeyStore(trusted_database).add_key(
+        "active-test-key", Ed25519PrivateKey.generate().public_key()
+    )
     application = create_app(
         market_data_enabled=False,
         trusted_source_keys_database_path=trusted_database,
