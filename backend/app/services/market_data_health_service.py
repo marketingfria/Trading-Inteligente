@@ -1,0 +1,109 @@
+"""Health checks for read-only market quotes; never authorizes order execution."""
+from datetime import datetime, timezone
+
+from app.services.market_data_service import (
+    InvalidMarketQuoteError,
+    MarketDataService,
+    MarketQuoteError,
+    StaleMarketQuoteError,
+)
+
+
+class MarketDataHealthService:
+    """Builds per-symbol freshness diagnostics from persisted market snapshots."""
+
+    def __init__(self, market_data: MarketDataService, max_age_seconds: float = 5.0):
+        if max_age_seconds <= 0:
+            raise ValueError("max_age_seconds debe ser positivo.")
+        self.market_data = market_data
+        self.max_age_seconds = max_age_seconds
+
+    def inspect(
+        self,
+        symbols: list[str] | tuple[str, ...],
+        *,
+        enabled: bool,
+        connected: bool,
+        feed_active: bool,
+        last_message_at: datetime | None = None,
+        now: datetime | None = None,
+    ) -> dict:
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        current = current.astimezone(timezone.utc)
+
+        if not enabled:
+            overall = "DISABLED"
+        elif not feed_active:
+            overall = "FEED_STOPPED"
+        elif not connected:
+            overall = "DISCONNECTED"
+        elif last_message_at is None:
+            overall = "WAITING_FOR_DATA"
+        else:
+            overall = "HEALTHY"
+
+        results = []
+        for symbol in symbols:
+            item = {
+                "symbol": symbol,
+                "status": "DISABLED" if not enabled else "UNAVAILABLE",
+                "source_event_at": None,
+                "age_seconds": None,
+                "bid_price": None,
+                "ask_price": None,
+                "last_price": None,
+            }
+            if enabled:
+                try:
+                    quote = self.market_data.get_latest_quote(symbol, now=current)
+                    age = max(0.0, (current - quote.source_event_at).total_seconds())
+                    item.update({
+                        "status": "FRESH" if age <= self.max_age_seconds else "STALE",
+                        "source_event_at": quote.source_event_at.isoformat(),
+                        "age_seconds": round(age, 3),
+                        "bid_price": str(quote.bid_price),
+                        "ask_price": str(quote.ask_price),
+                        "last_price": str(quote.last_price),
+                    })
+                except StaleMarketQuoteError:
+                    item["status"] = "STALE"
+                except InvalidMarketQuoteError:
+                    item["status"] = "INVALID"
+                except MarketQuoteError:
+                    item["status"] = "UNAVAILABLE"
+                except Exception:
+                    # Fail closed: database or unexpected service failures are not healthy.
+                    item["status"] = "ERROR"
+            results.append(item)
+
+        # Feed lifecycle has precedence over stored quote snapshots. A previously
+        # persisted quote must not make a stopped/disconnected feed look healthy.
+        # Likewise, before the first message, missing quotes mean "waiting", not
+        # a quote-quality degradation.
+        if enabled:
+            if not feed_active:
+                overall = "FEED_STOPPED"
+            elif not connected:
+                overall = "DISCONNECTED"
+            elif last_message_at is None:
+                overall = "WAITING_FOR_DATA"
+            elif not results:
+                overall = "MISCONFIGURED"
+            elif any(row["status"] in {"STALE", "INVALID", "ERROR", "UNAVAILABLE"} for row in results):
+                overall = "DEGRADED"
+            elif any(row["status"] != "FRESH" for row in results):
+                overall = "WAITING_FOR_DATA"
+            else:
+                overall = "HEALTHY"
+
+        return {
+            "status": overall,
+            "enabled": enabled,
+            "feed_active": feed_active,
+            "connected": connected,
+            "last_message_at": last_message_at.isoformat() if last_message_at else None,
+            "symbols": results,
+            "execution_authorized": False,
+        }

@@ -139,3 +139,16 @@ La conexión es inyectable y las pruebas usan sockets falsos. El adaptador aún 
 El adaptador Binance Spot se inicia desde el lifespan de FastAPI solo mediante configuración explícita. `MARKET_DATA_ENABLED` tiene valor predeterminado `false`; si se activa, `MARKET_DATA_SYMBOLS` debe contener al menos un símbolo válido. El estado se consulta por `GET /api/v1/market-data/status`. El apagado debe señalar el evento de parada y finalizar la tarea asíncrona.
 
 La conexión sigue siendo de solo lectura. El feed no evalúa órdenes, no reserva exposición, no altera posiciones y no crea fills. Las pruebas deben inyectar un conector falso y nunca depender de Binance externo. La entrega quedó validada en GitHub Actions run #168 (`47467592204`) para el SHA `cffbb3ac79c5bcb1a10d87a489a53644b3e96bc8`, con migraciones SQLite/PostgreSQL 16 y suite PostgreSQL correctas. Las pruebas usan conector falso; no existe verificación de conectividad real.
+
+
+## 13. Evaluación previa de órdenes paper — entrega 16
+
+La rama del PR #1 incorpora una evaluación interna y auditable de intenciones paper. La migración `0007_paper_order_evaluations` crea un registro append-only con clave idempotente única. El servicio lee la orden persistida y una cotización fresca: LONG usa ask y SHORT usa bid; una LIMIT LONG se alcanza con ask <= limit_price y una LIMIT SHORT con bid >= limit_price.
+
+La evaluación produce decisiones de espera, límite no alcanzado, bloqueo de política o cancelación. MARKET y LIMIT alcanzadas permanecen en `BLOCKED_RISK_POLICY`: los parámetros 1%/10% no están aprobados como política definitiva y todavía faltan costes internos versionados y reglas verificadas por símbolo. No se permite emitir elegibilidad ni autorización de ejecución en esta entrega.
+
+La evaluación no modifica la orden original, no crea fills ni posiciones, no reserva exposición, no cambia el libro y no se expone mediante endpoint HTTP. Los marcadores de auditoría mantienen explícitamente la ejecución desautorizada y sin efectos contables. El feed público continúa desactivado por defecto y sin prueba de conectividad real.
+
+GitHub Actions run #195 terminó success para el commit `f78d5fd32a83aeb511728cbe8c0a8ec4d51a421f`, con migraciones SQLite/PostgreSQL 16 y suite PostgreSQL. Referencia: https://github.com/marketingfria/Trading-Inteligente/actions/runs/47471370610.
+
+Antes de diseñar fills deben resolverse, como mínimo, la política aprobada, costes, filtros tick/lot/min-notional, reserva concurrente de exposición y contabilidad de cierre. El servicio actual de cierre de posiciones no calcula precio de salida, P&L ni acredita efectivo.

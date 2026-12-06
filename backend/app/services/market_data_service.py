@@ -108,34 +108,50 @@ class MarketDataService:
         return quote
 
     def get_latest_quote(
-        self, symbol: str, now: datetime | None = None
+        self,
+        symbol: str,
+        now: datetime | None = None,
+        *,
+        session: Session | None = None,
     ) -> MarketQuote:
+        """Return a fresh quote, optionally inside the caller's transaction.
+
+        Passing the caller's session lets order evaluation read the quote and
+        append its audit record in the same database transaction.
+        """
         if not isinstance(symbol, str) or not _SYMBOL_PATTERN.fullmatch(symbol):
             raise InvalidMarketQuoteError("Símbolo de mercado inválido.")
         current = self._utc(now or datetime.now(timezone.utc))
-        with self._session_factory() as session:
-            row = session.scalar(
-                select(MarketQuoteModel)
-                .where(
-                    MarketQuoteModel.symbol == symbol,
-                    MarketQuoteModel.provider == "BINANCE_SPOT",
-                )
-                .order_by(MarketQuoteModel.source_event_at.desc())
-                .limit(1)
+        if session is not None:
+            return self._get_latest_quote_in_session(session, symbol, current)
+        with self._session_factory() as owned_session:
+            return self._get_latest_quote_in_session(owned_session, symbol, current)
+
+    def _get_latest_quote_in_session(
+        self, session: Session, symbol: str, current: datetime
+    ) -> MarketQuote:
+        row = session.scalar(
+            select(MarketQuoteModel)
+            .where(
+                MarketQuoteModel.symbol == symbol,
+                MarketQuoteModel.provider == "BINANCE_SPOT",
             )
-            if row is None:
-                raise MarketQuoteUnavailableError("No hay cotización almacenada.")
-            source_at = self._utc(row.source_event_at)
-            if current - source_at < -self._future_tolerance:
-                raise InvalidMarketQuoteError("El timestamp almacenado está en el futuro.")
-            if current - source_at > self._max_age:
-                raise StaleMarketQuoteError("La última cotización está obsoleta.")
-            return MarketQuote(
-                symbol=row.symbol, provider=row.provider,
-                bid_price=row.bid_price, ask_price=row.ask_price,
-                last_price=row.last_price, source_event_at=source_at,
-                received_at=self._utc(row.received_at),
-            )
+            .order_by(MarketQuoteModel.source_event_at.desc())
+            .limit(1)
+        )
+        if row is None:
+            raise MarketQuoteUnavailableError("No hay cotización almacenada.")
+        source_at = self._utc(row.source_event_at)
+        if current - source_at < -self._future_tolerance:
+            raise InvalidMarketQuoteError("El timestamp almacenado está en el futuro.")
+        if current - source_at > self._max_age:
+            raise StaleMarketQuoteError("La última cotización está obsoleta.")
+        return MarketQuote(
+            symbol=row.symbol, provider=row.provider,
+            bid_price=row.bid_price, ask_price=row.ask_price,
+            last_price=row.last_price, source_event_at=source_at,
+            received_at=self._utc(row.received_at),
+        )
 
     @staticmethod
     def _positive_decimal(value, field: str) -> Decimal:

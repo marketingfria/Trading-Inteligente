@@ -20,4 +20,6 @@ class ReconciliationResponse(BaseModel):
     ledger_entries: int
     initial_balance: Decimal
     calculated_balance: Decimal
+    active_reserved_cash: Decimal
+    available_cash: Decimal
     issues: tuple[ReconciliationIssue, ...]

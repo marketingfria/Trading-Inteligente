@@ -15,11 +15,14 @@ from app.schemas.risk import RiskAssessmentHistoryResponse, RiskCheckRequest, Ri
 from app.schemas.system import SystemStatus
 from app.services.binance_ticker_stream import BinanceTickerStream
 from app.services.market_data_service import MarketDataService
+from app.services.market_data_health_service import MarketDataHealthService
 from app.services.portfolio_service import (
     IdempotencyConflictError,
     InsufficientBalanceError,
     PortfolioAlreadyExistsError,
+    PortfolioLedgerInvariantError,
     PortfolioNotFoundError,
+    PortfolioReservationInvariantError,
     portfolio_service,
 )
 from app.services.risk_service import PortfolioMissingForRiskError, risk_assessment_service
@@ -54,12 +57,14 @@ def create_app(
         application.state.market_feed = None
         application.state.market_feed_task = None
         application.state.market_feed_stop = None
+        application.state.market_data_service = None
         if enabled:
             if not symbols:
                 raise ValueError(
                     "MARKET_DATA_ENABLED=true requiere MARKET_DATA_SYMBOLS con al menos un símbolo."
                 )
             market_data = MarketDataService(session_factory=market_data_session_factory)
+            application.state.market_data_service = market_data
             stream = BinanceTickerStream(
                 symbols=symbols,
                 market_data=market_data,
@@ -97,6 +102,7 @@ def create_app(
     application.state.market_feed = None
     application.state.market_feed_task = None
     application.state.market_feed_stop = None
+    application.state.market_data_service = None
 
     @application.get("/health", tags=["Sistema"])
     def health() -> dict[str, str]:
@@ -139,6 +145,28 @@ def create_app(
             "last_error": feed.last_error,
         }
 
+    @application.get("/api/v1/market-data/health", tags=["Datos de mercado"])
+    def market_data_health(request: Request) -> dict:
+        enabled_now = request.app.state.market_data_enabled
+        symbols_now = request.app.state.market_data_symbols
+        if not enabled_now:
+            # inspect() never queries its source when disabled; avoid constructing
+            # a database-backed service or opening a DB dependency on this path.
+            return MarketDataHealthService(None).inspect(
+                symbols_now, enabled=False, connected=False, feed_active=False
+            )
+        stream = request.app.state.market_feed
+        task = request.app.state.market_feed_task
+        service = MarketDataHealthService(request.app.state.market_data_service)
+        feed_status = stream.status() if stream is not None else None
+        return service.inspect(
+            symbols_now,
+            enabled=True,
+            connected=bool(feed_status and feed_status.connected),
+            feed_active=task is not None and not task.done(),
+            last_message_at=feed_status.last_message_at if feed_status else None,
+        )
+
     @application.post(
         "/api/v1/portfolio",
         response_model=PortfolioResponse,
@@ -163,6 +191,11 @@ def create_app(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Todavía no se ha creado una cartera virtual.",
             )
+        except PortfolioReservationInvariantError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="La cartera contiene reservas incompatibles; consulta la conciliación.",
+            ) from exc
 
     @application.post("/api/v1/portfolio/deposits", response_model=PortfolioResponse, tags=["Cartera virtual"])
     def deposit_to_portfolio(request: LedgerMovementRequest) -> PortfolioResponse:
@@ -172,6 +205,11 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
         except IdempotencyConflictError:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="La clave de idempotencia ya se utilizó con otros datos.")
+        except (PortfolioLedgerInvariantError, PortfolioReservationInvariantError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="La cartera presenta inconsistencias contables o de reservas; no se modificó el saldo.",
+            ) from exc
 
     @application.post("/api/v1/portfolio/withdrawals", response_model=PortfolioResponse, tags=["Cartera virtual"])
     def withdraw_from_portfolio(request: LedgerMovementRequest) -> PortfolioResponse:
@@ -183,6 +221,11 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Saldo virtual insuficiente.")
         except IdempotencyConflictError:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="La clave de idempotencia ya se utilizó con otros datos.")
+        except (PortfolioLedgerInvariantError, PortfolioReservationInvariantError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="La cartera presenta inconsistencias contables o de reservas; no se modificó el saldo.",
+            ) from exc
 
     @application.get(
         "/api/v1/portfolio/reconciliation",
