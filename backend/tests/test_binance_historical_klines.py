@@ -160,3 +160,59 @@ def test_rejects_missing_boundary_candles(opens, message):
             requested_end=START + timedelta(minutes=3),
             captured_at=START + timedelta(minutes=3),
         )
+
+
+@pytest.mark.parametrize(
+    "mutate, message",
+    [
+        (lambda row: row.__setitem__(1, "1e2"), "decimal Binance"),
+        (lambda row: row.__setitem__(6, row[6] - 1), "close_time"),
+        (lambda row: row.__setitem__(8, True), "number_of_trades"),
+        (lambda row: row.__setitem__(7, "NaN"), "quote_asset_volume"),
+    ],
+)
+def test_rejects_malformed_binance_kline_fields(mutate, message):
+    row = candle(START)
+    mutate(row)
+    client = BinanceHistoricalKlineClient(
+        transport=lambda params, timeout: json.dumps([row]).encode()
+    )
+    with pytest.raises(BinanceHistoricalDataError, match=message):
+        client.download(
+            symbol="BTCUSDT",
+            interval="1m",
+            requested_start=START,
+            requested_end=START + timedelta(minutes=1),
+            captured_at=START + timedelta(minutes=1),
+        )
+
+
+def test_enforces_page_budget():
+    client = BinanceHistoricalKlineClient(
+        transport=lambda params, timeout: json.dumps([candle(START)]).encode(),
+        max_pages=1,
+    )
+    with pytest.raises(BinanceHistoricalDataError, match="máximo de páginas"):
+        client.download(
+            symbol="BTCUSDT",
+            interval="1m",
+            requested_start=START,
+            requested_end=START + timedelta(minutes=2),
+            captured_at=START + timedelta(minutes=2),
+            limit=1,
+        )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"timeout": float("nan")},
+        {"timeout": float("inf")},
+        {"max_retries": True},
+        {"max_pages": True},
+        {"max_pages": 0},
+    ],
+)
+def test_rejects_unsafe_downloader_configuration(kwargs):
+    with pytest.raises(ValueError, match="configuración"):
+        BinanceHistoricalKlineClient(**kwargs)
