@@ -633,3 +633,21 @@ El selector no aprueba reglas, no evalúa órdenes, no crea fills ni se conecta 
 - Los commits de esta corrección y su prueba están sometidos a GitHub Actions; el resultado del SHA final debe confirmarse antes de considerar validada esta revisión.
 
 **Límites sin cambios:** la decisión continúa en `BLOCKED_RISK_POLICY`; no se crean fills, posiciones, reservas ni asientos de ledger. No hay matching ni trading real. El PR #1 permanece abierto, en borrador y sin merge.
+
+## Actualización — integración PERCENT_PRICE en reservas de efectivo
+
+**Fecha:** 6 de diciembre de 2026.
+
+- Se integró `PercentPriceReferenceSelector` y `PercentPriceEvaluator` en `PaperCashReservationService`.
+- La orden y la regla aprobada se leen primero sin bloqueos; la consulta de referencia se ejecuta con la sesión cerrada y antes de adquirir los locks de cartera/orden.
+- Después de la consulta se bloquean cartera, orden y regla; se compara el snapshot de orden y la identidad/versión/parámetros/fecha de captura de la regla. Cualquier cambio durante la consulta cancela la reserva.
+- Si no había regla en la prelectura y aparece antes de la fase bloqueada, también se falla cerrado. La comprobación de idempotencia se conserva antes de consultar el proveedor, para que un reintento de una reserva existente no dependa de la disponibilidad de Binance.
+- Las reglas sin PERCENT_PRICE siguen el flujo anterior y guardan `percent_price_evidence = NULL`. Para reglas con PERCENT_PRICE se exige referencia fresca, fuente/intervalo compatibles y precio LIMIT dentro de los límites inclusivos.
+- La reserva conserva evidencia JSON inmutable: ID/versión de regla, símbolo, fuente, intervalo, referencia, timestamps, límites, precio de orden, resultado, motivo y metadatos.
+- Migración `0017_pct_resv_evidence`: añade la columna y actualiza las guardas de inserción/inmutabilidad en SQLite y PostgreSQL. Las reservas con PERCENT_PRICE requieren evidencia aceptada que coincida con la regla aprobada. El downgrade restaura las guardas anteriores.
+- Se corrigieron incidencias detectadas por CI: JSON `None` se persiste como SQL NULL; comparación de evidencia JSON en PostgreSQL usa representación textual; identificador Alembic reducido a 32 caracteres; se preservó el orden de validación de política de costes cuando falta una regla.
+- Nuevas pruebas cubren aceptación y persistencia de evidencia, límites rechazados, proveedor no disponible, cambio concurrente de regla e inmutabilidad de evidencia.
+
+**CI validado:** [run #47634879638](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47634879638), commit `127772d4236b6f47a91930b3ccb54a5514e33bcf`: SQLite y PostgreSQL migrations correctas; **322 pruebas aprobadas**, 1 warning.
+
+**Límites de seguridad:** una reserva de efectivo aceptada no es una orden ejecutada ni un fill. No se crean posiciones, operaciones ni asientos de ledger. El PR sigue sin merge; la integración requiere una fase posterior de revisión y validación antes de cualquier autorización de simulación.
