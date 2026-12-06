@@ -124,6 +124,14 @@ def evaluate_walk_forward_results(
             _finite_decimal(result.max_drawdown, "max_drawdown")
             if result.max_drawdown < 0 or result.max_drawdown > 1:
                 raise WalkForwardEvaluationError("max_drawdown debe estar entre 0 y 1.")
+            _finite_decimal(result.manifest.starting_cash, "starting_cash")
+            if result.manifest.starting_cash <= 0:
+                raise WalkForwardEvaluationError("starting_cash debe ser positivo.")
+            expected_return = (
+                result.final_equity - result.manifest.starting_cash
+            ) / result.manifest.starting_cash
+            if result.total_return != expected_return:
+                raise WalkForwardEvaluationError("total_return no coincide con final_equity y starting_cash.")
             metrics = calculate_performance_metrics(
                 result,
                 periods_per_year=periods_per_year,
@@ -164,6 +172,13 @@ def evaluate_walk_forward_results(
             "configuration_count": configuration_count,
             "maximum_configurations": maximum_configurations,
             "minimum_windows": minimum_windows,
+            "periods_per_year": periods_per_year,
+            "minimum_observations": minimum_observations,
+            "minimum_closed_trades": minimum_closed_trades,
+            "minimum_ratio_observations": minimum_ratio_observations,
+            "minimum_ratio_trades": minimum_ratio_trades,
+            "risk_free_rate_per_period": str(risk_free_rate_per_period),
+            "minimum_acceptable_return_per_period": str(minimum_acceptable_return_per_period),
             "sample_status": sample_status,
             "validation_windows_overlap": overlap,
             "median_return": str(median_return),
@@ -181,6 +196,26 @@ def evaluate_walk_forward_results(
                     "return": str(item.total_return),
                     "max_drawdown": str(item.max_drawdown),
                     "closed_trades": item.closed_trades,
+                    "observation_count": item.metrics.observation_count,
+                    "sharpe_ratio": (
+                        str(item.metrics.sharpe_ratio)
+                        if item.metrics.sharpe_ratio is not None else None
+                    ),
+                    "sharpe_status": item.metrics.sharpe_status,
+                    "sortino_ratio": (
+                        str(item.metrics.sortino_ratio)
+                        if item.metrics.sortino_ratio is not None else None
+                    ),
+                    "sortino_status": item.metrics.sortino_status,
+                    "profit_factor": (
+                        str(item.metrics.profit_factor)
+                        if item.metrics.profit_factor is not None else None
+                    ),
+                    "profit_factor_status": item.metrics.profit_factor_status,
+                    "win_rate": str(item.metrics.win_rate) if item.metrics.win_rate is not None else None,
+                    "winning_trades": item.metrics.winning_trades,
+                    "losing_trades": item.metrics.losing_trades,
+                    "breakeven_trades": item.metrics.breakeven_trades,
                 }
                 for item in evaluated
             ],
