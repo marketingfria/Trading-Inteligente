@@ -131,3 +131,13 @@ def test_authenticated_replay_store_rejects_relative_path():
             market_data_enabled=False,
             authenticated_backtest_replay_database_path="var/replay.sqlite3",
         )
+
+
+def test_authenticated_backtest_service_rejects_shared_store_database_path(tmp_path):
+    database = tmp_path / "shared.sqlite3"
+    with pytest.raises(ValueError, match="archivos separados"):
+        create_app(
+            market_data_enabled=False,
+            trusted_source_keys_database_path=database,
+            authenticated_backtest_replay_database_path=database,
+        )
