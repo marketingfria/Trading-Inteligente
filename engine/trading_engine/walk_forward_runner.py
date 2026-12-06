@@ -1,0 +1,147 @@
+"""Ejecución walk-forward offline con ajuste exclusivo en train."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Callable, Protocol
+
+from .backtest import (
+    BacktestError,
+    CostModel,
+    MarketSignal,
+    SimulationLedger,
+    execute_signal_at_next_open,
+    iter_causal_pairs,
+)
+from .ohlcv import OHLCVBar, ValidatedDataset
+from .results import BacktestResult, build_backtest_result
+from .validation import WalkForwardPlan
+from .walk_forward import (
+    WalkForwardEvaluation,
+    evaluate_walk_forward_results,
+)
+
+
+class FittedStrategy(Protocol):
+    """Estrategia ya ajustada; recibe solo la barra actual y estado de posición."""
+
+    def generate_signal(
+        self, bar: OHLCVBar, *, has_open_position: bool
+    ) -> MarketSignal | None: ...
+
+
+class TrainableStrategy(Protocol):
+    """La estrategia se ajusta únicamente con el dataset train de una ventana."""
+
+    def fit(self, training_data: ValidatedDataset) -> FittedStrategy: ...
+
+
+@dataclass(frozen=True, slots=True)
+class WalkForwardWindowRun:
+    window_index: int
+    training_dataset_sha256: str
+    validation_dataset_sha256: str
+    result: BacktestResult
+
+
+@dataclass(frozen=True, slots=True)
+class WalkForwardBacktestRun:
+    plan_sha256: str
+    windows: tuple[WalkForwardWindowRun, ...]
+    evaluation: WalkForwardEvaluation
+
+
+def _run_validation_window(
+    validation: ValidatedDataset,
+    fitted: FittedStrategy,
+    *,
+    starting_cash: Decimal,
+    costs: CostModel,
+) -> BacktestResult:
+    ledger = SimulationLedger(starting_cash)
+    fills = []
+    for signal_bar, execution_bar in iter_causal_pairs(validation):
+        signal = fitted.generate_signal(
+            signal_bar, has_open_position=ledger.quantity > 0
+        )
+        if signal is None:
+            continue
+        if not isinstance(signal, MarketSignal):
+            raise BacktestError("La estrategia debe devolver MarketSignal o None.")
+        if signal.generated_at != signal_bar.close_time:
+            raise BacktestError("La señal debe usar el cierre de la barra actual.")
+        fill, ledger = execute_signal_at_next_open(
+            signal, signal_bar, execution_bar, costs, ledger
+        )
+        fills.append(fill)
+    return build_backtest_result(
+        validation, fills, starting_cash=starting_cash, costs=costs
+    )
+
+
+def run_walk_forward_backtest(
+    plan: WalkForwardPlan,
+    strategy_factory: Callable[[], TrainableStrategy],
+    *,
+    starting_cash: Decimal,
+    costs: CostModel,
+    periods_per_year: int,
+    configuration_count: int = 1,
+    maximum_configurations: int = 20,
+    minimum_windows: int = 3,
+    minimum_observations: int = 30,
+    minimum_closed_trades: int = 1,
+    minimum_ratio_observations: int = 2,
+    minimum_ratio_trades: int = 1,
+    risk_free_rate_per_period: Decimal = Decimal("0"),
+    minimum_acceptable_return_per_period: Decimal = Decimal("0"),
+) -> WalkForwardBacktestRun:
+    """Ajusta una instancia nueva en cada train y simula solo su validation.
+
+    El holdout final no forma parte del plan y no puede llegar a esta función.
+    Las señales se generan al cierre y se ejecutan en la apertura siguiente.
+    No se fuerza el cierre de posiciones al final de una ventana.
+    """
+    if not isinstance(plan, WalkForwardPlan) or not plan.windows:
+        raise BacktestError("Se requiere un plan walk-forward no vacío.")
+    if not callable(strategy_factory):
+        raise BacktestError("strategy_factory debe ser invocable.")
+    runs: list[WalkForwardWindowRun] = []
+    results: list[BacktestResult] = []
+    for window in plan.windows:
+        strategy = strategy_factory()
+        if not hasattr(strategy, "fit") or not callable(strategy.fit):
+            raise BacktestError("La estrategia debe implementar fit(training_data).")
+        fitted = strategy.fit(window.train)
+        if not hasattr(fitted, "generate_signal") or not callable(fitted.generate_signal):
+            raise BacktestError("fit debe devolver una estrategia con generate_signal.")
+        result = _run_validation_window(
+            window.validation, fitted, starting_cash=starting_cash, costs=costs
+        )
+        results.append(result)
+        runs.append(WalkForwardWindowRun(
+            window_index=window.index,
+            training_dataset_sha256=window.train.manifest.content_sha256,
+            validation_dataset_sha256=window.validation.manifest.content_sha256,
+            result=result,
+        ))
+
+    evaluation = evaluate_walk_forward_results(
+        plan,
+        results,
+        periods_per_year=periods_per_year,
+        configuration_count=configuration_count,
+        maximum_configurations=maximum_configurations,
+        minimum_windows=minimum_windows,
+        minimum_observations=minimum_observations,
+        minimum_closed_trades=minimum_closed_trades,
+        minimum_ratio_observations=minimum_ratio_observations,
+        minimum_ratio_trades=minimum_ratio_trades,
+        risk_free_rate_per_period=risk_free_rate_per_period,
+        minimum_acceptable_return_per_period=minimum_acceptable_return_per_period,
+    )
+    return WalkForwardBacktestRun(
+        plan_sha256=plan.plan_sha256,
+        windows=tuple(runs),
+        evaluation=evaluation,
+    )
