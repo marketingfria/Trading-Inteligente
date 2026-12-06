@@ -1,5 +1,6 @@
 import asyncio
 import os
+from pathlib import Path
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException, Request, status
@@ -27,6 +28,7 @@ from app.services.portfolio_service import (
 )
 from app.services.risk_service import PortfolioMissingForRiskError, risk_assessment_service
 from app.services.system_service import get_system_status
+from trading_engine.trusted_keys import SQLiteTrustedKeyStore, TrustedKeyStoreError
 
 
 def _env_enabled() -> bool:
@@ -36,8 +38,16 @@ def _env_enabled() -> bool:
     return value in {"true", "1", "yes"}
 
 
-def _env_symbols() -> list[str]:
-    return [item.strip().upper() for item in os.getenv("MARKET_DATA_SYMBOLS", "").split(",") if item.strip()]
+def _trusted_keys_path(value: str | Path | None = None) -> Path | None:
+    configured = value if value is not None else os.getenv("TRUSTED_SOURCE_KEYS_DB_PATH")
+    if configured is None or not str(configured).strip():
+        return None
+    path = Path(configured).expanduser()
+    if not path.is_absolute():
+        raise ValueError("TRUSTED_SOURCE_KEYS_DB_PATH debe ser una ruta absoluta.")
+    if str(path) == ":memory:":
+        raise ValueError("El almacén de claves confiables debe ser persistente.")
+    return path
 
 
 def create_app(
@@ -46,7 +56,9 @@ def create_app(
     market_data_symbols: list[str] | None = None,
     market_data_session_factory=SessionLocal,
     market_data_connect_factory=None,
+    trusted_source_keys_database_path: str | Path | None = None,
 ) -> FastAPI:
+    trusted_keys_path = _trusted_keys_path(trusted_source_keys_database_path)
     enabled = _env_enabled() if market_data_enabled is None else market_data_enabled
     symbols = _env_symbols() if market_data_symbols is None else [
         item.strip().upper() for item in market_data_symbols if item.strip()
@@ -58,6 +70,9 @@ def create_app(
         application.state.market_feed_task = None
         application.state.market_feed_stop = None
         application.state.market_data_service = None
+        application.state.trusted_source_key_store = (
+            SQLiteTrustedKeyStore(trusted_keys_path) if trusted_keys_path is not None else None
+        )
         if enabled:
             if not symbols:
                 raise ValueError(
@@ -103,6 +118,7 @@ def create_app(
     application.state.market_feed_task = None
     application.state.market_feed_stop = None
     application.state.market_data_service = None
+    application.state.trusted_source_key_store = None
 
     @application.get("/health", tags=["Sistema"])
     def health() -> dict[str, str]:
@@ -111,6 +127,30 @@ def create_app(
     @application.get("/api/v1/system/status", response_model=SystemStatus, tags=["Sistema"])
     def system_status() -> SystemStatus:
         return get_system_status()
+
+    @application.get("/api/v1/source-provenance/status", tags=["Procedencia de datos"])
+    def source_provenance_status(request: Request) -> dict:
+        store = request.app.state.trusted_source_key_store
+        if store is None:
+            return {
+                "configured": False,
+                "trust_store": "DISABLED",
+                "active_trusted_keys": 0,
+                "authenticated_ingestion_available": False,
+            }
+        try:
+            active_keys = store.load_active_public_keys()
+        except TrustedKeyStoreError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="El almacén de claves confiables no está disponible.",
+            ) from exc
+        return {
+            "configured": True,
+            "trust_store": "READY" if active_keys else "EMPTY",
+            "active_trusted_keys": len(active_keys),
+            "authenticated_ingestion_available": False,
+        }
 
     @application.get("/api/v1/market-data/status", tags=["Datos de mercado"])
     def market_data_status(request: Request) -> dict:
