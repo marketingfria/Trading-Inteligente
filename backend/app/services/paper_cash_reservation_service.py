@@ -131,6 +131,22 @@ class PaperCashReservationService:
             pre_order = pre_session.get(PaperOrderModel, str(order_id))
             if pre_order is None:
                 raise CashReservationOrderNotFoundError
+            prior_by_key = pre_session.scalar(
+                select(PaperCashReservationModel).where(
+                    PaperCashReservationModel.idempotency_key == key
+                )
+            )
+            if prior_by_key is not None:
+                if prior_by_key.order_id != pre_order.id:
+                    raise CashReservationIdempotencyConflictError
+                return self._snapshot(prior_by_key)
+            existing_for_order = pre_session.scalar(
+                select(PaperCashReservationModel).where(
+                    PaperCashReservationModel.order_id == pre_order.id
+                )
+            )
+            if existing_for_order is not None:
+                raise CashReservationAlreadyExistsError
             pre_rule_rows = pre_session.scalars(
                 select(PaperTradingRuleModel).where(
                     PaperTradingRuleModel.symbol == pre_order.symbol,
@@ -156,7 +172,7 @@ class PaperCashReservationService:
                     pre_rule.symbol,
                     avg_price_mins=pre_rule.percent_price_avg_price_mins,
                 )
-            except PercentPriceReferenceSelectionError as exc:
+            except Exception as exc:
                 raise CashReservationPercentPriceError(
                     "No se pudo obtener una referencia PERCENT_PRICE verificable."
                 ) from exc
