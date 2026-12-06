@@ -180,6 +180,9 @@ class BinanceHistoricalKlineClient:
             except BinanceKlinePaginationError as exc:
                 raise BinanceHistoricalDataError(str(exc)) from exc
             raw = self._fetch_page(params)
+            # Length-prefix each exact page body so different page boundaries
+            # cannot produce the same concatenated byte stream.
+            raw_digest.update(len(raw).to_bytes(8, byteorder="big", signed=False))
             raw_digest.update(raw)
             pages += 1
             try:
