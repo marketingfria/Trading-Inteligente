@@ -47,6 +47,7 @@ def _create_sqlite_guards() -> None:
         BEFORE DELETE ON percent_price_rule_validations
         BEGIN SELECT RAISE(ABORT, 'PERCENT_PRICE validation evidence cannot be deleted'); END;
     """)
+    op.execute("DROP TRIGGER IF EXISTS trg_paper_trading_rules_validation_immutable")
     op.execute("""
         CREATE TRIGGER trg_paper_trading_rules_validation_immutable
         BEFORE UPDATE OF validation_status ON paper_trading_rules
