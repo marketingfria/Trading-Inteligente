@@ -1,3 +1,4 @@
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -199,6 +200,56 @@ def test_runner_rejects_reused_fitted_strategy_instance():
     with pytest.raises(BacktestError, match="instancia ajustada nueva por ventana"):
         run_walk_forward_backtest(
             plan, ReusingFittedStrategy,
+            starting_cash=Decimal("1000"), costs=COSTS,
+            periods_per_year=525600, minimum_windows=3,
+            minimum_observations=2, minimum_closed_trades=1,
+            minimum_ratio_observations=2,
+        )
+
+
+
+def test_runner_rejects_manually_assembled_temporally_overlapping_window():
+    plan = make_plan()
+    first = plan.windows[0]
+    overlapping = replace(first, validation=make_dataset(4))
+    altered_plan = replace(plan, windows=(overlapping, *plan.windows[1:]))
+
+    with pytest.raises(BacktestError, match="solapan"):
+        run_walk_forward_backtest(
+            altered_plan, lambda: AlternatingStrategy([]),
+            starting_cash=Decimal("1000"), costs=COSTS,
+            periods_per_year=525600, minimum_windows=3,
+            minimum_observations=2, minimum_closed_trades=1,
+            minimum_ratio_observations=2,
+        )
+
+
+def test_runner_rejects_dataset_manifest_hash_tampering():
+    plan = make_plan()
+    first = plan.windows[0]
+    forged_manifest = replace(first.train.manifest, content_sha256="0" * 64)
+    forged_train = replace(first.train, manifest=forged_manifest)
+    forged_window = replace(first, train=forged_train)
+    altered_plan = replace(plan, windows=(forged_window, *plan.windows[1:]))
+
+    with pytest.raises(BacktestError, match="hash del dataset"):
+        run_walk_forward_backtest(
+            altered_plan, lambda: AlternatingStrategy([]),
+            starting_cash=Decimal("1000"), costs=COSTS,
+            periods_per_year=525600, minimum_windows=3,
+            minimum_observations=2, minimum_closed_trades=1,
+            minimum_ratio_observations=2,
+        )
+
+
+def test_runner_rejects_window_index_metadata_tampering():
+    plan = make_plan()
+    first = replace(plan.windows[0], validation_end_index=999)
+    altered_plan = replace(plan, windows=(first, *plan.windows[1:]))
+
+    with pytest.raises(BacktestError, match="índices de la ventana"):
+        run_walk_forward_backtest(
+            altered_plan, lambda: AlternatingStrategy([]),
             starting_cash=Decimal("1000"), costs=COSTS,
             periods_per_year=525600, minimum_windows=3,
             minimum_observations=2, minimum_closed_trades=1,
