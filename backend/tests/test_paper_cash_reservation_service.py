@@ -957,6 +957,16 @@ def test_cancel_releases_reservation_even_when_portfolio_ledger_is_corrupt(
     )
     assert response.status == "CANCELLED"
 
+    # A retry with the same key must remain idempotent even while the ledger
+    # is inconsistent; it must not recreate the release or audit event.
+    retry = PaperOrderService().cancel(
+        order_id,
+        CancelPaperOrderRequest(
+            idempotency_key="cancel-with-corrupt-ledger-must-release"
+        ),
+    )
+    assert retry.decision == "ALREADY_CANCELLED"
+
     with SessionLocal() as session:
         saved_reservation = session.get(
             PaperCashReservationModel, str(reservation.id)
