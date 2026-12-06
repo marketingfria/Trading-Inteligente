@@ -162,7 +162,7 @@ def test_authenticated_runner_requires_and_consumes_persistent_replay_claim(tmp_
         periods_per_year=525600,
         minimum_windows=1,
         minimum_observations=2,
-        minimum_closed_trades=0,
+        minimum_closed_trades=1,
         minimum_ratio_observations=2,
         minimum_ratio_trades=0,
     )
