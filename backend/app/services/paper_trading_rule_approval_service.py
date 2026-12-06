@@ -46,6 +46,9 @@ class TradingRuleSnapshot:
     min_quantity: Decimal
     max_quantity: Decimal
     min_notional: Decimal
+    percent_price_multiplier_up: Decimal | None
+    percent_price_multiplier_down: Decimal | None
+    percent_price_avg_price_mins: int | None
     validation_status: str
     status: str
     created_at: datetime
@@ -73,6 +76,9 @@ class PaperTradingRuleApprovalService:
         min_quantity: Decimal,
         max_quantity: Decimal,
         min_notional: Decimal,
+        percent_price_multiplier_up: Decimal | None = None,
+        percent_price_multiplier_down: Decimal | None = None,
+        percent_price_avg_price_mins: int | None = None,
         validation_status: str = "PENDING",
     ) -> TradingRuleSnapshot:
         normalized_symbol = symbol.strip().upper()
@@ -91,6 +97,25 @@ class PaperTradingRuleApprovalService:
             raise TradingRuleInputError(
                 "Símbolo USDT, proveedor, referencia de fuente y captura UTC son obligatorios."
             )
+
+        percent_values = (percent_price_multiplier_up, percent_price_multiplier_down, percent_price_avg_price_mins)
+        percent_present = tuple(value is not None for value in percent_values)
+        if any(percent_present) and not all(percent_present):
+            raise TradingRuleInputError("PERCENT_PRICE requiere multiplicadores e intervalo completos.")
+        if all(percent_present):
+            if (
+                not isinstance(percent_price_multiplier_up, Decimal)
+                or not percent_price_multiplier_up.is_finite()
+                or percent_price_multiplier_up <= 0
+                or not isinstance(percent_price_multiplier_down, Decimal)
+                or not percent_price_multiplier_down.is_finite()
+                or percent_price_multiplier_down <= 0
+                or isinstance(percent_price_avg_price_mins, bool)
+                or not isinstance(percent_price_avg_price_mins, int)
+                or percent_price_avg_price_mins < 0
+            ):
+                raise TradingRuleInputError("PERCENT_PRICE contiene parámetros inválidos.")
+            validation_status = "PENDING"
 
         numeric_values = (tick_size, step_size, min_quantity, max_quantity, min_notional)
         if any(not isinstance(value, Decimal) or not value.is_finite() for value in numeric_values):
@@ -123,6 +148,9 @@ class PaperTradingRuleApprovalService:
                     min_quantity=min_quantity,
                     max_quantity=max_quantity,
                     min_notional=min_notional,
+                    percent_price_multiplier_up=percent_price_multiplier_up,
+                    percent_price_multiplier_down=percent_price_multiplier_down,
+                    percent_price_avg_price_mins=percent_price_avg_price_mins,
                     validation_status=validation_status,
                     status="DRAFT",
                     created_at=datetime.now(timezone.utc),
@@ -227,6 +255,9 @@ class PaperTradingRuleApprovalService:
             min_quantity=rule.min_quantity,
             max_quantity=rule.max_quantity,
             min_notional=rule.min_notional,
+            percent_price_multiplier_up=rule.percent_price_multiplier_up,
+            percent_price_multiplier_down=rule.percent_price_multiplier_down,
+            percent_price_avg_price_mins=rule.percent_price_avg_price_mins,
             validation_status=rule.validation_status,
             status=rule.status,
             created_at=rule.created_at,
