@@ -1,0 +1,150 @@
+"""Authenticated provenance gate for offline walk-forward plans.
+
+This layer binds a verified ingestion manifest to the exact source dataset and
+walk-forward plan. It does not provide replay protection or production key
+management; callers must still supply an independently trusted key set.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+from typing import Mapping
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from .ohlcv import ValidatedDataset, ohlcv_bar_sha256
+from .source_manifest import (
+    SourceDatasetManifest,
+    SourceManifestError,
+    canonical_manifest_bytes,
+    verify_source_dataset_manifest,
+)
+from .validation import (
+    SplitError,
+    WalkForwardPlan,
+    build_walk_forward_plan,
+    validate_walk_forward_plan,
+)
+
+
+class AuthenticatedWalkForwardError(ValueError):
+    """The source provenance cannot be bound to the walk-forward plan."""
+
+
+@dataclass(frozen=True, slots=True)
+class AuthenticatedWalkForwardPlan:
+    """A walk-forward plan plus the signed source evidence it was derived from."""
+
+    plan: WalkForwardPlan
+    source_dataset: ValidatedDataset
+    source_manifest: SourceDatasetManifest
+    binding_sha256: str
+
+
+def _binding_sha256(
+    plan: WalkForwardPlan,
+    dataset: ValidatedDataset,
+    manifest: SourceDatasetManifest,
+) -> str:
+    signed_manifest = canonical_manifest_bytes(manifest) + b"\x00" + manifest.signature_b64.encode("ascii")
+    identity = {
+        "plan_sha256": plan.plan_sha256,
+        "source_dataset_sha256": dataset.manifest.content_sha256,
+        "manifest_sha256": hashlib.sha256(signed_manifest).hexdigest(),
+        "manifest_id": manifest.manifest_id,
+        "ingestion_id": manifest.ingestion_id,
+        "key_id": manifest.key_id,
+    }
+    return hashlib.sha256(
+        json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def build_authenticated_walk_forward_plan(
+    dataset: ValidatedDataset,
+    source_manifest: SourceDatasetManifest,
+    *,
+    trusted_public_keys: Mapping[str, Ed25519PublicKey],
+    train_bars: int,
+    validation_bars: int,
+    step_bars: int,
+    purge_bars: int = 0,
+    embargo_bars: int = 0,
+    max_windows: int | None = None,
+    raw_payload: bytes | None = None,
+) -> AuthenticatedWalkForwardPlan:
+    """Verify the signed source before deriving any walk-forward windows."""
+    try:
+        verify_source_dataset_manifest(
+            source_manifest,
+            dataset=dataset,
+            trusted_public_keys=trusted_public_keys,
+            raw_payload=raw_payload,
+        )
+        plan = build_walk_forward_plan(
+            dataset,
+            train_bars=train_bars,
+            validation_bars=validation_bars,
+            step_bars=step_bars,
+            purge_bars=purge_bars,
+            embargo_bars=embargo_bars,
+            max_windows=max_windows,
+        )
+        validate_walk_forward_plan(plan)
+    except (SourceManifestError, SplitError, TypeError, ValueError) as exc:
+        raise AuthenticatedWalkForwardError(
+            f"No se pudo construir un plan con procedencia autenticada: {exc}"
+        ) from exc
+    return AuthenticatedWalkForwardPlan(
+        plan=plan,
+        source_dataset=dataset,
+        source_manifest=source_manifest,
+        binding_sha256=_binding_sha256(plan, dataset, source_manifest),
+    )
+
+
+def validate_authenticated_walk_forward_plan(
+    authenticated_plan: AuthenticatedWalkForwardPlan,
+    *,
+    trusted_public_keys: Mapping[str, Ed25519PublicKey],
+    raw_payload: bytes | None = None,
+) -> None:
+    """Reverify the signature and prove that plan indices map to signed source bars.
+
+    If the manifest declares a raw payload hash, raw_payload is mandatory on
+    every verification. No in-memory 'verified' flag is treated as trust.
+    """
+    if not isinstance(authenticated_plan, AuthenticatedWalkForwardPlan):
+        raise AuthenticatedWalkForwardError("Se requiere AuthenticatedWalkForwardPlan.")
+    try:
+        verify_source_dataset_manifest(
+            authenticated_plan.source_manifest,
+            dataset=authenticated_plan.source_dataset,
+            trusted_public_keys=trusted_public_keys,
+            raw_payload=raw_payload,
+        )
+        validate_walk_forward_plan(authenticated_plan.plan)
+    except (SourceManifestError, SplitError, TypeError, ValueError) as exc:
+        raise AuthenticatedWalkForwardError(
+            f"La procedencia o el plan no superan la verificación: {exc}"
+        ) from exc
+
+    plan = authenticated_plan.plan
+    dataset = authenticated_plan.source_dataset
+    if (
+        plan.source_dataset_sha256 != dataset.manifest.content_sha256
+        or plan.source_bar_count != len(dataset.bars)
+        or plan.source_bar_open_times != tuple(bar.open_time for bar in dataset.bars)
+        or plan.source_bar_sha256 != tuple(ohlcv_bar_sha256(bar) for bar in dataset.bars)
+    ):
+        raise AuthenticatedWalkForwardError(
+            "El plan no corresponde exactamente al dataset autenticado."
+        )
+    expected_binding = _binding_sha256(
+        plan, dataset, authenticated_plan.source_manifest
+    )
+    if authenticated_plan.binding_sha256 != expected_binding:
+        raise AuthenticatedWalkForwardError(
+            "La vinculación criptográfica entre manifiesto, dataset y plan fue alterada."
+        )
