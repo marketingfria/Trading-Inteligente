@@ -113,7 +113,7 @@ class BinanceAveragePriceService:
             raise BinanceAveragePriceSourceError("Precio promedio debe ser finito y positivo.")
 
         received = self._utc(self._clock())
-        source_time = datetime.fromtimestamp(raw_close_time / 1000, tz=timezone.utc)
+        source_time = datetime.fromtimestamp(raw_close_time // 1000, tz=timezone.utc) + timedelta(milliseconds=raw_close_time % 1000)
         age = received - source_time
         if age < -self._future_tolerance or age > self._max_age:
             raise BinanceAveragePriceStale(
