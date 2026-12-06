@@ -2,17 +2,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 import hashlib
 import json
 
-from .backtest import BacktestError, CostModel, Fill, SimulationLedger
+from .backtest import BacktestError, CostModel, Fill, FillSide, SimulationLedger
 from .ohlcv import ValidatedDataset
 
 
 @dataclass(frozen=True, slots=True)
 class EquityPoint:
-    timestamp: object
+    timestamp: datetime
     cash: Decimal
     position_quantity: Decimal
     mark_price: Decimal
@@ -71,18 +72,32 @@ def build_backtest_result(
     if tuple(sorted(ordered_fills, key=lambda item: item.execution_time)) != ordered_fills:
         raise BacktestError("Los fills deben estar ordenados cronológicamente.")
 
-    bars_by_open = {bar.open_time: bar for bar in dataset.bars}
+    bars_by_open = {bar.open_time: (index, bar) for index, bar in enumerate(dataset.bars)}
     fills_by_open: dict[object, list[Fill]] = {}
     for fill in ordered_fills:
         if fill.symbol != dataset.manifest.symbol:
             raise BacktestError("El fill pertenece a otro símbolo.")
         if fill.execution_time not in bars_by_open:
             raise BacktestError("El fill no coincide con la apertura de una barra del dataset.")
-        bar = bars_by_open[fill.execution_time]
-        if fill.execution_time <= fill.signal_time or fill.execution_time != bar.open_time:
-            raise BacktestError("El fill debe ejecutarse después de su señal y al open de una barra.")
+        bar_index, bar = bars_by_open[fill.execution_time]
+        if bar_index == 0:
+            raise BacktestError("No existe una barra previa que justifique la señal.")
+        signal_bar = dataset.bars[bar_index - 1]
+        if fill.signal_time != signal_bar.close_time or fill.execution_time <= fill.signal_time:
+            raise BacktestError("La señal debe corresponder al cierre de la barra inmediatamente anterior.")
+        if fill.reference_price != bar.open:
+            raise BacktestError("El precio de referencia del fill no coincide con el open.")
+        if fill.side not in (FillSide.BUY, FillSide.SELL):
+            raise BacktestError("Lado de fill no válido.")
+        if fill.quantity <= 0 or fill.price <= 0 or fill.notional != fill.quantity * fill.price:
+            raise BacktestError("Cantidad, precio o nominal del fill inválidos.")
         if fill.spread_bps != costs.spread_bps or fill.slippage_bps != costs.slippage_bps:
             raise BacktestError("Los costes del fill no coinciden con el modelo declarado.")
+        adverse_bps = costs.spread_bps / Decimal("2") + costs.slippage_bps
+        direction = Decimal("1") if fill.side is FillSide.BUY else Decimal("-1")
+        expected_price = bar.open * (Decimal("1") + direction * adverse_bps / Decimal("10000"))
+        if fill.price != expected_price:
+            raise BacktestError("El precio del fill no coincide con spread y slippage declarados.")
         if fill.fee != fill.notional * costs.fee_bps_per_side / Decimal("10000"):
             raise BacktestError("La comisión del fill no coincide con el modelo declarado.")
         fills_by_open.setdefault(fill.execution_time, []).append(fill)
