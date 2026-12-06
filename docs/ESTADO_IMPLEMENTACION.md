@@ -1,6 +1,6 @@
 # Estado de implementación — Trading Inteligente
 
-**Actualizado:** 5 de diciembre de 2026  
+**Actualizado:** 6 de diciembre de 2026  
 **Rama:** feature/market-data-health-monitoring (PR #1; pendiente de integración en main)  
 **Plataforma objetivo inicial:** Android + backend Python  
 **Modo permitido en esta fase:** PAPER (simulación), sin dinero real.
@@ -24,6 +24,9 @@ El repositorio contiene una base inicial de backend y motor Python. La API ofrec
 | Registro de posiciones paper | Servicio interno inicial | Apertura/cierre transaccional, idempotencia y auditoría; sin endpoints públicos, sin órdenes ni integración con el motor. |
 | Órdenes paper | Intenciones internas iniciales | Registra MARKET/LIMIT como `AWAITING_PRICE` y permite cancelación local; no evalúa riesgo, no reserva exposición ni ejecuta/fill. |
 | Android | Pendiente | No se ha creado el proyecto móvil. |
+
+| Proveedores de referencia PERCENT_PRICE | Implementados de forma aislada | Referencia Binance, promedio exacto, última operación y VWAP exacto; todavía sin integración en evaluación ni aprobación. |
+| Selector de referencia PERCENT_PRICE | Implementado; CI pendiente | Aplica precedencia de referencia primaria, promedio exacto, VWAP exacto por ventana y última operación cuando avgPriceMins=0. Fail-closed ante fuentes inválidas. |
 
 ## Endpoints disponibles
 
@@ -561,3 +564,27 @@ Antes de habilitar esos filtros deben ampliarse conjuntamente el modelo versiona
 **Verificación CI:** GitHub Actions [run #321](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47598294731) terminó **success** para el commit indicado. El job completó instalación, migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL.
 
 **Límite funcional:** se captura y conserva la regla, pero todavía no se evalúan límites dinámicos en órdenes. El proveedor `/api/v3/avgPrice` existente no resuelve por sí solo `avgPriceMins=0`, ni demuestra que se haya identificado el precio de referencia alternativo que Binance pueda usar. No se ha habilitado aprobación, reserva adicional, matching, fills ni ejecución. El sistema sigue siendo paper-only.
+
+
+## Entrega 17B-7 — selector de referencia PERCENT_PRICE
+
+### Componentes añadidos
+
+- `backend/app/services/percent_price_reference_selector.py`: selector aislado e inyectable.
+- `backend/tests/test_percent_price_reference_selector.py`: pruebas de precedencia, ventanas exactas, fallback y fail-closed.
+
+### Precedencia aplicada
+
+1. Si Binance devuelve `referencePrice` no nulo, usarlo y conservar metadata de cálculo.
+2. Si no existe referencia y `avgPriceMins=0`, usar la última operación pública verificada.
+3. Si no existe referencia y `avgPriceMins>0`, usar `/api/v3/avgPrice` solo cuando `mins` coincide exactamente.
+4. Si el intervalo del promedio no coincide, calcular VWAP con operaciones agregadas dentro de la ventana exacta.
+5. Si una fuente primaria no puede verificarse o ningún fallback acredita la ventana requerida, fallar cerrado.
+
+El selector no aprueba reglas, no evalúa órdenes, no crea fills ni se conecta al motor. La captura de reglas continúa en estado pendiente de aprobación para `PERCENT_PRICE`.
+
+### Verificación
+
+- CI #329: éxito para la corrección del proveedor VWAP, SHA `b9eb1b28d2f4a953cf3f27165bc1dc62fb2fe811`.
+- CI #331: pendiente para el selector y sus pruebas, SHA `d5180f43c9c3229e34fb660b5e2f49fea0738223`.
+- No considerar la entrega 17B-7 validada hasta que CI #331 termine correctamente en SQLite y PostgreSQL.
