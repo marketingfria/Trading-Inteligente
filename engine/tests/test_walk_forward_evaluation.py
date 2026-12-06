@@ -123,3 +123,38 @@ def test_walk_forward_report_rejects_missing_or_mismatched_results():
             [results[1], results[0], *results[2:]],
             periods_per_year=365,
         )
+
+def test_evaluation_hash_includes_metric_annualization_conventions():
+    plan = make_plan()
+    results = make_results(plan)
+    first = evaluate_walk_forward_results(
+        plan,
+        results,
+        periods_per_year=365,
+        minimum_observations=2,
+        minimum_ratio_observations=2,
+    )
+    second = evaluate_walk_forward_results(
+        plan,
+        results,
+        periods_per_year=525600,
+        minimum_observations=2,
+        minimum_ratio_observations=2,
+    )
+    assert first.evaluation_sha256 != second.evaluation_sha256
+
+
+def test_walk_forward_report_rejects_inconsistent_total_return():
+    from dataclasses import replace
+
+    plan = make_plan()
+    results = make_results(plan)
+    results[0] = replace(results[0], total_return=Decimal("0.25"))
+    with pytest.raises(WalkForwardEvaluationError, match="no coincide"):
+        evaluate_walk_forward_results(
+            plan,
+            results,
+            periods_per_year=365,
+            minimum_observations=2,
+            minimum_ratio_observations=2,
+        )
