@@ -651,3 +651,13 @@ El selector no aprueba reglas, no evalúa órdenes, no crea fills ni se conecta 
 **CI validado:** [run #47634879638](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47634879638), commit `127772d4236b6f47a91930b3ccb54a5514e33bcf`: SQLite y PostgreSQL migrations correctas; **322 pruebas aprobadas**, 1 warning.
 
 **Límites de seguridad:** una reserva de efectivo aceptada no es una orden ejecutada ni un fill. No se crean posiciones, operaciones ni asientos de ledger. El PR sigue sin merge; la integración requiere una fase posterior de revisión y validación antes de cualquier autorización de simulación.
+
+## Actualización — consistencia concurrente de reservas y reglas (6 de diciembre de 2026)
+
+- Se añadió una prueba de concurrencia de aprobación de reglas: dos aprobaciones simultáneas para el mismo mercado dejan exactamente una regla `APPROVED`. CI #377: **success**.
+- Se añadió una prueba de concurrencia de reservas para la misma orden: solo una solicitud crea la reserva activa; la otra obtiene conflicto. CI #376: **success**.
+- Se añadió una prueba de cancelación tras aceptar PERCENT_PRICE: la reserva cambia a `RELEASED`, se registra `resolved_at`, el efectivo reservado vuelve a cero y la evidencia dinámica aceptada permanece inmutable. Commit `e8610e1`; CI #378: **success**. Se validaron migraciones SQLite, PostgreSQL 16 y suite completa contra PostgreSQL.
+- Se añadió una prueba TOCTOU para sustitución de regla: si la regla aprobada se reemplaza mientras se consulta la referencia de precio, la reserva falla cerrado; la anterior queda `RETIRED`, la nueva `APPROVED` y no se inserta ninguna reserva. Commit `a39e2f9`; CI #379: **success**. Migraciones SQLite y PostgreSQL 16 y suite completa contra PostgreSQL: correctas.
+- Las pruebas de CI validan el comportamiento en la base de datos de integración; no implican habilitación del motor ni ejecución de órdenes.
+- **Estado de seguridad sin cambios:** paper-only; sin matching, fills, posiciones nuevas, operaciones reales, credenciales privadas ni endpoints autenticados. PR #1 permanece abierto y en borrador, sin merge.
+
