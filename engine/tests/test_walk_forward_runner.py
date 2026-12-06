@@ -6,9 +6,11 @@ import pytest
 
 from trading_engine.backtest import BacktestError, CostModel, MarketSignal, SignalAction
 from trading_engine.validation import build_walk_forward_plan
+from trading_engine.ohlcv import validate_ohlcv_dataset
 from trading_engine.walk_forward_runner import run_walk_forward_backtest
 
 from test_validation import make_dataset
+from test_backtest import CAPTURED, START, bar
 
 
 COSTS = CostModel(
@@ -322,3 +324,32 @@ def test_runner_rejects_non_utc_excluded_timestamps():
             minimum_observations=2, minimum_closed_trades=1,
             minimum_ratio_observations=2,
         )
+
+
+
+def test_runner_accepts_aligned_source_dataset_with_declared_gaps():
+    bars = [bar(index) for index in range(40) if index not in {10, 12}]
+    dataset = validate_ohlcv_dataset(
+        bars,
+        requested_start=START,
+        requested_end=START + timedelta(minutes=41),
+        captured_at=CAPTURED,
+        allow_gaps=True,
+    )
+    plan = build_walk_forward_plan(
+        dataset,
+        train_bars=10,
+        validation_bars=4,
+        step_bars=4,
+        purge_bars=1,
+        embargo_bars=2,
+    )
+
+    run = run_walk_forward_backtest(
+        plan, lambda: AlternatingStrategy([]),
+        starting_cash=Decimal("1000"), costs=COSTS,
+        periods_per_year=525600, minimum_windows=3,
+        minimum_observations=2, minimum_closed_trades=1,
+        minimum_ratio_observations=2,
+    )
+    assert len(run.windows) == len(plan.windows)
