@@ -103,7 +103,7 @@ def reservation_context():
         source_reference="https://example.invalid/market-rule-fixture",
         captured_at=now, tick_size=Decimal("0.01"), step_size=Decimal("0.001"),
         min_quantity=Decimal("0.001"), max_quantity=Decimal("100"),
-        min_notional=Decimal("5"),
+        min_notional=Decimal("5"), validation_status="VALIDATED",
     )
     approved_rule = rule_service.approve(
         rule_draft.id, approved_by="reservation-test-operator",
