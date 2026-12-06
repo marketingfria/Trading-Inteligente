@@ -46,6 +46,9 @@ class IdempotencyConflictError(Exception):
 class PortfolioReservationInvariantError(Exception):
     pass
 
+class PortfolioLedgerInvariantError(Exception):
+    pass
+
 
 class PortfolioService:
     """Transactional virtual portfolio ledger and active cash reservations."""
@@ -120,6 +123,8 @@ class PortfolioService:
                         raise IdempotencyConflictError
                     return self._response_from_session(session, portfolio)
 
+                self._validate_ledger_invariants(session, portfolio)
+
                 current_balance = session.scalar(
                     select(func.coalesce(func.sum(LedgerEntryModel.amount), 0)).where(
                         LedgerEntryModel.portfolio_id == portfolio.id
@@ -147,6 +152,57 @@ class PortfolioService:
             # A concurrent request may have claimed the same idempotency key.
             raise IdempotencyConflictError from exc
         return self.get()
+
+    def _validate_ledger_invariants(
+        self, session: Session, portfolio: PortfolioModel
+    ) -> None:
+        entries = session.scalars(
+            select(LedgerEntryModel)
+            .where(LedgerEntryModel.portfolio_id == portfolio.id)
+            .order_by(LedgerEntryModel.created_at, LedgerEntryModel.id)
+        ).all()
+        initial_entries = [
+            entry for entry in entries if entry.entry_type == "INITIAL_DEPOSIT"
+        ]
+        if len(initial_entries) != 1 or initial_entries[0].amount != portfolio.initial_balance:
+            raise PortfolioLedgerInvariantError(
+                "El asiento inicial no coincide con la cartera."
+            )
+
+        running_balance = Decimal("0")
+        for entry in entries:
+            if entry.currency != portfolio.currency:
+                raise PortfolioLedgerInvariantError(
+                    "El libro contiene una moneda incompatible."
+                )
+            if entry.entry_type in {"INITIAL_DEPOSIT", "DEPOSIT"}:
+                valid_sign = entry.amount > 0
+            elif entry.entry_type == "WITHDRAWAL":
+                valid_sign = entry.amount < 0
+            else:
+                valid_sign = False
+            if not valid_sign:
+                raise PortfolioLedgerInvariantError(
+                    "El libro contiene un asiento de tipo o signo inválido."
+                )
+            running_balance += entry.amount
+            if running_balance < 0:
+                raise PortfolioLedgerInvariantError(
+                    "El libro registra saldo negativo."
+                )
+
+        ledger_cash = Decimal(str(
+            session.scalar(
+                select(func.coalesce(func.sum(LedgerEntryModel.amount), 0)).where(
+                    LedgerEntryModel.portfolio_id == portfolio.id
+                )
+            ) or 0
+        ))
+        reserved_cash = self._active_reserved_cash(session, portfolio)
+        if running_balance != ledger_cash or reserved_cash < 0 or reserved_cash > ledger_cash:
+            raise PortfolioLedgerInvariantError(
+                "El saldo contable y las reservas activas no concuerdan."
+            )
 
     def _active_reserved_cash(
         self, session: Session, portfolio: PortfolioModel
