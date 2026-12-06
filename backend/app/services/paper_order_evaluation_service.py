@@ -176,6 +176,28 @@ class PaperOrderEvaluationService:
                     or current_rule.percent_price_multiplier_down != rule_snapshot.percent_price_multiplier_down
                     or current_rule.percent_price_avg_price_mins != rule_snapshot.percent_price_avg_price_mins
                 )
+            else:
+                # A rule may become APPROVED after the detached pre-read. Recheck
+                # by market under lock so a newly introduced dynamic filter is
+                # visible in the audit and cannot be mistaken for "no filter".
+                current_rule = session.scalar(
+                    select(PaperTradingRuleModel)
+                    .where(
+                        PaperTradingRuleModel.symbol == order.symbol,
+                        PaperTradingRuleModel.quote_currency == "USDT",
+                        PaperTradingRuleModel.status == "APPROVED",
+                    )
+                    .with_for_update()
+                )
+                if current_rule is not None:
+                    rule_changed = True
+                    has_percent_filter = (
+                        current_rule.percent_price_multiplier_up is not None
+                        and current_rule.percent_price_multiplier_down is not None
+                        and current_rule.percent_price_avg_price_mins is not None
+                    )
+                    if has_percent_filter:
+                        percent_error = "RULE_CHANGED_DURING_EVALUATION"
 
             quote = None
             if order.status == "CANCELLED":
