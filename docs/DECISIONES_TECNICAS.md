@@ -257,3 +257,30 @@ manifiestos y timestamps UTC. La implementación no hace que el sistema completo
 sea autenticado extremo a extremo: el backend todavía debe cargar el registro
 de confianza desde configuración operativa y exigir el runner autenticado en
 cada flujo que requiera procedencia.
+
+
+## 16. Verificación de procedencia mediante almacén de claves confiables
+
+La ruta recomendada para backtests que exigen procedencia autenticada es
+`build_authenticated_walk_forward_plan_from_store()` junto con
+`run_authenticated_walk_forward_backtest_from_store()`. Ambas consultan
+`load_active_public_keys()` en el almacén configurado; el runner vuelve a
+cargar las claves en cada ejecución, verifica la firma y el vínculo con el
+dataset, y solo entonces consume el recibo anti-replay. El llamador no entrega
+un mapa arbitrario de claves a esta ruta.
+
+La ruta anterior que recibe `trusted_public_keys` explícitamente se conserva
+para pruebas y compatibilidad de investigación controlada; no debe utilizarse
+como frontera de confianza de un servicio de producción. La ruta basada en
+almacén aún requiere que el proceso configure el archivo SQLite persistente
+con permisos restrictivos y que todos los procesos relevantes compartan la
+misma ubicación. SQLite local no constituye un servicio multi-host. Para
+despliegue distribuido debe implementarse el mismo contrato contra una base
+transaccional compartida o servicio de gestión de claves.
+
+La revocación se aplica a verificaciones futuras: el runner consulta el estado
+actual del almacén y rechaza claves revocadas antes de consumir el manifiesto.
+El almacén contiene solo claves públicas; las claves privadas de firma deben
+permanecer fuera del repositorio, en un gestor de secretos/KMS/HSM. Esta mejora
+no añade un endpoint de ingestión, no prueba la veracidad de datos de Binance y
+no constituye autenticación extremo a extremo.
