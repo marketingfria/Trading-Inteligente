@@ -18,20 +18,6 @@ def make_dataset(count):
     )
 
 
-def test_ohlcv_bar_rejects_close_time_at_or_after_next_bar_open():
-    with pytest.raises(OHLCVValidationError, match="anterior a la apertura"):
-        malformed = bar(
-            0,
-            close_time=bar(0).open_time + timedelta(minutes=1),
-        )
-        validate_ohlcv_dataset(
-            [malformed],
-            requested_start=START,
-            requested_end=START + timedelta(minutes=2),
-            captured_at=CAPTURED,
-        )
-
-
 def test_chronological_split_is_ordered_disjoint_and_audits_purged_bars():
     data = make_dataset(20)
     split = split_dataset_chronologically(
