@@ -1,13 +1,13 @@
 """Persist Binance PERCENT_PRICE parameters without authorizing their use.
 
-Revision ID: 0015_percent_price_rule_parameters
+Revision ID: 0015_pct_price_rule_params
 Revises: 0014_rule_validation_state
 """
 from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0015_percent_price_rule_parameters"
+revision = "0015_pct_price_rule_params"
 down_revision = "0014_rule_validation_state"
 branch_labels = None
 depends_on = None
