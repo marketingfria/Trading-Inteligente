@@ -25,10 +25,7 @@ from app.services.paper_trading_rule_validator import (
     PaperTradingRuleValidator,
     TradingRuleValidationError,
 )
-from app.services.percent_price_reference_selector import (
-    PercentPriceReferenceSelector,
-    PercentPriceReferenceSelectionError,
-)
+from app.services.percent_price_reference_selector import PercentPriceReferenceSelector
 from app.services.percent_price_evaluator import PercentPriceEvaluator
 
 
@@ -94,6 +91,7 @@ class PaperCashReservationSnapshot:
     min_notional: Decimal
     created_at: datetime
     resolved_at: datetime | None
+    percent_price_evidence: dict | None
 
 
 class PaperCashReservationService:
@@ -404,6 +402,7 @@ class PaperCashReservationService:
             min_notional=reservation.min_notional,
             created_at=reservation.created_at,
             resolved_at=reservation.resolved_at,
+            percent_price_evidence=reservation.percent_price_evidence,
         )
 
 
