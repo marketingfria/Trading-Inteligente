@@ -44,6 +44,11 @@ class CashReservationOrderStateError(Exception):
 class CashReservationInsufficientCashError(Exception):
     pass
 
+class CashReservationLedgerInvariantError(Exception):
+    """Raised when the virtual ledger cannot safely back a new reservation."""
+
+    pass
+
 
 class CashReservationIdempotencyConflictError(Exception):
     pass
@@ -326,6 +331,10 @@ class PaperCashReservationService:
                 reserved_cash = self._portfolio_service._active_reserved_cash(
                     session, portfolio
                 )
+                self._validate_ledger_for_new_reservation(
+                    session, portfolio, ledger_cash=ledger_cash,
+                    reserved_cash=reserved_cash,
+                )
                 available_cash = ledger_cash - reserved_cash
                 if estimate.required_cash > available_cash:
                     raise CashReservationInsufficientCashError(
@@ -364,6 +373,56 @@ class PaperCashReservationService:
             raise CashReservationIdempotencyConflictError(
                 "Conflicto de unicidad al reservar efectivo; consulta el estado y reintenta."
             ) from exc
+
+    @staticmethod
+    def _validate_ledger_for_new_reservation(
+        session: Session,
+        portfolio: PortfolioModel,
+        *,
+        ledger_cash: Decimal,
+        reserved_cash: Decimal,
+    ) -> None:
+        entries = session.scalars(
+            select(LedgerEntryModel)
+            .where(LedgerEntryModel.portfolio_id == portfolio.id)
+            .order_by(LedgerEntryModel.created_at, LedgerEntryModel.id)
+        ).all()
+        initial_entries = [
+            entry for entry in entries if entry.entry_type == "INITIAL_DEPOSIT"
+        ]
+        if len(initial_entries) != 1 or initial_entries[0].amount != portfolio.initial_balance:
+            raise CashReservationLedgerInvariantError(
+                "El asiento inicial no coincide con la cartera; se bloquea la nueva reserva."
+            )
+
+        running_balance = Decimal("0")
+        for entry in entries:
+            if entry.currency != portfolio.currency:
+                raise CashReservationLedgerInvariantError(
+                    "El libro contiene una moneda incompatible; se bloquea la nueva reserva."
+                )
+            if entry.entry_type in {"INITIAL_DEPOSIT", "DEPOSIT"}:
+                valid_sign = entry.amount > 0
+            elif entry.entry_type == "WITHDRAWAL":
+                valid_sign = entry.amount < 0
+            else:
+                valid_sign = False
+            if not valid_sign:
+                raise CashReservationLedgerInvariantError(
+                    "El libro contiene un asiento de tipo o signo inválido; "
+                    "se bloquea la nueva reserva."
+                )
+            running_balance += entry.amount
+            if running_balance < 0:
+                raise CashReservationLedgerInvariantError(
+                    "El libro registra saldo negativo; se bloquea la nueva reserva."
+                )
+
+        if running_balance != ledger_cash or reserved_cash < 0 or reserved_cash > ledger_cash:
+            raise CashReservationLedgerInvariantError(
+                "El saldo contable y las reservas activas no concuerdan; "
+                "se bloquea la nueva reserva."
+            )
 
     @staticmethod
     def _utc(value: datetime) -> datetime:
