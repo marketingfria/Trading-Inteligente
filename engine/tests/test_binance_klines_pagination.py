@@ -46,6 +46,16 @@ def test_cursor_stops_at_exclusive_requested_end():
     ) is None
 
 
+def test_rejects_start_cursor_not_aligned_to_interval():
+    with pytest.raises(BinanceKlinePaginationError, match="cursor.*alineado"):
+        build_binance_klines_params(
+            symbol="BTCUSDT",
+            interval="1m",
+            cursor=START + timedelta(seconds=30),
+            requested_end=START + timedelta(minutes=5),
+        )
+
+
 def test_rejects_last_open_time_not_aligned_to_interval():
     with pytest.raises(BinanceKlinePaginationError, match="alineado"):
         next_binance_klines_cursor(
@@ -71,6 +81,7 @@ def test_rejects_last_open_time_at_or_after_exclusive_end():
         {"symbol": "BTCUSDT", "interval": "unsupported"},
         {"symbol": "BTCUSDT", "interval": "1m", "limit": 1001},
         {"symbol": "BTCUSDT", "interval": "1m", "limit": 0},
+        {"symbol": "ABC", "interval": "1m"},
     ],
 )
 def test_rejects_invalid_symbol_interval_or_page_limit(kwargs):
