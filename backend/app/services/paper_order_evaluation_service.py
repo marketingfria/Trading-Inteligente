@@ -300,7 +300,7 @@ class PaperOrderEvaluationService:
                 "limit_price": str(order.limit_price) if order.limit_price is not None else None,
                 "percent_price": {
                     "applicable": has_percent_filter and order.order_type == "LIMIT",
-                    "rule_version": rule_snapshot.version if rule_snapshot else None,
+                    "rule_version": rule_snapshot.version if rule_snapshot else (current_rule.version if current_rule else None),
                     "source": percent_reference.source if percent_reference else None,
                     "interval_minutes": percent_reference.interval_minutes if percent_reference else None,
                     "reference_price": str(percent_reference.price) if percent_reference else None,
