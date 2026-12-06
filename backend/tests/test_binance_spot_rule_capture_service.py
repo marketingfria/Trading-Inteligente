@@ -114,8 +114,13 @@ def test_capture_rejects_missing_duplicate_invalid_or_overprecision_filters(filt
         service.capture_symbol("BTCUSDT")
 
 
-def test_capture_rejects_unknown_or_unmodelled_price_filter():
-    for filter_type in ("FUTURE_FILTER", "PERCENT_PRICE", "PERCENT_PRICE_BY_SIDE"):
+def test_capture_rejects_unknown_or_unmodelled_price_or_position_filter():
+    # These filters can constrain a plain Spot LIMIT BUY. Until the paper
+    # validator models them, capture must fail closed rather than discard them.
+    for filter_type in (
+        "FUTURE_FILTER", "PERCENT_PRICE", "PERCENT_PRICE_BY_SIDE",
+        "MAX_POSITION", "MAX_NUM_ORDERS",
+    ):
         payload = _payload()
         payload["symbols"][0]["filters"].append({"filterType": filter_type})
         service, _ = _service(payload)
