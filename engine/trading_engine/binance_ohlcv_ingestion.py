@@ -94,6 +94,8 @@ def ingest_binance_spot_klines(
         raise BinanceOHLCVIngestionError("Se requiere el payload bruto como bytes no vacío.")
     if len(raw_payload) > MAX_RAW_PAYLOAD_BYTES:
         raise BinanceOHLCVIngestionError("El payload supera el tamaño máximo permitido.")
+    if not isinstance(captured_at, datetime) or captured_at.tzinfo is None or captured_at.utcoffset() != timedelta(0):
+        raise BinanceOHLCVIngestionError("captured_at debe estar expresado en UTC.")
     if not isinstance(symbol, str) or not symbol or symbol != symbol.upper():
         raise BinanceOHLCVIngestionError("symbol debe estar normalizado en mayúsculas.")
     if not isinstance(interval, str) or not interval:
