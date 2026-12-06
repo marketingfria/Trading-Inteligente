@@ -1,7 +1,7 @@
 """Evaluación agregada y auditable de resultados walk-forward offline."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from decimal import Decimal, localcontext
 import hashlib
 import json
@@ -72,6 +72,16 @@ def _population_stddev(values: Sequence[Decimal]) -> Decimal:
     mean = sum(values, _ZERO) / Decimal(len(values))
     variance = sum(((value - mean) ** 2 for value in values), _ZERO) / Decimal(len(values))
     return variance.sqrt()
+
+
+def _metrics_identity(metrics: PerformanceMetrics) -> dict[str, object]:
+    return {
+        field.name: (
+            str(value) if isinstance(value, Decimal) else value
+        )
+        for field in fields(metrics)
+        for value in (getattr(metrics, field.name),)
+    }
 
 
 def evaluate_walk_forward_results(
@@ -196,26 +206,7 @@ def evaluate_walk_forward_results(
                     "return": str(item.total_return),
                     "max_drawdown": str(item.max_drawdown),
                     "closed_trades": item.closed_trades,
-                    "observation_count": item.metrics.observation_count,
-                    "sharpe_ratio": (
-                        str(item.metrics.sharpe_ratio)
-                        if item.metrics.sharpe_ratio is not None else None
-                    ),
-                    "sharpe_status": item.metrics.sharpe_status,
-                    "sortino_ratio": (
-                        str(item.metrics.sortino_ratio)
-                        if item.metrics.sortino_ratio is not None else None
-                    ),
-                    "sortino_status": item.metrics.sortino_status,
-                    "profit_factor": (
-                        str(item.metrics.profit_factor)
-                        if item.metrics.profit_factor is not None else None
-                    ),
-                    "profit_factor_status": item.metrics.profit_factor_status,
-                    "win_rate": str(item.metrics.win_rate) if item.metrics.win_rate is not None else None,
-                    "winning_trades": item.metrics.winning_trades,
-                    "losing_trades": item.metrics.losing_trades,
-                    "breakeven_trades": item.metrics.breakeven_trades,
+                    "metrics": _metrics_identity(item.metrics),
                 }
                 for item in evaluated
             ],
