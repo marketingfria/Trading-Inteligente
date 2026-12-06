@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import timedelta
+from decimal import Decimal
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -10,6 +11,7 @@ from trading_engine.authenticated_walk_forward import (
     validate_authenticated_walk_forward_plan,
 )
 from trading_engine.source_manifest import sign_source_dataset_manifest
+from trading_engine.backtest import MarketSignal, SignalAction
 
 from test_validation import make_dataset
 

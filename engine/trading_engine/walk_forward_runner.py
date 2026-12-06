@@ -159,3 +159,44 @@ def run_walk_forward_backtest(
         windows=tuple(runs),
         evaluation=evaluation,
     )
+
+def run_authenticated_walk_forward_backtest(
+    authenticated_plan,
+    strategy_factory: Callable[[], TrainableStrategy],
+    *,
+    trusted_public_keys,
+    starting_cash: Decimal,
+    costs: CostModel,
+    periods_per_year: int,
+    raw_payload: bytes | None = None,
+    **evaluation_options: object,
+) -> WalkForwardBacktestRun:
+    """Reverify signed provenance before fitting or simulating any window.
+
+    Use this entry point when the backtest requires authenticated source data.
+    The ordinary runner remains available for explicitly unverified research.
+    """
+    from .authenticated_walk_forward import (
+        AuthenticatedWalkForwardError,
+        validate_authenticated_walk_forward_plan,
+    )
+
+    try:
+        validate_authenticated_walk_forward_plan(
+            authenticated_plan,
+            trusted_public_keys=trusted_public_keys,
+            raw_payload=raw_payload,
+        )
+    except AuthenticatedWalkForwardError as exc:
+        raise BacktestError(
+            f"Backtest bloqueado: procedencia de origen no autenticada: {exc}"
+        ) from exc
+    return run_walk_forward_backtest(
+        authenticated_plan.plan,
+        strategy_factory,
+        starting_cash=starting_cash,
+        costs=costs,
+        periods_per_year=periods_per_year,
+        **evaluation_options,
+    )
+
