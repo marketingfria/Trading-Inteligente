@@ -113,7 +113,14 @@ class BinanceAveragePriceService:
             raise BinanceAveragePriceSourceError("Precio promedio debe ser finito y positivo.")
 
         received = self._utc(self._clock())
-        source_time = datetime.fromtimestamp(raw_close_time // 1000, tz=timezone.utc) + timedelta(milliseconds=raw_close_time % 1000)
+        try:
+            source_time = datetime.fromtimestamp(
+                raw_close_time // 1000, tz=timezone.utc
+            ) + timedelta(milliseconds=raw_close_time % 1000)
+        except (OverflowError, OSError, ValueError) as exc:
+            raise BinanceAveragePriceSourceError(
+                "Timestamp closeTime fuera del rango de fechas admitido."
+            ) from exc
         age = received - source_time
         if age < -self._future_tolerance or age > self._max_age:
             raise BinanceAveragePriceStale(
