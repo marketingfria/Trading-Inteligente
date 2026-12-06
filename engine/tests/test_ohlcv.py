@@ -52,6 +52,13 @@ def test_valid_dataset_has_stable_manifest_hash():
     assert first.manifest.gaps == ()
 
 
+def test_manifest_hash_changes_when_ohlcv_content_changes():
+    original = validate([bar(0), bar(1)])
+    modified = validate([bar(0), bar(1, volume=Decimal("1.26"))])
+
+    assert original.manifest.content_sha256 != modified.manifest.content_sha256
+
+
 @pytest.mark.parametrize(
     "changes",
     [
