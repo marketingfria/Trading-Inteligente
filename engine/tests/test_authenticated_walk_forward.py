@@ -295,3 +295,16 @@ def test_store_backed_builder_rejects_unknown_key(tmp_path):
             validation_bars=5,
             step_bars=8,
         )
+
+
+def test_replay_store_restricts_database_file_permissions_on_posix(tmp_path):
+    import os
+    import stat
+    from trading_engine.replay_protection import SQLiteReplayProtectionStore
+
+    database = tmp_path / "replay.sqlite3"
+    SQLiteReplayProtectionStore(database)
+
+    assert database.exists()
+    if os.name == "posix":
+        assert stat.S_IMODE(database.stat().st_mode) == 0o600
