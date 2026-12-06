@@ -123,3 +123,15 @@ def test_duplicate_source_event_is_idempotent(market_service):
     with market_service._session_factory() as session:
         from app.db.models import MarketQuoteModel
         assert session.query(MarketQuoteModel).count() == 1
+
+
+
+def test_preserves_exact_millisecond_event_timestamp(market_service):
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    event_ms = 1_796_414_400_123
+    source_at = epoch + timedelta(milliseconds=event_ms)
+    quote = market_service.ingest_binance_ticker(
+        ticker(source_at, E=event_ms), received_at=source_at
+    )
+    assert quote.source_event_at == source_at
+    assert quote.source_event_at.microsecond == 123_000
