@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -248,6 +249,72 @@ def test_runner_rejects_window_index_metadata_tampering():
     altered_plan = replace(plan, windows=(first, *plan.windows[1:]))
 
     with pytest.raises(BacktestError, match="índices de la ventana"):
+        run_walk_forward_backtest(
+            altered_plan, lambda: AlternatingStrategy([]),
+            starting_cash=Decimal("1000"), costs=COSTS,
+            periods_per_year=525600, minimum_windows=3,
+            minimum_observations=2, minimum_closed_trades=1,
+            minimum_ratio_observations=2,
+        )
+
+
+
+def make_plan_with_purge_and_embargo():
+    return build_walk_forward_plan(
+        make_dataset(40),
+        train_bars=10,
+        validation_bars=4,
+        step_bars=4,
+        purge_bars=1,
+        embargo_bars=2,
+    )
+
+
+def test_runner_accepts_valid_plan_with_purge_and_embargo():
+    plan = make_plan_with_purge_and_embargo()
+    run = run_walk_forward_backtest(
+        plan, lambda: AlternatingStrategy([]),
+        starting_cash=Decimal("1000"), costs=COSTS,
+        periods_per_year=525600, minimum_windows=3,
+        minimum_observations=2, minimum_closed_trades=1,
+        minimum_ratio_observations=2,
+    )
+    assert len(run.windows) == len(plan.windows)
+    assert plan.windows[0].excluded_open_times
+    assert len(plan.windows[0].excluded_open_times) == 4
+
+
+def test_runner_rejects_excluded_timestamp_outside_interval_cadence():
+    plan = make_plan_with_purge_and_embargo()
+    first = plan.windows[0]
+    altered_times = (
+        first.excluded_open_times[0] + timedelta(seconds=1),
+        *first.excluded_open_times[1:],
+    )
+    altered_window = replace(first, excluded_open_times=altered_times)
+    altered_plan = replace(plan, windows=(altered_window, *plan.windows[1:]))
+
+    with pytest.raises(BacktestError, match="cadencia UTC"):
+        run_walk_forward_backtest(
+            altered_plan, lambda: AlternatingStrategy([]),
+            starting_cash=Decimal("1000"), costs=COSTS,
+            periods_per_year=525600, minimum_windows=3,
+            minimum_observations=2, minimum_closed_trades=1,
+            minimum_ratio_observations=2,
+        )
+
+
+def test_runner_rejects_non_utc_excluded_timestamps():
+    plan = make_plan_with_purge_and_embargo()
+    first = plan.windows[0]
+    altered_times = (
+        first.excluded_open_times[0].astimezone(timezone(timedelta(hours=1))),
+        *first.excluded_open_times[1:],
+    )
+    altered_window = replace(first, excluded_open_times=altered_times)
+    altered_plan = replace(plan, windows=(altered_window, *plan.windows[1:]))
+
+    with pytest.raises(BacktestError, match="datetime UTC"):
         run_walk_forward_backtest(
             altered_plan, lambda: AlternatingStrategy([]),
             starting_cash=Decimal("1000"), costs=COSTS,
