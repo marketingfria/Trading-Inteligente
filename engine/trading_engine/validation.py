@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from .ohlcv import ValidatedDataset, validate_ohlcv_dataset
@@ -320,10 +320,12 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
         if len(window.excluded_open_times) != 2 * plan.purge_bars + plan.embargo_bars:
             raise SplitError("El registro de barras excluidas no coincide con purge/embargo.")
         if any(
-            not hasattr(value, "tzinfo") or value.tzinfo is None
+            not isinstance(value, datetime)
+            or value.tzinfo is None
+            or value.utcoffset() != timedelta(0)
             for value in window.excluded_open_times
         ):
-            raise SplitError("Las fechas excluidas deben incluir zona horaria.")
+            raise SplitError("Las fechas excluidas deben ser datetime UTC.")
         if any(
             window.excluded_open_times[i] >= window.excluded_open_times[i + 1]
             for i in range(len(window.excluded_open_times) - 1)
@@ -371,11 +373,20 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
         if train.bars[-1].close_time >= validation.bars[0].open_time:
             raise SplitError("Train y validation se solapan o no están separados cronológicamente.")
         excluded = window.excluded_open_times
-        if excluded and not (
-            train.bars[-1].close_time < excluded[0]
-            and excluded[-1] < validation.bars[0].open_time
-        ):
-            raise SplitError("Las barras excluidas no separan train de validation.")
+        interval_step = _interval_delta(train.manifest.interval)
+        expected_open = train.bars[-1].open_time + interval_step
+        for excluded_open in excluded:
+            if excluded_open != expected_open:
+                raise SplitError(
+                    "Las fechas excluidas no siguen la cadencia UTC del intervalo."
+                )
+            expected_open += interval_step
+        if validation.bars[0].open_time != expected_open:
+            raise SplitError(
+                "Train, barras excluidas y validation no forman una secuencia continua."
+            )
+        if train.bars[-1].close_time >= validation.bars[0].open_time:
+            raise SplitError("Train y validation se solapan o no están separados cronológicamente.")
 
         identity = {
             "index": window.index,
