@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.main import app
-from app.db.models import PaperCashReservationModel, PaperCostPolicyModel, PaperOrderModel, PaperTradingRuleModel, PortfolioModel
+from app.db.models import LedgerEntryModel, PaperCashReservationModel, PaperCostPolicyModel, PaperOrderModel, PaperTradingRuleModel, PortfolioModel
 from app.schemas.portfolio import LedgerMovementRequest
 from app.services.portfolio_service import (
     InsufficientBalanceError,
@@ -440,7 +440,5 @@ def test_cash_movements_fail_closed_when_ledger_initial_snapshot_is_corrupt(
         operation(request)
 
     with SessionLocal() as session:
-        entries = session.query(__import__(
-            "app.db.models", fromlist=["LedgerEntryModel"]
-        ).LedgerEntryModel).all()
+        entries = session.query(LedgerEntryModel).all()
         assert len(entries) == 1
