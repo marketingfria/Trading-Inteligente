@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -26,7 +26,7 @@ class Ref:
     price: Decimal = Decimal("100")
     source_timestamp: datetime = NOW
     received_at: datetime = NOW
-    calculation: RefCalculation = RefCalculation()
+    calculation: RefCalculation = field(default_factory=RefCalculation)
 
 
 @dataclass
