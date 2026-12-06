@@ -333,7 +333,12 @@ class PortfolioService:
                     )
 
             reservation_rows = session.execute(
-                select(PaperCashReservationModel, PaperOrderModel, PaperCostPolicyModel)
+                select(
+                    PaperCashReservationModel,
+                    PaperOrderModel,
+                    PaperCostPolicyModel,
+                    PaperTradingRuleModel,
+                )
                 .join(
                     PaperOrderModel,
                     PaperOrderModel.id == PaperCashReservationModel.order_id,
@@ -342,13 +347,17 @@ class PortfolioService:
                     PaperCostPolicyModel,
                     PaperCostPolicyModel.id == PaperCashReservationModel.cost_policy_id,
                 )
+                .outerjoin(
+                    PaperTradingRuleModel,
+                    PaperTradingRuleModel.id == PaperCashReservationModel.trading_rule_id,
+                )
                 .where(
                     PaperCashReservationModel.portfolio_id == portfolio.id,
                     PaperCashReservationModel.status == "ACTIVE",
                 )
             ).all()
             active_reserved_cash = Decimal("0")
-            for reservation, order, policy in reservation_rows:
+            for reservation, order, policy, trading_rule in reservation_rows:
                 active_reserved_cash += reservation.amount
                 if reservation.currency != portfolio.currency:
                     issues.append(
@@ -384,6 +393,29 @@ class PortfolioService:
                         ReconciliationIssue(
                             code="RESERVATION_POLICY_MISMATCH",
                             description=f"La reserva {reservation.id} no conserva una referencia coherente a su política de costes.",
+                        )
+                    )
+                if (
+                    trading_rule is None
+                    or trading_rule.version != reservation.trading_rule_version
+                    or trading_rule.symbol != order.symbol
+                    or trading_rule.quote_currency != reservation.currency
+                    or trading_rule.status not in {"APPROVED", "RETIRED"}
+                    or reservation.tick_size is None
+                    or reservation.step_size is None
+                    or reservation.min_quantity is None
+                    or reservation.max_quantity is None
+                    or reservation.min_notional is None
+                    or reservation.tick_size != trading_rule.tick_size
+                    or reservation.step_size != trading_rule.step_size
+                    or reservation.min_quantity != trading_rule.min_quantity
+                    or reservation.max_quantity != trading_rule.max_quantity
+                    or reservation.min_notional != trading_rule.min_notional
+                ):
+                    issues.append(
+                        ReconciliationIssue(
+                            code="RESERVATION_MARKET_RULE_MISMATCH",
+                            description=f"La reserva {reservation.id} no conserva una referencia coherente a su regla de mercado.",
                         )
                     )
 
