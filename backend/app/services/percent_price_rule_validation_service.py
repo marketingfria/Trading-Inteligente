@@ -103,6 +103,15 @@ class PercentPriceRuleValidationService:
                 )
                 if target is None:
                     raise PercentPriceRuleValidationError("RULE_NOT_FOUND")
+                if target.validation_status == "VALIDATED":
+                    prior = session.scalar(
+                        select(PercentPriceRuleValidationModel).where(
+                            PercentPriceRuleValidationModel.rule_id == target.id,
+                            PercentPriceRuleValidationModel.rule_version == target.version,
+                        )
+                    )
+                    if prior is not None:
+                        return self._payload(prior)
                 if (
                     target.status != "DRAFT"
                     or target.validation_status != "PENDING"
