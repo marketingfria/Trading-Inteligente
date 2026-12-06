@@ -161,13 +161,9 @@ def test_walk_forward_binds_excluded_timestamps_to_source_indices():
         embargo_bars=1,
         max_windows=1,
     )
-    window = plan.windows[0]
-    altered_window = replace(
-        window,
-        excluded_open_times=(window.excluded_open_times[0] + timedelta(seconds=30),)
-        + window.excluded_open_times[1:],
-    )
-    altered = replace(plan, windows=(altered_window,))
+    altered_source_times = list(plan.source_bar_open_times)
+    altered_source_times[10] = altered_source_times[10] + timedelta(seconds=30)
+    altered = replace(plan, source_bar_open_times=tuple(altered_source_times))
 
     with pytest.raises(SplitError, match="no coinciden con sus índices en el dataset de origen"):
         validate_walk_forward_plan(altered)
