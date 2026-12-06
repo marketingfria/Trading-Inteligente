@@ -97,7 +97,7 @@ def _postgresql_guards() -> None:
                AND NEW.min_quantity IS NOT DISTINCT FROM OLD.min_quantity
                AND NEW.max_quantity IS NOT DISTINCT FROM OLD.max_quantity
                AND NEW.min_notional IS NOT DISTINCT FROM OLD.min_notional
-               AND NEW.percent_price_evidence IS NOT DISTINCT FROM OLD.percent_price_evidence
+               AND NEW.percent_price_evidence::text IS NOT DISTINCT FROM OLD.percent_price_evidence::text
                AND NEW.amount IS NOT DISTINCT FROM OLD.amount
                AND NEW.currency IS NOT DISTINCT FROM OLD.currency
                AND NEW.idempotency_key IS NOT DISTINCT FROM OLD.idempotency_key
