@@ -43,3 +43,16 @@
 - Los ratios no son evidencia de rentabilidad futura y no corrigen sesgo de selección, overfitting, gaps, calidad de datos ni realismo del modelo de ejecución.
 - La frecuencia anual debe corresponder al periodo real de las barras. Usar una frecuencia incorrecta distorsiona Sharpe y Sortino.
 - La métrica no se conecta al backend, al ledger de cartera, a reservas, al feed ni a una API de exchange.
+
+
+## Particiones cronológicas implementadas
+
+El módulo `engine/trading_engine/validation.py` genera segmentos train, validation y test en orden temporal, sin barajar barras. Las fracciones train y validation son explícitas; test recibe el resto nominal.
+
+- `purge_bars`: elimina barras al final del segmento anterior a cada frontera.
+- `embargo_bars`: elimina barras al principio del segmento siguiente a cada frontera.
+- Las barras excluidas se devuelven con sus timestamps para auditoría.
+- Cada segmento genera su propio `ValidatedDataset` y SHA-256.
+- Si las fracciones y márgenes dejan un segmento vacío o insuficiente, la función falla de forma explícita.
+
+Esta separación por barras es una protección temporal básica. En estrategias con etiquetas o ventanas de características solapadas, los tamaños de purge/embargo deben derivarse del horizonte real de información; no se deben elegir arbitrariamente. El periodo test debe permanecer fuera de la selección de parámetros.
