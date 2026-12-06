@@ -81,6 +81,9 @@ def create_app(
 ) -> FastAPI:
     trusted_keys_path = _trusted_keys_path(trusted_source_keys_database_path)
     replay_path = _authenticated_replay_path(authenticated_backtest_replay_database_path)
+    if trusted_keys_path is not None and replay_path is not None:
+        if trusted_keys_path.resolve() == replay_path.resolve():
+            raise ValueError("El registro de claves y el registro anti-replay deben usar archivos separados.")
     enabled = _env_enabled() if market_data_enabled is None else market_data_enabled
     symbols = _env_symbols() if market_data_symbols is None else [
         item.strip().upper() for item in market_data_symbols if item.strip()
