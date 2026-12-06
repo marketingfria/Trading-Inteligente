@@ -155,7 +155,7 @@ Antes de diseñar fills deben resolverse, como mínimo, la política aprobada, c
 
 ## 14. Procedencia autenticada de datasets históricos — diseño previo a implementación
 
-**Estado: propuesta técnica; no implementada ni habilitada.** Las huellas SHA-256 del dataset, de cada barra y del plan walk-forward detectan alteraciones respecto de los valores conservados, pero no autentican por sí solas el origen: quien pueda sustituir los datos también podría recalcular las huellas.
+**Estado: base criptográfica implementada y validada en CI; integración operativa y autenticación de datasets todavía no habilitadas.** Las huellas SHA-256 del dataset, de cada barra y del plan walk-forward detectan alteraciones respecto de los valores conservados, pero no autentican por sí solas el origen: quien pueda sustituir los datos también podría recalcular las huellas.
 
 ### 14.1 Modelo de confianza
 
@@ -184,7 +184,15 @@ La implementación inicial usa un formato JSON restringido y versionado: claves 
 - Los planes walk-forward conservarán el identificador y hash del manifiesto verificado además de los fingerprints por barra. No se aceptará como autenticado un dataset que solo tenga hashes locales.
 - La ausencia de manifiesto firmado o de una clave confiable implica estado UNVERIFIED y bloquea cualquier evaluación que exija procedencia autenticada. No se degradará silenciosamente a confianza por SHA-256.
 
-### 14.4 Secuencia de implementación
+### 14.4 Estado real y secuencia pendiente
+
+La primera implementación está en engine/trading_engine/source_manifest.py. Incluye modelo inmutable versionado, serialización determinista con separación de dominio, firma y verificación Ed25519 contra un mapa de claves públicas confiables suministrado por el llamador, comparación exacta con el dataset normalizado y verificación opcional del payload bruto cuando se declara su hash. Las pruebas usan claves efímeras generadas en tests; no hay claves privadas reales en Git.
+
+GitHub Actions run #476 terminó success para el commit 8606ecfb90ff5070b87c957108561d7fa1a190d1: 434 pruebas aprobadas y 1 advertencia. Esto valida el módulo aislado, no su integración ni una cadena de confianza de producción.
+
+Siguen pendientes: almacén confiable de claves fuera del manifiesto, gestión/rotación/revocación de claves en despliegue, registro persistente contra replay de manifest_id/ingestion_id, conexión del manifiesto al ValidatedDataset y al plan walk-forward, y bloqueo explícito de evaluaciones que exijan procedencia autenticada. Hasta completar esos puntos, el motor no debe etiquetar un dataset ni un backtest como autenticado.
+
+### 14.5 Secuencia de implementación
 
 1. Aprobar este contrato y fijar serialización canónica, campos y política de rotación/revocación.
 2. Añadir modelo inmutable de manifiesto y pruebas de canonicalización, firma válida/inválida, clave desconocida, revocación, replay y discrepancia de hash.
