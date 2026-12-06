@@ -495,3 +495,27 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - La carrera de captura idéntica ahora recupera el borrador ganador y tiene prueba determinista de recuperación.
 - La validación CI #297 pasó antes de estos cambios de esquema. Los cambios de migración y aprobación actuales requieren un nuevo CI; no se consideran validados hasta su resultado.
 - Límites: `PERCENT_PRICE`, `PERCENT_PRICE_BY_SIDE`, `MAX_POSITION`, `MAX_NUM_ORDERS` y `NOTIONAL.maxNotional` positivo continúan rechazados. No hay ejecución, fills ni trading real.
+
+## Actualización de estado — 6 de diciembre de 2026
+
+### Entrega 17B-6 — validación explícita de reglas de mercado
+
+- La migración `0014_rule_validation_state` incorpora `validation_status` con estados `PENDING` y `VALIDATED`.
+- La aprobación rechaza reglas que no estén `VALIDATED`; el validador de órdenes también exige ese estado.
+- La captura pública de Binance solo marca `VALIDATED` después de parsear correctamente todos los filtros admitidos. Los filtros desconocidos/no soportados mantienen el bloqueo fail-closed.
+- SQLite usa triggers para validar e impedir cambios del estado; PostgreSQL usa CHECK y trigger de inmutabilidad. Se evitó reconstruir la tabla SQLite para no perder triggers anteriores.
+- El fixture sintético de reservas se marca explícitamente como validado, solo para pruebas.
+
+**CI final de Entrega 17B-6:** GitHub Actions [run #307](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47596102454) terminó **success** para el SHA `1b800903d5b53a9b51248d89df4f28eb8754a7db`. El job `tests`, migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL finalizaron correctamente.
+
+### Próxima entrega — filtros dinámicos Binance Spot
+
+Diseño documentado en [DISENO_FILTROS_DINAMICOS_BINANCE_SPOT.md](DISENO_FILTROS_DINAMICOS_BINANCE_SPOT.md). Estado: **diseño solamente; sin implementación**.
+
+- PERCENT_PRICE y PERCENT_PRICE_BY_SIDE requieren un precio de referencia VWAP con intervalo coincidente y frescura comprobada; no se permite sustituirlo por `lastPrice` ni por un promedio de 24 horas.
+- MAX_POSITION necesita libro de activos base y órdenes BUY abiertas de la cartera virtual.
+- MAX_NUM_ORDERS necesita conteo y reserva de cupo atómicos.
+- NOTIONAL debe conservar y validar también `maxNotional`.
+- Hasta implementar y probar cada filtro, la captura/aprobación debe continuar bloqueada para símbolos que lo contengan.
+
+**Estado de seguridad:** paper solamente. No hay matching, fills, P&L de cierre, trading real, credenciales Binance ni conexión autenticada. El PR #1 permanece abierto, en borrador y sin merge.
