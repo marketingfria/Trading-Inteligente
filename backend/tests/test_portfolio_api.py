@@ -442,3 +442,62 @@ def test_cash_movements_fail_closed_when_ledger_initial_snapshot_is_corrupt(
     with SessionLocal() as session:
         entries = session.query(LedgerEntryModel).all()
         assert len(entries) == 1
+
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "key"),
+    [
+        ("/api/v1/portfolio/deposits", "api-corrupt-ledger-deposit"),
+        ("/api/v1/portfolio/withdrawals", "api-corrupt-ledger-withdraw"),
+    ],
+)
+def test_cash_movement_api_returns_conflict_when_ledger_is_inconsistent(endpoint, key):
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    with SessionLocal.begin() as session:
+        portfolio = session.query(PortfolioModel).one()
+        portfolio.initial_balance = Decimal("1200")
+
+    response = client.post(
+        endpoint,
+        json={"amount": "10", "idempotency_key": key, "description": "API invariant test"},
+    )
+    assert response.status_code == 409
+    assert "inconsistencias" in response.json()["detail"]
+
+    with SessionLocal() as session:
+        assert session.query(LedgerEntryModel).count() == 1
+
+
+def test_get_portfolio_returns_conflict_when_active_reservation_order_is_incompatible():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("100"))
+    with SessionLocal.begin() as session:
+        order = session.query(PaperOrderModel).one()
+        order.status = "CANCELLED"
+
+    response = client.get("/api/v1/portfolio")
+    assert response.status_code == 409
+    assert "reservas incompatibles" in response.json()["detail"]
+
+
+def test_cash_movement_api_returns_conflict_when_active_reservation_is_incompatible():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("100"))
+    with SessionLocal.begin() as session:
+        order = session.query(PaperOrderModel).one()
+        order.status = "CANCELLED"
+
+    response = client.post(
+        "/api/v1/portfolio/withdrawals",
+        json={
+            "amount": "10",
+            "idempotency_key": "api-incompatible-reservation-withdraw",
+            "description": "API reservation invariant test",
+        },
+    )
+    assert response.status_code == 409
+    assert "inconsistencias" in response.json()["detail"]
+
+    with SessionLocal() as session:
+        assert session.query(LedgerEntryModel).count() == 1
