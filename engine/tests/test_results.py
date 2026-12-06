@@ -67,7 +67,7 @@ def test_rejects_fills_with_wrong_symbol_or_execution_before_signal():
     with pytest.raises(BacktestError, match="otro símbolo"):
         build_backtest_result(data, [wrong_symbol], starting_cash=Decimal("1000"), costs=COSTS)
     invalid_time = replace(fill, signal_time=fill.execution_time)
-    with pytest.raises(BacktestError, match="después"):
+    with pytest.raises(BacktestError, match="barra inmediatamente anterior"):
         build_backtest_result(data, [invalid_time], starting_cash=Decimal("1000"), costs=COSTS)
 
 
