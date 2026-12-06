@@ -107,6 +107,12 @@ def test_rejects_mixed_symbols_intervals_or_sources():
         validate([bar(0), bar(1, interval="5m")])
 
 
+def test_rejects_first_timestamp_not_aligned_to_utc_interval_boundary():
+    shifted = START + timedelta(seconds=1)
+    with pytest.raises(OHLCVValidationError, match="límite UTC"):
+        validate([bar(0, open_time=shifted)])
+
+
 def test_rejects_unaligned_timestamp_and_out_of_range_data():
     with pytest.raises(OHLCVValidationError, match="alineado"):
         validate([bar(0), bar(1, open_time=START + timedelta(minutes=1, seconds=1))])
