@@ -35,7 +35,10 @@ from app.services.paper_cash_reservation_service import (
     PaperCashReservationService,
 )
 from app.services.paper_cost_policy_approval_service import PaperCostPolicyApprovalService
-from app.services.paper_order_service import PaperOrderService
+from app.services.paper_order_service import (
+    PaperOrderIdempotencyConflictError,
+    PaperOrderService,
+)
 from app.services.paper_trading_rule_approval_service import PaperTradingRuleApprovalService
 from app.services.portfolio_service import portfolio_service
 
@@ -839,3 +842,62 @@ def test_reservation_fails_closed_when_approval_replaces_rule_during_reference_l
                 PaperCashReservationModel.order_id == str(order_id)
             )
         ) == 0
+
+
+def test_concurrent_cancel_requests_release_reservation_once(reservation_context):
+    _, order_id, _, _, _ = reservation_context
+    reservation = PaperCashReservationService().reserve(
+        order_id, idempotency_key="reserve-before-concurrent-cancel"
+    )
+    start = Barrier(2)
+    request = CancelPaperOrderRequest(idempotency_key="concurrent-cancel-same-key")
+
+    def cancel():
+        start.wait(timeout=10)
+        return PaperOrderService().cancel(order_id, request)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(cancel) for _ in range(2)]
+        responses = [future.result(timeout=20) for future in futures]
+
+    assert {response.decision for response in responses} == {
+        "CANCELLED", "ALREADY_CANCELLED"
+    }
+    with SessionLocal() as session:
+        saved = session.get(PaperCashReservationModel, str(reservation.id))
+        assert saved.status == "RELEASED"
+        assert saved.resolved_at is not None
+        events = session.scalars(
+            select(PaperOrderEventModel).where(
+                PaperOrderEventModel.order_id == str(order_id),
+                PaperOrderEventModel.action == "CANCELLED",
+            )
+        ).all()
+        assert len(events) == 1
+        assert events[0].idempotency_key == "concurrent-cancel-same-key"
+
+    portfolio = portfolio_service.get()
+    assert portfolio.reserved_cash == Decimal("0")
+    assert portfolio.available_balance == Decimal("1000.00000000")
+
+
+def test_cancel_idempotency_key_cannot_cancel_another_order(reservation_context):
+    portfolio_id, first_order_id, symbol, _, _ = reservation_context
+    second_order_id = _add_order(portfolio_id, symbol)
+    request = CancelPaperOrderRequest(idempotency_key="cancel-key-bound-to-first-order")
+    service = PaperOrderService()
+
+    first = service.cancel(first_order_id, request)
+    assert first.decision == "CANCELLED"
+
+    with pytest.raises(PaperOrderIdempotencyConflictError):
+        service.cancel(second_order_id, request)
+
+    with SessionLocal() as session:
+        second_order = session.get(PaperOrderModel, str(second_order_id))
+        assert second_order.status == "AWAITING_PRICE"
+        assert session.scalar(
+            select(func.count()).select_from(PaperOrderEventModel).where(
+                PaperOrderEventModel.idempotency_key == request.idempotency_key
+            )
+        ) == 1
