@@ -26,6 +26,11 @@ class TradingRuleMinimumNotionalError(TradingRuleValidationError):
     pass
 
 
+class TradingRulePercentPriceNotIntegratedError(TradingRuleValidationError):
+    """Dynamic PERCENT_PRICE is not yet part of reservation validation."""
+    pass
+
+
 @dataclass(frozen=True)
 class TradingRuleValidationResult:
     symbol: str
@@ -53,6 +58,15 @@ class PaperTradingRuleValidator:
             or rule.validation_status != "VALIDATED"
         ):
             raise TradingRuleValidationError("La orden o la regla no pertenecen al alcance LIMIT LONG USDT.")
+
+        if any(value is not None for value in (
+            rule.percent_price_multiplier_up,
+            rule.percent_price_multiplier_down,
+            rule.percent_price_avg_price_mins,
+        )):
+            raise TradingRulePercentPriceNotIntegratedError(
+                "PERCENT_PRICE aún no está integrado en la validación de reservas."
+            )
 
         quantity = order.quantity
         price = order.limit_price
