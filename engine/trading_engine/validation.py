@@ -140,6 +140,7 @@ class WalkForwardWindow:
 @dataclass(frozen=True, slots=True)
 class WalkForwardPlan:
     source_dataset_sha256: str
+    source_bar_count: int
     windows: tuple[WalkForwardWindow, ...]
     train_bars: int
     validation_bars: int
@@ -237,6 +238,7 @@ def build_walk_forward_plan(
         raise SplitError("No se pudo construir ninguna ventana walk-forward.")
     plan_identity = {
         "source_dataset_sha256": dataset.manifest.content_sha256,
+        "source_bar_count": len(dataset.bars),
         "train_bars": train_bars,
         "validation_bars": validation_bars,
         "step_bars": step_bars,
@@ -249,6 +251,7 @@ def build_walk_forward_plan(
     ).hexdigest()
     return WalkForwardPlan(
         source_dataset_sha256=dataset.manifest.content_sha256,
+        source_bar_count=len(dataset.bars),
         windows=tuple(windows),
         train_bars=train_bars,
         validation_bars=validation_bars,
@@ -280,6 +283,12 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
         raise SplitError("purge_bars debe ser menor que train_bars.")
     if not _is_sha256(plan.source_dataset_sha256):
         raise SplitError("El hash del dataset de origen no es SHA-256 válido.")
+    if (
+        isinstance(plan.source_bar_count, bool)
+        or not isinstance(plan.source_bar_count, int)
+        or plan.source_bar_count < 1
+    ):
+        raise SplitError("source_bar_count debe ser un entero positivo.")
 
     common_metadata = None
     window_hashes = []
@@ -300,6 +309,8 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
             and window.validation_end_index > window.validation_start_index
         ):
             raise SplitError("Los rangos de índices de train y validation deben ser no vacíos.")
+        if window.validation_end_index > plan.source_bar_count:
+            raise SplitError("Los índices de la ventana exceden el tamaño del dataset de origen.")
         expected_train_end = window.train_start_index + plan.train_bars - plan.purge_bars
         expected_validation_start = (
             window.train_start_index + plan.train_bars
@@ -409,6 +420,7 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
 
     plan_identity = {
         "source_dataset_sha256": plan.source_dataset_sha256,
+        "source_bar_count": plan.source_bar_count,
         "train_bars": plan.train_bars,
         "validation_bars": plan.validation_bars,
         "step_bars": plan.step_bars,
