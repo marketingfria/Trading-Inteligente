@@ -1,0 +1,71 @@
+from dataclasses import replace
+from decimal import Decimal
+
+import pytest
+
+from trading_engine.backtest import (
+    BacktestError,
+    MarketSignal,
+    SignalAction,
+    SimulationLedger,
+    execute_signal_at_next_open,
+)
+from trading_engine.results import build_backtest_result
+
+from test_backtest import COSTS, START, bar, dataset
+
+
+def make_buy_fills(data):
+    first, second = data.bars[:2]
+    signal = MarketSignal(SignalAction.ENTER_LONG, first.close_time, Decimal("2"))
+    fill, _ = execute_signal_at_next_open(
+        signal, first, second, COSTS, SimulationLedger(Decimal("1000"))
+    )
+    return [fill]
+
+
+def test_equity_curve_marks_at_each_close_and_reconciles_ledger():
+    data = dataset(bar(0), bar(1), bar(2))
+    result = build_backtest_result(
+        data, make_buy_fills(data), starting_cash=Decimal("1000"), costs=COSTS
+    )
+    assert len(result.equity_curve) == 3
+    assert result.equity_curve[0].equity == Decimal("1000")
+    assert result.equity_curve[1].cash == Decimal("799.6999000")
+    assert result.equity_curve[1].position_quantity == Decimal("2")
+    assert result.equity_curve[1].unrealized_pnl == Decimal("3.8999000")
+    assert result.final_equity == result.equity_curve[-1].equity
+    assert result.final_ledger.cash + result.final_ledger.quantity * Decimal("102") == result.final_equity
+    assert result.manifest.dataset_sha256 == data.manifest.content_sha256
+
+
+def test_result_manifest_is_reproducible_and_sensitive_to_costs():
+    data = dataset(bar(0), bar(1), bar(2))
+    fills = make_buy_fills(data)
+    one = build_backtest_result(data, fills, starting_cash=Decimal("1000"), costs=COSTS)
+    two = build_backtest_result(data, fills, starting_cash=Decimal("1000"), costs=COSTS)
+    assert one.manifest.result_sha256 == two.manifest.result_sha256
+    changed_costs = replace(COSTS, fee_bps_per_side=Decimal("11"))
+    with pytest.raises(BacktestError, match="comisión"):
+        build_backtest_result(data, fills, starting_cash=Decimal("1000"), costs=changed_costs)
+
+
+def test_rejects_duplicate_or_out_of_dataset_fills():
+    data = dataset(bar(0), bar(1), bar(2))
+    fill = make_buy_fills(data)[0]
+    with pytest.raises(BacktestError, match="duplicados"):
+        build_backtest_result(data, [fill, fill], starting_cash=Decimal("1000"), costs=COSTS)
+    misplaced = replace(fill, execution_time=bar(9).open_time)
+    with pytest.raises(BacktestError, match="no coincide"):
+        build_backtest_result(data, [misplaced], starting_cash=Decimal("1000"), costs=COSTS)
+
+
+def test_rejects_fills_with_wrong_symbol_or_execution_before_signal():
+    data = dataset(bar(0), bar(1), bar(2))
+    fill = make_buy_fills(data)[0]
+    wrong_symbol = replace(fill, symbol="ETHUSDT")
+    with pytest.raises(BacktestError, match="otro símbolo"):
+        build_backtest_result(data, [wrong_symbol], starting_cash=Decimal("1000"), costs=COSTS)
+    invalid_time = replace(fill, signal_time=fill.execution_time)
+    with pytest.raises(BacktestError, match="después"):
+        build_backtest_result(data, [invalid_time], starting_cash=Decimal("1000"), costs=COSTS)
