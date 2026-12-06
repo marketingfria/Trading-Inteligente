@@ -117,3 +117,39 @@ El workflow de GitHub Actions instala ambos paquetes, aplica migraciones sobre S
 - Separar cronológicamente entrenamiento, validación y prueba; evitar look-ahead, survivorship bias y selección retrospectiva de parámetros.
 - Reportar al menos retorno neto, drawdown máximo, exposición, número de operaciones, tasa de acierto junto con payoff, profit factor y estabilidad por periodo; no declarar rentabilidad sin resultados reproducibles fuera de muestra.
 - Toda nueva autorización debe ser explícita, versionada, auditable y protegida por controles centrales que ninguna estrategia pueda sobreescribir.
+
+
+### Registro de claves confiables para procedencia histórica
+
+El backend puede inicializar el registro local de claves públicas del motor
+mediante `TRUSTED_SOURCE_KEYS_DB_PATH`. La variable debe contener una ruta
+absoluta a un archivo persistente; si no se configura, el registro permanece
+desactivado. Al iniciar, el backend abre el almacén y restringe los permisos
+del archivo SQLite a lectura/escritura del propietario en sistemas POSIX.
+
+Ejemplo de desarrollo (desde la raíz del repositorio):
+
+```bash
+mkdir -p ./var
+chmod 700 ./var
+export TRUSTED_SOURCE_KEYS_DB_PATH="$(pwd)/var/trusted-source-keys.sqlite3"
+uvicorn app.main:app --app-dir backend
+```
+
+El estado se consulta en `GET /api/v1/source-provenance/status`; solo informa
+si el almacén está configurado y cuántas claves activas existen. No expone
+identificadores ni material criptográfico. La ausencia de claves se informa
+como `EMPTY`, nunca se sustituye por claves aportadas por una petición.
+
+La provisión y revocación de claves se realiza fuera de HTTP mediante una
+operación administrativa controlada sobre `SQLiteTrustedKeyStore`. No existe
+endpoint público para registrar claves. Las claves privadas permanecen fuera
+del backend y del repositorio, en un KMS/HSM o gestor de secretos.
+
+**Límite actual:** esta integración inicializa y supervisa el almacén, pero el
+backend todavía no recibe ni normaliza velas OHLCV históricas ni emite
+manifiestos firmados de ingestión. Por tanto, el estado `READY` del almacén
+no significa que la ingestión autenticada esté disponible; el endpoint lo
+declara explícitamente como `false`. La siguiente fase debe conectar un
+adaptador de ingestión con verificación basada en este almacén antes de
+permitir que sus datos alimenten el runner autenticado.
