@@ -599,3 +599,22 @@ El selector no aprueba reglas, no evalúa órdenes, no crea fills ni se conecta 
 - Se corrigió el fixture que marcaba la recepción como futura al probar un timestamp de origen futuro; ahora cada condición se prueba de forma independiente.
 - CI GitHub Actions [run #338](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47599994158): **success**, 302 pruebas aprobadas, migraciones SQLite y PostgreSQL 16 correctas.
 - **Límite:** el evaluador es puro y aislado; no está conectado a órdenes, reservas, fills, posiciones ni ledger. No autoriza ejecución.
+
+## Entrega 17B-9 — validación auditable de reglas PERCENT_PRICE
+
+- Añadido `PercentPriceRuleValidationService`: toma una versión `DRAFT/PENDING`, consulta el selector público de referencia Binance fuera de la transacción y vuelve a comprobar la versión antes de guardar.
+- La validación exige parámetros coherentes (`multiplierDown <= 1 <= multiplierUp`), referencia positiva, símbolo e intervalo compatibles, fuente admitida y timestamps dentro de las ventanas de frescura.
+- Se añade `percent_price_rule_validations` para conservar una evidencia inmutable: versión de regla, símbolo, fuente, intervalo, precio de referencia, timestamps y metadata.
+- La transición `PENDING -> VALIDATED` solo se permite si existe evidencia correspondiente a esa versión. La aprobación sigue siendo una acción separada y auditada; validar no aprueba automáticamente.
+- La validación es idempotente por versión. Si la fuente falla, no coincide la ventana o el dato está caducado/futuro, la regla permanece `PENDING`.
+- El validador de reglas de mercado bloquea expresamente cualquier regla con `PERCENT_PRICE` al intentar reservar efectivo: el filtro dinámico aún no está integrado en evaluación y reservas. No se crea ninguna reserva por esta entrega.
+- No se conecta al motor, no genera fills, no modifica posiciones ni ledger y no habilita trading real.
+
+### Corrección detectada durante CI
+
+- Los primeros intentos de migración SQLite fallaron porque el trigger de validación de la revisión 0014 ya existía. Se corrigió reemplazándolo explícitamente antes de crear la versión con evidencia.
+- GitHub Actions [run #349](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47632879160), SHA `955202add776b2df8730a0e79b3a01dd6a60482e`: **success**.
+- Verificados instalación, migración SQLite, migración PostgreSQL 16 y suite completa contra PostgreSQL: **313 pruebas aprobadas, 1 warning**.
+- Los runs fallidos anteriores corresponden a revisiones previas a la corrección; no se consideran verificación de la revisión final.
+
+**Límite actual:** PERCENT_PRICE ya puede pasar por una validación de fuente auditable y una aprobación manual posterior, pero sigue bloqueado en reservas hasta conectar el evaluador dinámico y persistir la referencia utilizada en cada decisión.
