@@ -44,7 +44,8 @@ class PaperTradingRuleValidator:
     """Validate persisted order values without rounding or mutating the order."""
 
     def validate(
-        self, order: PaperOrderModel, rule: TradingRuleSnapshot
+        self, order: PaperOrderModel, rule: TradingRuleSnapshot, *,
+        percent_price_validated: bool = False,
     ) -> TradingRuleValidationResult:
         if (
             order.side != "LONG"
@@ -59,7 +60,7 @@ class PaperTradingRuleValidator:
         ):
             raise TradingRuleValidationError("La orden o la regla no pertenecen al alcance LIMIT LONG USDT.")
 
-        if any(value is not None for value in (
+        if not percent_price_validated and any(value is not None for value in (
             rule.percent_price_multiplier_up,
             rule.percent_price_multiplier_down,
             rule.percent_price_avg_price_mins,
