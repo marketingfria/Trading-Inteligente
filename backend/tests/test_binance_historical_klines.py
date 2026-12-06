@@ -136,3 +136,25 @@ def test_rejects_future_range_and_naive_datetimes():
             requested_end=START + timedelta(minutes=1),
             captured_at=START + timedelta(minutes=1),
         )
+
+
+@pytest.mark.parametrize(
+    "opens, message",
+    [
+        ([1, 2], "primera"),
+        ([0, 1], "última"),
+    ],
+)
+def test_rejects_missing_boundary_candles(opens, message):
+    rows = [candle(START + timedelta(minutes=index)) for index in opens]
+    client = BinanceHistoricalKlineClient(
+        transport=lambda params, timeout: json.dumps(rows).encode()
+    )
+    with pytest.raises(BinanceHistoricalDataError, match=message):
+        client.download(
+            symbol="BTCUSDT",
+            interval="1m",
+            requested_start=START,
+            requested_end=START + timedelta(minutes=3),
+            captured_at=START + timedelta(minutes=3),
+        )
