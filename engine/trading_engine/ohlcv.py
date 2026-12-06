@@ -135,6 +135,19 @@ def _canonical_bar(bar: OHLCVBar) -> dict[str, str]:
     }
 
 
+def ohlcv_bar_sha256(bar: OHLCVBar) -> str:
+    """Fingerprint determinista de una barra OHLCV canónica."""
+    if not isinstance(bar, OHLCVBar):
+        raise OHLCVValidationError("bar debe ser OHLCVBar.")
+    canonical = json.dumps(
+        _canonical_bar(bar),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
 def validate_ohlcv_dataset(
     bars: Iterable[OHLCVBar],
     *,
