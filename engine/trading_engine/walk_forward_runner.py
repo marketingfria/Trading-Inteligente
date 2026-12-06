@@ -15,7 +15,7 @@ from .backtest import (
 )
 from .ohlcv import OHLCVBar, ValidatedDataset
 from .results import BacktestResult, build_backtest_result
-from .validation import WalkForwardPlan
+from .validation import SplitError, WalkForwardPlan, validate_walk_forward_plan
 from .walk_forward import (
     WalkForwardEvaluation,
     evaluate_walk_forward_results,
@@ -102,8 +102,10 @@ def run_walk_forward_backtest(
     Las señales se generan al cierre y se ejecutan en la apertura siguiente.
     No se fuerza el cierre de posiciones al final de una ventana.
     """
-    if not isinstance(plan, WalkForwardPlan) or not plan.windows:
-        raise BacktestError("Se requiere un plan walk-forward no vacío.")
+    try:
+        validate_walk_forward_plan(plan)
+    except SplitError as exc:
+        raise BacktestError(f"Plan walk-forward inválido: {exc}") from exc
     if not callable(strategy_factory):
         raise BacktestError("strategy_factory debe ser invocable.")
     runs: list[WalkForwardWindowRun] = []
