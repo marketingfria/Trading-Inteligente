@@ -149,3 +149,27 @@ Por tanto:
 4. La implementación futura debe registrar un snapshot reproducible de precio, fuente, intervalo, timestamp de origen/recepción y versión/hash de regla.
 
 **No habilitar todavía:** aprobación de reglas con `PERCENT_PRICE`, reservas basadas en ellas ni evaluación de órdenes. `PERCENT_PRICE_BY_SIDE` permanece fuera de alcance.
+
+
+## 9. Aclaración documental sobre el precio de referencia Binance (revisión oficial)
+
+La revisión de la documentación oficial vigente resuelve una parte importante de la ambigüedad:
+
+- En `filters.md`, la expresión **reference price** del filtro `PERCENT_PRICE` enlaza directamente al FAQ oficial de Price Range Execution Rule.
+- El REST público `GET /api/v3/referencePrice?symbol=...` devuelve `symbol`, `referencePrice` (puede ser `null`) y `timestamp`; la documentación también contempla el error `-2043` cuando nunca se ha establecido un precio de referencia.
+- Por tanto, no se debe descartar ese endpoint como ajeno al filtro: la documentación de filtros lo identifica como la referencia aplicable cuando existe. Lo que sí es distinto es la **Price Range Execution Rule** en sí, que es una restricción de matching y no sustituye a las restricciones de colocación de órdenes.
+- El endpoint `GET /api/v3/referencePrice/calculation` describe cómo se obtiene esa referencia: `ARITHMETIC_MEAN` con `bucketCount`/`bucketWidthMs`, o `EXTERNAL` con `externalCalculationId`. El FAQ documenta varios métodos externos; no debe asumirse que la referencia sea siempre VWAP ni que su ventana coincida con `avgPriceMins`.
+- La precedencia para reproducir el filtro debe seguir la regla publicada: **si existe referencia no nula, usarla**; si no existe, usar VWAP de operaciones de la ventana `avgPriceMins`; si `avgPriceMins=0`, usar último precio. No confundir este último caso con el promedio de 24 horas.
+
+### Consecuencias para la implementación
+
+1. Añadir proveedor público de referencia que consulte `/api/v3/referencePrice` y, cuando corresponda, `/api/v3/referencePrice/calculation`; validar símbolo, Decimal positivo/finito y timestamp en milisegundos.
+2. Tratar `referencePrice=null` y el error documentado `-2043` como ausencia de referencia, no como un precio cero. Otros errores, payloads malformados o discrepancias deben bloquear.
+3. Si hay referencia no nula, usarla para `PERCENT_PRICE`, conservando timestamp, tipo de cálculo y datos de origen. La frescura debe derivarse de la antigüedad real del timestamp y de una política explícita; no inferirla del TTL del ticker.
+4. Solo si no hay referencia, recurrir al promedio exacto de `avgPriceMins`; para cero, usar un proveedor de último precio de operación con timestamp verificable. El servicio `/api/v3/avgPrice` existente no cubre por sí solo las rutas de referencia no nula ni el caso cero.
+5. Si no se puede obtener la ruta que corresponde o probar la semántica/actualidad del dato, mantener `PENDING` y bloquear aprobación.
+
+Fuentes oficiales:
+- Binance Spot Filters, sección PERCENT_PRICE: https://github.com/binance/binance-spot-api-docs/blob/master/filters.md
+- Binance REST API, Query Reference Price y Query Reference Price Calculation: https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#query-reference-price
+- Binance Price Range Execution Rule FAQ: https://github.com/binance/binance-spot-api-docs/blob/master/faqs/price_range_execution_rules.md
