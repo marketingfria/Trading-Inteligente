@@ -280,6 +280,13 @@ class PaperTradingRuleModel(Base):
         CheckConstraint("min_quantity > 0", name="ck_paper_trading_rules_min_quantity_positive"),
         CheckConstraint("max_quantity >= min_quantity", name="ck_paper_trading_rules_quantity_range"),
         CheckConstraint("min_notional > 0", name="ck_paper_trading_rules_min_notional_positive"),
+        CheckConstraint(
+            "(percent_price_multiplier_up IS NULL AND percent_price_multiplier_down IS NULL AND percent_price_avg_price_mins IS NULL) OR "
+            "(percent_price_multiplier_up IS NOT NULL AND percent_price_multiplier_up > 0 "
+            "AND percent_price_multiplier_down IS NOT NULL AND percent_price_multiplier_down > 0 "
+            "AND percent_price_avg_price_mins IS NOT NULL AND percent_price_avg_price_mins >= 0)",
+            name="ck_paper_trading_rules_percent_price_snapshot",
+        ),
         CheckConstraint("validation_status IN ('PENDING', 'VALIDATED')", name="ck_paper_trading_rules_validation_status"),
         CheckConstraint(
             "status IN ('DRAFT', 'APPROVED', 'RETIRED')",
@@ -312,6 +319,9 @@ class PaperTradingRuleModel(Base):
     min_quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     max_quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     min_notional: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    percent_price_multiplier_up: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    percent_price_multiplier_down: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    percent_price_avg_price_mins: Mapped[int | None] = mapped_column(Integer, nullable=True)
     validation_status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="DRAFT")
     created_at: Mapped[datetime] = mapped_column(
