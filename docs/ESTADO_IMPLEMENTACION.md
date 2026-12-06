@@ -483,3 +483,15 @@ No se ha añadido código de ejecución, fills ni cambios de saldo. No hay autor
 - Tests con fixtures JSON e inyección de fetcher; no dependen de red ni representan filtros reales.
 - CI [run #293](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47546483630): **success** en el SHA `80075994dd7cdbec6943e63162a7ef14ebfdeeca`; suite PostgreSQL 16 aprobada. No se ha hecho una captura en vivo ni se han aprobado filtros reales.
 - **Límite:** los filtros de precio porcentual y cualquier filtro desconocido bloquean la captura hasta que el modelo/validador pueda aplicarlos fielmente.
+
+
+## Entrega 17B-6 — estado de validación de reglas (en progreso)
+
+- Se añadió `validation_status` persistido (`PENDING` / `VALIDATED`) a las reglas Spot.
+- La migración `0014_rule_validation_state` aplica default seguro `PENDING`, CHECK constraint y trigger de inmutabilidad en SQLite/PostgreSQL.
+- Las capturas Binance solo marcan `VALIDATED` después de parsear y validar todos los filtros recibidos que el adaptador reconoce; cualquier filtro no soportado sigue bloqueando la captura.
+- `PaperTradingRuleApprovalService.approve()` rechaza reglas `PENDING`; el validador de órdenes también exige estado `VALIDATED`.
+- Se añadió prueba de aprobación fail-closed para reglas pendientes.
+- La carrera de captura idéntica ahora recupera el borrador ganador y tiene prueba determinista de recuperación.
+- La validación CI #297 pasó antes de estos cambios de esquema. Los cambios de migración y aprobación actuales requieren un nuevo CI; no se consideran validados hasta su resultado.
+- Límites: `PERCENT_PRICE`, `PERCENT_PRICE_BY_SIDE`, `MAX_POSITION`, `MAX_NUM_ORDERS` y `NOTIONAL.maxNotional` positivo continúan rechazados. No hay ejecución, fills ni trading real.
