@@ -164,7 +164,7 @@ def test_authenticated_runner_requires_and_consumes_persistent_replay_claim(tmp_
         minimum_observations=2,
         minimum_closed_trades=1,
         minimum_ratio_observations=2,
-        minimum_ratio_trades=0,
+        minimum_ratio_trades=1,
     )
     run_authenticated_walk_forward_backtest(
         authenticated, NoSignalStrategy, **options
