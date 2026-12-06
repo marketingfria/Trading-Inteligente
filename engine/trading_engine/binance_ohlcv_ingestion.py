@@ -21,6 +21,20 @@ BINANCE_SPOT_KLINES_ENDPOINT = "/api/v3/klines"
 BINANCE_SPOT_SOURCE = "BINANCE_SPOT"
 MAX_BINANCE_KLINES_PER_RESPONSE = 1000
 MAX_RAW_PAYLOAD_BYTES = 8 * 1024 * 1024
+_INTERVAL_DURATION = {
+    "1m": timedelta(minutes=1),
+    "3m": timedelta(minutes=3),
+    "5m": timedelta(minutes=5),
+    "15m": timedelta(minutes=15),
+    "30m": timedelta(minutes=30),
+    "1h": timedelta(hours=1),
+    "2h": timedelta(hours=2),
+    "4h": timedelta(hours=4),
+    "6h": timedelta(hours=6),
+    "8h": timedelta(hours=8),
+    "12h": timedelta(hours=12),
+    "1d": timedelta(days=1),
+}
 
 
 class BinanceOHLCVIngestionError(ValueError):
@@ -132,6 +146,11 @@ def ingest_binance_spot_klines(
         close_price = _decimal_string(row[4], f"klines[{index}].close")
         volume = _decimal_string(row[5], f"klines[{index}].volume", allow_zero=True)
         close_time = _timestamp_ms(row[6], f"klines[{index}].close_time")
+        duration = _INTERVAL_DURATION.get(interval)
+        if duration is None or close_time != open_time + duration - timedelta(milliseconds=1):
+            raise BinanceOHLCVIngestionError(
+                f"La vela {index} no respeta el cierre exacto del intervalo Binance."
+            )
         _decimal_string(row[7], f"klines[{index}].quote_asset_volume", allow_zero=True)
         _trade_count(row[8])
         _decimal_string(row[9], f"klines[{index}].taker_buy_base_volume", allow_zero=True)
