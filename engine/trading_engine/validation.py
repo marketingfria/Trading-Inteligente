@@ -257,3 +257,162 @@ def build_walk_forward_plan(
         embargo_bars=embargo_bars,
         plan_sha256=plan_hash,
     )
+
+
+
+def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
+    """Verifica estructura, datasets y hashes antes de confiar en un plan externo.
+
+    No puede reconstruir el dataset de origen completo porque el plan solo
+    conserva su hash; sí verifica cada partición y la identidad derivada.
+    """
+    if not isinstance(plan, WalkForwardPlan) or not isinstance(plan.windows, tuple) or not plan.windows:
+        raise SplitError("Se requiere un WalkForwardPlan no vacío.")
+    for name in ("train_bars", "validation_bars", "step_bars"):
+        value = getattr(plan, name)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise SplitError(f"{name} debe ser un entero positivo.")
+    for name in ("purge_bars", "embargo_bars"):
+        value = getattr(plan, name)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise SplitError(f"{name} debe ser un entero no negativo.")
+    if plan.purge_bars >= plan.train_bars:
+        raise SplitError("purge_bars debe ser menor que train_bars.")
+    if not _is_sha256(plan.source_dataset_sha256):
+        raise SplitError("El hash del dataset de origen no es SHA-256 válido.")
+
+    common_metadata = None
+    window_hashes = []
+    for position, window in enumerate(plan.windows):
+        if not isinstance(window, WalkForwardWindow) or window.index != position:
+            raise SplitError("Los índices de las ventanas deben ser consecutivos y ordenados.")
+        if not isinstance(window.excluded_open_times, tuple):
+            raise SplitError("excluded_open_times debe ser una tupla.")
+        for name in (
+            "train_start_index", "train_end_index",
+            "validation_start_index", "validation_end_index",
+        ):
+            value = getattr(window, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise SplitError(f"{name} debe ser un índice entero no negativo.")
+        if not (
+            window.train_end_index > window.train_start_index
+            and window.validation_end_index > window.validation_start_index
+        ):
+            raise SplitError("Los rangos de índices de train y validation deben ser no vacíos.")
+        expected_train_end = window.train_start_index + plan.train_bars - plan.purge_bars
+        expected_validation_start = (
+            window.train_start_index + plan.train_bars
+            + plan.purge_bars + plan.embargo_bars
+        )
+        expected_validation_end = expected_validation_start + plan.validation_bars
+        if (
+            window.train_end_index != expected_train_end
+            or window.validation_start_index != expected_validation_start
+            or window.validation_end_index != expected_validation_end
+        ):
+            raise SplitError("Los índices de la ventana no corresponden a la configuración del plan.")
+        if position and (
+            window.train_start_index
+            != plan.windows[position - 1].train_start_index + plan.step_bars
+        ):
+            raise SplitError("Las ventanas no avanzan según step_bars.")
+        if len(window.excluded_open_times) != 2 * plan.purge_bars + plan.embargo_bars:
+            raise SplitError("El registro de barras excluidas no coincide con purge/embargo.")
+        if any(
+            not hasattr(value, "tzinfo") or value.tzinfo is None
+            for value in window.excluded_open_times
+        ):
+            raise SplitError("Las fechas excluidas deben incluir zona horaria.")
+        if any(
+            window.excluded_open_times[i] >= window.excluded_open_times[i + 1]
+            for i in range(len(window.excluded_open_times) - 1)
+        ):
+            raise SplitError("Las fechas excluidas deben estar en orden estricto.")
+
+        for label, dataset, expected_count in (
+            ("train", window.train, plan.train_bars - plan.purge_bars),
+            ("validation", window.validation, plan.validation_bars),
+        ):
+            if not isinstance(dataset, ValidatedDataset):
+                raise SplitError(f"El dataset {label} no es ValidatedDataset.")
+            manifest = dataset.manifest
+            if len(dataset.bars) != expected_count or manifest.bar_count != expected_count:
+                raise SplitError(f"El tamaño del dataset {label} no coincide con el plan.")
+            try:
+                rebuilt = validate_ohlcv_dataset(
+                    dataset.bars,
+                    requested_start=manifest.requested_start,
+                    requested_end=manifest.requested_end,
+                    captured_at=manifest.captured_at,
+                    allow_gaps=bool(manifest.gaps),
+                )
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise SplitError(f"El dataset {label} no supera la revalidación: {exc}") from exc
+            if rebuilt.manifest != manifest:
+                raise SplitError(f"El manifiesto o hash del dataset {label} no coincide con sus barras.")
+
+        train = window.train
+        validation = window.validation
+        metadata = (
+            train.manifest.symbol, train.manifest.interval, train.manifest.source
+        )
+        validation_metadata = (
+            validation.manifest.symbol,
+            validation.manifest.interval,
+            validation.manifest.source,
+        )
+        if metadata != validation_metadata:
+            raise SplitError("Train y validation deben compartir símbolo, intervalo y fuente.")
+        if common_metadata is None:
+            common_metadata = metadata
+        elif metadata != common_metadata:
+            raise SplitError("Todas las ventanas deben compartir símbolo, intervalo y fuente.")
+        if train.bars[-1].close_time >= validation.bars[0].open_time:
+            raise SplitError("Train y validation se solapan o no están separados cronológicamente.")
+        excluded = window.excluded_open_times
+        if excluded and not (
+            train.bars[-1].close_time < excluded[0]
+            and excluded[-1] < validation.bars[0].open_time
+        ):
+            raise SplitError("Las barras excluidas no separan train de validation.")
+
+        identity = {
+            "index": window.index,
+            "train_sha256": train.manifest.content_sha256,
+            "validation_sha256": validation.manifest.content_sha256,
+            "train_start_index": window.train_start_index,
+            "train_end_index": window.train_end_index,
+            "validation_start_index": window.validation_start_index,
+            "validation_end_index": window.validation_end_index,
+            "excluded": [value.isoformat() for value in excluded],
+        }
+        expected_window_hash = hashlib.sha256(
+            json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        if window.window_sha256 != expected_window_hash:
+            raise SplitError(f"El hash de la ventana {position} no coincide con su contenido.")
+        window_hashes.append(window.window_sha256)
+
+    plan_identity = {
+        "source_dataset_sha256": plan.source_dataset_sha256,
+        "train_bars": plan.train_bars,
+        "validation_bars": plan.validation_bars,
+        "step_bars": plan.step_bars,
+        "purge_bars": plan.purge_bars,
+        "embargo_bars": plan.embargo_bars,
+        "windows": window_hashes,
+    }
+    expected_plan_hash = hashlib.sha256(
+        json.dumps(plan_identity, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    if plan.plan_sha256 != expected_plan_hash:
+        raise SplitError("El hash del plan no coincide con su configuración y ventanas.")
+
+
+def _is_sha256(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
