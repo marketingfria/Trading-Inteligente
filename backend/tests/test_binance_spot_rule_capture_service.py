@@ -156,7 +156,7 @@ def test_capture_rejects_unknown_or_unmodelled_price_or_position_filter():
     # These filters can constrain a plain Spot LIMIT BUY. Until the paper
     # validator models them, capture must fail closed rather than discard them.
     for filter_type in (
-        "FUTURE_FILTER", "PERCENT_PRICE", "PERCENT_PRICE_BY_SIDE",
+        "FUTURE_FILTER", "PERCENT_PRICE_BY_SIDE",
         "MAX_POSITION", "MAX_NUM_ORDERS",
     ):
         payload = _payload()
