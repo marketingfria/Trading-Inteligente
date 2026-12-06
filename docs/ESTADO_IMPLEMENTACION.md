@@ -519,3 +519,12 @@ Diseño documentado en [DISENO_FILTROS_DINAMICOS_BINANCE_SPOT.md](DISENO_FILTROS
 - Hasta implementar y probar cada filtro, la captura/aprobación debe continuar bloqueada para símbolos que lo contengan.
 
 **Estado de seguridad:** paper solamente. No hay matching, fills, P&L de cierre, trading real, credenciales Binance ni conexión autenticada. El PR #1 permanece abierto, en borrador y sin merge.
+
+### Incremento técnico — proveedor de referencia de precio promedio
+
+- Añadidos `backend/app/services/binance_average_price_service.py` y pruebas unitarias dedicadas.
+- Consulta el endpoint público `/api/v3/avgPrice`; exige coincidencia exacta entre `mins` y el intervalo requerido.
+- Rechaza precio inválido, timestamp ausente, antigüedad superior a 10 segundos o timestamp más de 2 segundos en el futuro.
+- No sustituye el promedio por `lastPrice` ni por promedio de 24 horas.
+- **No integrado todavía:** el parser de exchangeInfo sigue rechazando `PERCENT_PRICE` y `PERCENT_PRICE_BY_SIDE`. Este componente aislado no modifica reglas, reservas, órdenes, posiciones, ledger ni ejecución.
+- La validación CI de este incremento queda pendiente del run asociado al commit de código.
