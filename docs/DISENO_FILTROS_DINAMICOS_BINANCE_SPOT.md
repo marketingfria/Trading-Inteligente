@@ -113,3 +113,16 @@ Para datos dinámicos de referencia, crear un registro de snapshot separado o ad
 - Binance REST API — Current Average Price: https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#current-average-price
 - Binance WebSocket Streams — Average Price: https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md#average-price
 - Binance Market Data Only: https://github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md
+
+## 7. Primer componente implementado — proveedor de promedio exacto (aislado)
+
+Se añadió `backend/app/services/binance_average_price_service.py` y sus pruebas unitarias en `backend/tests/test_binance_average_price_service.py`.
+
+- Consulta el endpoint público `GET /api/v3/avgPrice` sin autenticación.
+- Exige que `mins` sea un entero positivo y coincida exactamente con el `avgPriceMins` requerido.
+- Valida `price` como Decimal finito y positivo.
+- Valida `closeTime`, con antigüedad máxima inicial de 10 segundos y tolerancia futura de 2 segundos.
+- Rechaza ventanas distintas; no sustituye por `lastPrice`, ticker de 24 horas ni datos de otra ventana.
+- Devuelve un snapshot inmutable con símbolo, precio, intervalo, timestamp de origen, recepción y edad.
+
+**Límite actual:** este proveedor todavía no está conectado al parser de reglas ni al validador de órdenes. La captura sigue rechazando `PERCENT_PRICE` y `PERCENT_PRICE_BY_SIDE`; no hay cambio de autorización ni de ejecución. Los 10/2 segundos son umbrales iniciales conservadores de esta integración y deberán revisarse con pruebas de disponibilidad y latencia antes de habilitar el filtro.
