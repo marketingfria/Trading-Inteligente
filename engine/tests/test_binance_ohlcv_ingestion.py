@@ -79,6 +79,13 @@ def test_rejects_modified_raw_payload_after_signing():
         )
 
 
+def test_rejects_binance_candle_with_noncanonical_close_timestamp():
+    malformed = kline(0)
+    malformed[6] -= 1
+    with pytest.raises(BinanceOHLCVIngestionError, match="cierre exacto"):
+        ingest(raw([malformed]))
+
+
 def test_rejects_open_or_not_yet_finalized_candle():
     with pytest.raises(BinanceOHLCVIngestionError, match="todavía no está cerrada"):
         ingest(
