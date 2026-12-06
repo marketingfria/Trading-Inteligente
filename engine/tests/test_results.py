@@ -83,6 +83,30 @@ def test_rejects_fill_price_or_signal_not_supported_by_dataset():
         build_backtest_result(data, [wrong_signal], starting_cash=Decimal("1000"), costs=COSTS)
 
 
+def test_rejects_fill_after_gap_in_dataset():
+    from dataclasses import replace
+    from trading_engine.ohlcv import validate_ohlcv_dataset
+
+    contiguous = dataset(bar(0), bar(1))
+    fill = make_buy_fills(contiguous)[0]
+    gap_data = validate_ohlcv_dataset(
+        [bar(0), bar(2)],
+        requested_start=START,
+        requested_end=START + __import__("datetime").timedelta(minutes=10),
+        captured_at=CAPTURED,
+        allow_gaps=True,
+    )
+    crossed_gap_fill = replace(fill, execution_time=bar(2).open_time)
+
+    with pytest.raises(BacktestError, match="después de un hueco"):
+        build_backtest_result(
+            gap_data,
+            [crossed_gap_fill],
+            starting_cash=Decimal("1000"),
+            costs=COSTS,
+        )
+
+
 def test_reconciles_closed_position_realized_pnl_and_drawdown():
     from dataclasses import replace
     from trading_engine.backtest import SignalAction, MarketSignal, execute_signal_at_next_open
