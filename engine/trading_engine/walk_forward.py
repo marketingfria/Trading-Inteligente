@@ -122,6 +122,7 @@ def evaluate_walk_forward_results(
     with localcontext() as ctx:
         ctx.prec = 28
         evaluated: list[WalkForwardWindowEvaluation] = []
+        common_accounting: tuple[Decimal, Decimal, Decimal, Decimal] | None = None
         for window, result in zip(plan.windows, results):
             if not isinstance(result, BacktestResult):
                 raise WalkForwardEvaluationError("Cada ventana requiere un BacktestResult.")
@@ -134,14 +135,46 @@ def evaluate_walk_forward_results(
             _finite_decimal(result.max_drawdown, "max_drawdown")
             if result.max_drawdown < 0 or result.max_drawdown > 1:
                 raise WalkForwardEvaluationError("max_drawdown debe estar entre 0 y 1.")
-            _finite_decimal(result.manifest.starting_cash, "starting_cash")
+            for name in ("starting_cash", "fee_bps_per_side", "spread_bps", "slippage_bps"):
+                _finite_decimal(getattr(result.manifest, name), name)
             if result.manifest.starting_cash <= 0:
                 raise WalkForwardEvaluationError("starting_cash debe ser positivo.")
+            if any(getattr(result.manifest, name) < 0 for name in (
+                "fee_bps_per_side", "spread_bps", "slippage_bps"
+            )):
+                raise WalkForwardEvaluationError("Las hipótesis de costes no pueden ser negativas.")
+            accounting = (
+                result.manifest.starting_cash,
+                result.manifest.fee_bps_per_side,
+                result.manifest.spread_bps,
+                result.manifest.slippage_bps,
+            )
+            if common_accounting is None:
+                common_accounting = accounting
+            elif accounting != common_accounting:
+                raise WalkForwardEvaluationError(
+                    "Todas las ventanas deben usar el mismo capital inicial y modelo de costes."
+                )
+            if not result.equity_curve:
+                raise WalkForwardEvaluationError("La curva de equity no puede estar vacía.")
+            _finite_decimal(result.final_equity, "final_equity")
+            if result.final_equity != result.equity_curve[-1].equity:
+                raise WalkForwardEvaluationError("final_equity no coincide con el último punto de la curva.")
             expected_return = (
                 result.final_equity - result.manifest.starting_cash
             ) / result.manifest.starting_cash
             if result.total_return != expected_return:
                 raise WalkForwardEvaluationError("total_return no coincide con final_equity y starting_cash.")
+            peak = result.manifest.starting_cash
+            curve_drawdown = _ZERO
+            for point in result.equity_curve:
+                _finite_decimal(point.equity, "equity")
+                if point.equity <= 0:
+                    raise WalkForwardEvaluationError("La curva contiene equity no positiva.")
+                peak = max(peak, point.equity)
+                curve_drawdown = max(curve_drawdown, (peak - point.equity) / peak)
+            if result.max_drawdown != curve_drawdown:
+                raise WalkForwardEvaluationError("max_drawdown no coincide con la curva de equity.")
             metrics = calculate_performance_metrics(
                 result,
                 periods_per_year=periods_per_year,
