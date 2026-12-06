@@ -66,6 +66,44 @@ def test_capture_creates_unapproved_draft_with_exact_decimals_and_hash():
     assert result.created is True
 
 
+def test_capture_recovers_same_source_draft_after_concurrent_insert_wins():
+    from app.services.paper_trading_rule_approval_service import PaperTradingRuleApprovalService
+
+    symbol = f"RACE{uuid4().hex[:8].upper()}USDT"
+    approval = PaperTradingRuleApprovalService()
+
+    class InsertThenLoseRace:
+        def create_draft(self, **kwargs):
+            approval.create_draft(**kwargs)
+            # Simulate this worker losing the unique market/version insert race
+            # after another transaction has persisted the identical source.
+            raise RuntimeError("simulated concurrent unique constraint conflict")
+
+        @staticmethod
+        def _snapshot(rule):
+            return approval._snapshot(rule)
+
+    raw = json.dumps(_payload(symbol=symbol), separators=(",", ":")).encode()
+    service = BinanceSpotRuleCaptureService(
+        approval_service=InsertThenLoseRace(),
+        fetcher=lambda requested: raw,
+        clock=lambda: datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc),
+    )
+
+    result = service.capture_symbol(symbol)
+
+    assert result.created is False
+    assert result.rule.status == "DRAFT"
+    assert result.rule.symbol == symbol
+    with SessionLocal() as session:
+        count = session.scalar(
+            select(func.count()).select_from(PaperTradingRuleModel).where(
+                PaperTradingRuleModel.symbol == symbol
+            )
+        )
+    assert count == 1
+
+
 def test_capture_is_idempotent_for_same_symbol_and_response():
     symbol = f"IDEM{uuid4().hex[:8].upper()}USDT"
     service, _ = _service(_payload(symbol=symbol))
