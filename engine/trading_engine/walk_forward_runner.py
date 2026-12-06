@@ -210,3 +210,60 @@ def run_authenticated_walk_forward_backtest(
         **evaluation_options,
     )
 
+
+
+def run_authenticated_walk_forward_backtest_from_store(
+    authenticated_plan,
+    strategy_factory: Callable[[], TrainableStrategy],
+    *,
+    trusted_key_store,
+    replay_protection_store,
+    starting_cash: Decimal,
+    costs: CostModel,
+    periods_per_year: int,
+    raw_payload: bytes | None = None,
+    **evaluation_options: object,
+) -> WalkForwardBacktestRun:
+    """Secure runner: reload trusted keys, verify provenance, then claim replay ID.
+
+    This is the preferred entry point for workflows that require authenticated
+    provenance. The caller cannot supply an ad-hoc public-key mapping.
+    """
+    from .authenticated_walk_forward import (
+        AuthenticatedWalkForwardError,
+        validate_authenticated_walk_forward_plan_from_store,
+    )
+
+    try:
+        validate_authenticated_walk_forward_plan_from_store(
+            authenticated_plan,
+            trusted_key_store=trusted_key_store,
+            raw_payload=raw_payload,
+        )
+    except AuthenticatedWalkForwardError as exc:
+        raise BacktestError(
+            f"Backtest bloqueado: procedencia de origen no autenticada: {exc}"
+        ) from exc
+    if replay_protection_store is None or not callable(
+        getattr(replay_protection_store, "claim", None)
+    ):
+        raise BacktestError(
+            "Backtest bloqueado: se requiere un almacén anti-replay persistente."
+        )
+    try:
+        replay_protection_store.claim(
+            authenticated_plan.source_manifest,
+            dataset_sha256=authenticated_plan.source_dataset.manifest.content_sha256,
+        )
+    except Exception as exc:
+        raise BacktestError(
+            f"Backtest bloqueado por protección anti-replay: {exc}"
+        ) from exc
+    return run_walk_forward_backtest(
+        authenticated_plan.plan,
+        strategy_factory,
+        starting_cash=starting_cash,
+        costs=costs,
+        periods_per_year=periods_per_year,
+        **evaluation_options,
+    )
