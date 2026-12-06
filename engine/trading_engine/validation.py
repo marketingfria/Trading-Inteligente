@@ -374,17 +374,19 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
             raise SplitError("Train y validation se solapan o no están separados cronológicamente.")
         excluded = window.excluded_open_times
         interval_step = _interval_delta(train.manifest.interval)
-        expected_open = train.bars[-1].open_time + interval_step
+        epoch = datetime(1970, 1, 1, tzinfo=train.bars[0].open_time.tzinfo)
         for excluded_open in excluded:
-            if excluded_open != expected_open:
+            if (excluded_open - epoch) % interval_step != timedelta(0):
                 raise SplitError(
-                    "Las fechas excluidas no siguen la cadencia UTC del intervalo."
+                    "Las fechas excluidas no están alineadas con la cadencia UTC del intervalo."
                 )
-            expected_open += interval_step
-        if validation.bars[0].open_time != expected_open:
-            raise SplitError(
-                "Train, barras excluidas y validation no forman una secuencia continua."
-            )
+            if not (
+                train.bars[-1].open_time < excluded_open
+                < validation.bars[0].open_time
+            ):
+                raise SplitError(
+                    "Las fechas excluidas deben quedar estrictamente entre train y validation."
+                )
         if train.bars[-1].close_time >= validation.bars[0].open_time:
             raise SplitError("Train y validation se solapan o no están separados cronológicamente.")
 
