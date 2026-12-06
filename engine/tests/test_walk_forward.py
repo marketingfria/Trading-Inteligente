@@ -34,6 +34,7 @@ def test_walk_forward_plan_is_chronological_disjoint_and_reproducible():
         data.bars[11].open_time,
         data.bars[12].open_time,
         data.bars[13].open_time,
+        data.bars[14].open_time,
     )
     assert first.window_sha256
 
