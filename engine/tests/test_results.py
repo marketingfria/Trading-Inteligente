@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -93,7 +94,7 @@ def test_rejects_fill_after_gap_in_dataset():
         [bar(0), bar(2)],
         requested_start=START,
         requested_end=START + __import__("datetime").timedelta(minutes=10),
-        captured_at=CAPTURED,
+        captured_at=START + timedelta(days=1),
         allow_gaps=True,
     )
     crossed_gap_fill = replace(fill, execution_time=bar(2).open_time)
