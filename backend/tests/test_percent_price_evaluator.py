@@ -109,7 +109,7 @@ def test_zero_window_requires_last_trade_source():
 
 def test_rejects_stale_and_future_reference():
     evaluator = PercentPriceEvaluator()
-    stale = Reference(source_timestamp=NOW.replace(minute=59))
+    stale = Reference(source_timestamp=NOW.replace(hour=11, minute=59))
     future = Reference(
         source_timestamp=NOW.replace(minute=1),
         received_at=NOW.replace(minute=1),
