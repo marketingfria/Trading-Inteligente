@@ -46,6 +46,24 @@ def test_cursor_stops_at_exclusive_requested_end():
     ) is None
 
 
+def test_rejects_last_open_time_not_aligned_to_interval():
+    with pytest.raises(BinanceKlinePaginationError, match="alineado"):
+        next_binance_klines_cursor(
+            last_open_time=START + timedelta(seconds=30),
+            interval="1m",
+            requested_end=START + timedelta(minutes=5),
+        )
+
+
+def test_rejects_last_open_time_at_or_after_exclusive_end():
+    with pytest.raises(BinanceKlinePaginationError, match="anterior"):
+        next_binance_klines_cursor(
+            last_open_time=START + timedelta(minutes=5),
+            interval="1m",
+            requested_end=START + timedelta(minutes=5),
+        )
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [

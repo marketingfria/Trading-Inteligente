@@ -76,11 +76,21 @@ def next_binance_klines_cursor(
     requested_end: datetime,
 ) -> datetime | None:
     """Return the next non-overlapping page cursor, or None at range end."""
-    if interval not in _INTERVALS:
+    duration = _INTERVALS.get(interval)
+    if duration is None:
         raise BinanceKlinePaginationError("Intervalo Binance Spot no soportado.")
-    _utc_milliseconds(last_open_time, "last_open_time")
+    last_ms = _utc_milliseconds(last_open_time, "last_open_time")
     end_ms = _utc_milliseconds(requested_end, "requested_end")
-    next_cursor = last_open_time + _INTERVALS[interval]
+    duration_ms = duration.days * 86_400_000 + duration.seconds * 1000
+    if last_ms % duration_ms:
+        raise BinanceKlinePaginationError(
+            "last_open_time no está alineado con el intervalo solicitado."
+        )
+    if last_ms >= end_ms:
+        raise BinanceKlinePaginationError(
+            "last_open_time debe ser anterior al final exclusivo solicitado."
+        )
+    next_cursor = last_open_time + duration
     if _utc_milliseconds(next_cursor, "next_cursor") >= end_ms:
         return None
     return next_cursor
