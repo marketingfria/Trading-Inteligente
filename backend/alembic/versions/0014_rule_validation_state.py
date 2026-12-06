@@ -20,21 +20,24 @@ def upgrade() -> None:
 
     bind = op.get_bind()
     if bind.dialect.name == "sqlite":
-        # SQLite cannot ALTER TABLE to add a CHECK constraint; batch mode
-        # rebuilds the table while preserving its existing columns/constraints.
-        with op.batch_alter_table("paper_trading_rules") as batch_op:
-            batch_op.create_check_constraint(
-                "ck_paper_trading_rules_validation_status",
-                "validation_status IN ('PENDING', 'VALIDATED')",
-            )
-    else:
-        op.create_check_constraint(
-            "ck_paper_trading_rules_validation_status",
-            "paper_trading_rules",
-            "validation_status IN ('PENDING', 'VALIDATED')",
-        )
-
-    if bind.dialect.name == "sqlite":
+        # Use triggers rather than batch table recreation: SQLite batch mode
+        # drops the pre-existing immutability triggers attached to this table.
+        op.execute("""
+            CREATE TRIGGER trg_paper_trading_rules_validation_check_insert
+            BEFORE INSERT ON paper_trading_rules
+            WHEN NEW.validation_status NOT IN ('PENDING', 'VALIDATED')
+            BEGIN
+                SELECT RAISE(ABORT, 'invalid paper trading rule validation status');
+            END;
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_paper_trading_rules_validation_check_update
+            BEFORE UPDATE OF validation_status ON paper_trading_rules
+            WHEN NEW.validation_status NOT IN ('PENDING', 'VALIDATED')
+            BEGIN
+                SELECT RAISE(ABORT, 'invalid paper trading rule validation status');
+            END;
+        """)
         op.execute("""
             CREATE TRIGGER trg_paper_trading_rules_validation_immutable
             BEFORE UPDATE ON paper_trading_rules
@@ -44,6 +47,11 @@ def upgrade() -> None:
             END;
         """)
     elif bind.dialect.name == "postgresql":
+        op.create_check_constraint(
+            "ck_paper_trading_rules_validation_status",
+            "paper_trading_rules",
+            "validation_status IN ('PENDING', 'VALIDATED')",
+        )
         op.execute("""
             CREATE FUNCTION prevent_paper_trading_rule_validation_mutation()
             RETURNS trigger AS $fn$
@@ -66,19 +74,14 @@ def downgrade() -> None:
     bind = op.get_bind()
     if bind.dialect.name == "sqlite":
         op.execute("DROP TRIGGER IF EXISTS trg_paper_trading_rules_validation_immutable")
-        with op.batch_alter_table("paper_trading_rules") as batch_op:
-            batch_op.drop_constraint(
-                "ck_paper_trading_rules_validation_status",
-                type_="check",
-            )
-            batch_op.drop_column("validation_status")
-    else:
-        if bind.dialect.name == "postgresql":
-            op.execute("DROP TRIGGER IF EXISTS trg_paper_trading_rules_validation_immutable ON paper_trading_rules")
-            op.execute("DROP FUNCTION IF EXISTS prevent_paper_trading_rule_validation_mutation()")
+        op.execute("DROP TRIGGER IF EXISTS trg_paper_trading_rules_validation_check_update")
+        op.execute("DROP TRIGGER IF EXISTS trg_paper_trading_rules_validation_check_insert")
+    elif bind.dialect.name == "postgresql":
+        op.execute("DROP TRIGGER IF EXISTS trg_paper_trading_rules_validation_immutable ON paper_trading_rules")
+        op.execute("DROP FUNCTION IF EXISTS prevent_paper_trading_rule_validation_mutation()")
         op.drop_constraint(
             "ck_paper_trading_rules_validation_status",
             "paper_trading_rules",
             type_="check",
         )
-        op.drop_column("paper_trading_rules", "validation_status")
+    op.drop_column("paper_trading_rules", "validation_status")
