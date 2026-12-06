@@ -29,6 +29,11 @@ class PerformanceMetrics:
     observation_count: int
     periods_per_year: int
     minimum_observations: int
+    minimum_ratio_observations: int
+    minimum_closed_trades: int
+    minimum_ratio_trades: int
+    risk_free_rate_per_period: Decimal
+    minimum_acceptable_return_per_period: Decimal
     sharpe_ratio: Decimal | None
     sharpe_status: str
     sortino_ratio: Decimal | None
@@ -185,6 +190,11 @@ def calculate_performance_metrics(
         observation_count=observation_count,
         periods_per_year=periods_per_year,
         minimum_observations=minimum_observations,
+        minimum_ratio_observations=minimum_ratio_observations,
+        minimum_closed_trades=minimum_closed_trades,
+        minimum_ratio_trades=minimum_ratio_trades,
+        risk_free_rate_per_period=risk_free_rate_per_period,
+        minimum_acceptable_return_per_period=minimum_acceptable_return_per_period,
         sharpe_ratio=sharpe,
         sharpe_status=sharpe_status,
         sortino_ratio=sortino,
