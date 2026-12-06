@@ -34,10 +34,11 @@ def _utc_milliseconds(value: datetime, field: str) -> int:
         raise BinanceKlinePaginationError(f"{field} debe incluir zona horaria UTC.")
     if value.utcoffset() != timedelta(0):
         raise BinanceKlinePaginationError(f"{field} debe estar expresado en UTC.")
-    milliseconds = value.timestamp() * 1000
-    if not milliseconds.is_integer():
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    delta = value - epoch
+    if delta.microseconds % 1000:
         raise BinanceKlinePaginationError(f"{field} debe tener precisión de milisegundos.")
-    return int(milliseconds)
+    return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
 
 
 def build_binance_klines_params(
