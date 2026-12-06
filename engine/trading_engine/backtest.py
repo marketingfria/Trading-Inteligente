@@ -6,13 +6,13 @@ apertura de la barra inmediatamente siguiente. No hay red, reloj ni base de dato
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 import hashlib
 import json
 
-from .ohlcv import OHLCVBar, OHLCVValidationError, ValidatedDataset
+from .ohlcv import OHLCVBar, ValidatedDataset
 
 
 _BPS = Decimal("10000")
@@ -49,7 +49,7 @@ class CostModel:
 @dataclass(frozen=True, slots=True)
 class MarketSignal:
     action: SignalAction
-    generated_at: object
+    generated_at: datetime
     quantity: Decimal | None = None
 
     def __post_init__(self) -> None:
@@ -69,8 +69,8 @@ class Fill:
     fill_id: str
     symbol: str
     side: FillSide
-    signal_time: object
-    execution_time: object
+    signal_time: datetime
+    execution_time: datetime
     quantity: Decimal
     reference_price: Decimal
     price: Decimal
