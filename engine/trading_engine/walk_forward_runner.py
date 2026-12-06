@@ -165,6 +165,7 @@ def run_authenticated_walk_forward_backtest(
     strategy_factory: Callable[[], TrainableStrategy],
     *,
     trusted_public_keys,
+    replay_protection_store,
     starting_cash: Decimal,
     costs: CostModel,
     periods_per_year: int,
@@ -191,6 +192,15 @@ def run_authenticated_walk_forward_backtest(
         raise BacktestError(
             f"Backtest bloqueado: procedencia de origen no autenticada: {exc}"
         ) from exc
+    if replay_protection_store is None or not callable(getattr(replay_protection_store, "claim", None)):
+        raise BacktestError("Backtest bloqueado: se requiere un almacén anti-replay persistente.")
+    try:
+        replay_protection_store.claim(
+            authenticated_plan.source_manifest,
+            dataset_sha256=authenticated_plan.source_dataset.manifest.content_sha256,
+        )
+    except Exception as exc:
+        raise BacktestError(f"Backtest bloqueado por protección anti-replay: {exc}") from exc
     return run_walk_forward_backtest(
         authenticated_plan.plan,
         strategy_factory,

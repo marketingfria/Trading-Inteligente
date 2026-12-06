@@ -85,3 +85,91 @@ def test_authenticated_walk_forward_rejects_different_source_dataset():
         validate_authenticated_walk_forward_plan(
             altered, trusted_public_keys=keys
         )
+
+
+
+def test_sqlite_replay_store_persists_single_use_claim_across_instances(tmp_path):
+    from trading_engine.replay_protection import (
+        ReplayProtectionError,
+        SQLiteReplayProtectionStore,
+    )
+
+    authenticated, _ = _authenticated_plan()
+    database = tmp_path / "replay.sqlite3"
+    first_store = SQLiteReplayProtectionStore(database)
+    first_store.claim(
+        authenticated.source_manifest,
+        dataset_sha256=authenticated.source_dataset.manifest.content_sha256,
+    )
+
+    restarted_store = SQLiteReplayProtectionStore(database)
+    with pytest.raises(ReplayProtectionError, match="ya fueron consumidos"):
+        restarted_store.claim(
+            authenticated.source_manifest,
+            dataset_sha256=authenticated.source_dataset.manifest.content_sha256,
+        )
+
+
+def test_sqlite_replay_store_rejects_manifest_id_reuse_with_different_ingestion(tmp_path):
+    from dataclasses import replace
+    from trading_engine.replay_protection import (
+        ReplayProtectionError,
+        SQLiteReplayProtectionStore,
+    )
+
+    authenticated, _ = _authenticated_plan()
+    store = SQLiteReplayProtectionStore(tmp_path / "replay.sqlite3")
+    store.claim(
+        authenticated.source_manifest,
+        dataset_sha256=authenticated.source_dataset.manifest.content_sha256,
+    )
+    conflicting = replace(
+        authenticated.source_manifest,
+        ingestion_id="different-ingestion-001",
+    )
+    with pytest.raises(ReplayProtectionError, match="otra procedencia"):
+        store.claim(
+            conflicting,
+            dataset_sha256=authenticated.source_dataset.manifest.content_sha256,
+        )
+
+
+def test_authenticated_runner_requires_and_consumes_persistent_replay_claim(tmp_path):
+    from trading_engine.backtest import BacktestError, CostModel
+    from trading_engine.replay_protection import SQLiteReplayProtectionStore
+    from trading_engine.walk_forward_runner import run_authenticated_walk_forward_backtest
+
+    authenticated, keys = _authenticated_plan()
+    store = SQLiteReplayProtectionStore(tmp_path / "runner-replay.sqlite3")
+
+    class FittedNoSignal:
+        def generate_signal(self, bar, *, has_open_position):
+            return None
+
+    class NoSignalStrategy:
+        def fit(self, training_data):
+            return FittedNoSignal()
+
+    options = dict(
+        trusted_public_keys=keys,
+        replay_protection_store=store,
+        starting_cash=Decimal("1000"),
+        costs=CostModel(
+            fee_bps_per_side=Decimal("0"),
+            spread_bps=Decimal("0"),
+            slippage_bps=Decimal("0"),
+        ),
+        periods_per_year=525600,
+        minimum_windows=1,
+        minimum_observations=2,
+        minimum_closed_trades=0,
+        minimum_ratio_observations=2,
+        minimum_ratio_trades=0,
+    )
+    run_authenticated_walk_forward_backtest(
+        authenticated, NoSignalStrategy, **options
+    )
+    with pytest.raises(BacktestError, match="protección anti-replay"):
+        run_authenticated_walk_forward_backtest(
+            authenticated, NoSignalStrategy, **options
+        )

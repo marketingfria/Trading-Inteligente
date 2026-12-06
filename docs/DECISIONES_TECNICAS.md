@@ -203,3 +203,23 @@ Siguen pendientes: almacén de claves confiables gestionado por despliegue, rota
 5. Añadir configuración operativa para claves públicas confiables y documentación de despliegue/rotación.
 
 Hasta completar y probar todas las etapas, la procedencia criptográfica seguirá marcada como no disponible. Ningún resultado de backtest debe presentarse como autenticado por proveedor. Esta decisión no habilita trading, órdenes ni uso de dinero real.
+
+
+### Protección anti-replay persistente del motor autenticado
+
+El runner `run_authenticated_walk_forward_backtest()` exige ahora un almacén
+`SQLiteReplayProtectionStore` con una ruta persistente. Tras verificar la firma,
+la confianza de la clave y la correspondencia exacta entre manifiesto y dataset,
+el runner consume atómicamente `manifest_id` e `ingestion_id` antes de ajustar
+estrategias o simular operaciones. Las restricciones UNIQUE de SQLite impiden
+reutilizar cualquiera de los dos identificadores, incluso tras reiniciar el proceso
+o crear otra instancia del almacén. Un fallo del almacén bloquea el backtest.
+
+La protección es de un solo uso: incluso si el backtest falla después de consumir
+el manifiesto, no se permite repetirlo con esos identificadores. Para reintentar
+un experimento debe emitirse una nueva ingestión/manifiesto firmado. El archivo
+SQLite debe residir en almacenamiento duradero, con permisos restringidos y copias
+de seguridad. Esta implementación protege un motor que comparte el mismo archivo
+SQLite; no ofrece coordinación entre múltiples hosts ni sustituye un almacén
+transaccional compartido para despliegues distribuidos. El backend API todavía no
+ingiere manifiestos y no se afirma integración extremo a extremo entre ambos.
