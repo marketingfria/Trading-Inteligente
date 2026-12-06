@@ -55,9 +55,11 @@ def test_downloads_pages_and_validates_closed_ohlcv_without_overlap():
     assert len(result.dataset.bars) == 3
     assert requests[0]["startTime"] == ms(START)
     assert requests[1]["startTime"] == ms(START + timedelta(minutes=2))
-    assert result.raw_payload_sha256 == sha256(
-        json.dumps(pages[0]).encode() + json.dumps(pages[1]).encode()
-    ).hexdigest()
+    framed_payloads = b"".join(
+        len(page).to_bytes(8, byteorder="big") + page
+        for page in (json.dumps(pages[0]).encode(), json.dumps(pages[1]).encode())
+    )
+    assert result.raw_payload_sha256 == sha256(framed_payloads).hexdigest()
 
 
 def test_retries_rate_limit_with_bounded_retry_after():
