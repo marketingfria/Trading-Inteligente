@@ -266,8 +266,10 @@ def build_walk_forward_plan(
 def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
     """Verifica estructura, datasets y hashes antes de confiar en un plan externo.
 
-    No puede reconstruir el dataset de origen completo porque el plan solo
-    conserva su hash; sí verifica cada partición y la identidad derivada.
+    No conserva las barras originales: el hash identifica el contenido de origen
+    y source_bar_count limita los índices, pero ninguno demuestra por sí solo
+    que las particiones pertenezcan criptográficamente a ese origen. Para eso
+    haría falta una referencia externa autenticada o pruebas de inclusión.
     """
     if not isinstance(plan, WalkForwardPlan) or not isinstance(plan.windows, tuple) or not plan.windows:
         raise SplitError("Se requiere un WalkForwardPlan no vacío.")
