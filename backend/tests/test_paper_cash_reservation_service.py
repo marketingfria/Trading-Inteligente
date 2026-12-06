@@ -478,13 +478,16 @@ def test_reservation_cost_snapshot_cannot_be_modified(reservation_context):
         assert saved.step_size == Decimal("0.00100000")
 
 class _ReservationPercentPriceSelector:
-    def __init__(self, reference=None, error=None):
+    def __init__(self, reference=None, error=None, callback=None):
         self.reference = reference
         self.error = error
+        self.callback = callback
         self.calls = []
 
     def get_reference(self, symbol, *, avg_price_mins):
         self.calls.append((symbol, avg_price_mins))
+        if self.callback is not None:
+            self.callback(symbol)
         if self.error is not None:
             raise self.error
         return self.reference
@@ -602,3 +605,69 @@ def test_reservation_fails_closed_when_percent_price_reference_unavailable(reser
                 PaperCashReservationModel.order_id == order_id
             )
         ) == 0
+
+def _replace_approved_percent_price_rule(symbol):
+    now = datetime.now(timezone.utc)
+    with SessionLocal.begin() as session:
+        previous = session.scalar(
+            select(PaperTradingRuleModel).where(
+                PaperTradingRuleModel.symbol == symbol,
+                PaperTradingRuleModel.status == "APPROVED",
+            )
+        )
+        next_version = previous.version + 1
+        previous.status = "RETIRED"
+        session.flush()
+        session.add(PaperTradingRuleModel(
+            id=str(uuid4()), symbol=symbol, quote_currency="USDT",
+            version=next_version, provider="BINANCE",
+            source_reference="https://data-api.binance.vision",
+            captured_at=now, tick_size=Decimal("0.01"),
+            step_size=Decimal("0.001"), min_quantity=Decimal("0.001"),
+            max_quantity=Decimal("100"), min_notional=Decimal("5"),
+            percent_price_multiplier_up=Decimal("1.2"),
+            percent_price_multiplier_down=Decimal("0.8"),
+            percent_price_avg_price_mins=0,
+            validation_status="VALIDATED", status="APPROVED",
+            created_at=now, approved_at=now,
+            approved_by="reservation-test-operator",
+            approval_reason="Concurrent replacement fixture",
+        ))
+
+
+def test_reservation_rejects_rule_change_during_reference_lookup(reservation_context):
+    _, order_id, symbol, _, _ = reservation_context
+    _enable_percent_price_rule(symbol, str(uuid4()))
+    selector = _ReservationPercentPriceSelector(
+        _reservation_reference(symbol),
+        callback=_replace_approved_percent_price_rule,
+    )
+    service = PaperCashReservationService(percent_price_selector=selector)
+
+    with pytest.raises(CashReservationPercentPriceError):
+        service.reserve(order_id, idempotency_key="reserve-pct-rule-race-01")
+
+    with SessionLocal() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationModel).where(
+                PaperCashReservationModel.order_id == order_id
+            )
+        ) == 0
+
+
+def test_percent_price_reservation_evidence_is_immutable(reservation_context):
+    _, order_id, symbol, _, _ = reservation_context
+    _enable_percent_price_rule(symbol, str(uuid4()))
+    selector = _ReservationPercentPriceSelector(_reservation_reference(symbol))
+    reservation = PaperCashReservationService(
+        percent_price_selector=selector
+    ).reserve(order_id, idempotency_key="reserve-pct-immutable-01")
+
+    assert reservation.percent_price_evidence["accepted"] is True
+    with pytest.raises(DBAPIError):
+        with SessionLocal.begin() as session:
+            session.execute(
+                update(PaperCashReservationModel)
+                .where(PaperCashReservationModel.id == str(reservation.id))
+                .values(percent_price_evidence={"accepted": False})
+            )
