@@ -4,7 +4,6 @@ from decimal import Decimal
 import pytest
 
 from trading_engine.backtest import (
-    BacktestError,
     MarketSignal,
     SignalAction,
     SimulationLedger,
@@ -96,7 +95,7 @@ def test_flat_equity_has_zero_volatility_and_no_downside_not_zero_ratios():
     assert metrics.sortino_ratio is None
     assert metrics.sortino_status == "NO_DOWNSIDE_DEVIATION"
     assert metrics.profit_factor is None
-    assert metrics.profit_factor_status == "NO_LOSING_TRADES"
+    assert metrics.profit_factor_status == "NO_CLOSED_TRADES"
     assert metrics.win_rate is None
 
 
@@ -113,7 +112,7 @@ def test_open_position_is_not_counted_as_closed_trade():
     )
     assert metrics.closed_trades == 0
     assert metrics.win_rate is None
-    assert metrics.profit_factor_status == "NO_LOSING_TRADES"
+    assert metrics.profit_factor_status == "NO_CLOSED_TRADES"
 
 
 @pytest.mark.parametrize("kwargs", [
