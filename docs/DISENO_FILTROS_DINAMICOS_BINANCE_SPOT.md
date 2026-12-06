@@ -184,3 +184,23 @@ Se añadió:
 El adaptador consulta el endpoint público `GET /api/v3/trades?symbol=...&limit=1`, exige exactamente una operación y conserva precio Decimal, ID de operación, timestamp de origen, hora de recepción y edad. Rechaza símbolos mal formados, precios no finitos/no positivos, timestamps inválidos, respuestas mal formadas y datos obsoletos/futuros. No utiliza el ticker `lastPrice`.
 
 **Alcance deliberado:** este proveedor no está integrado todavía con el selector de referencia ni con el validador. Tampoco resuelve el VWAP exacto de ventanas positivas cuando `/api/v3/avgPrice` no coincide con `avgPriceMins`. No cambia el estado `PENDING`, la aprobación ni la ejecución. Los límites iniciales de frescura de 5 s y tolerancia futura de 2 s son barreras conservadoras de esta etapa y deberán validarse antes de habilitar el filtro.
+
+
+## 11. Proveedor VWAP exacto por ventana (aislado)
+
+Se añadió:
+- `backend/app/services/binance_trade_vwap_service.py`
+- `backend/tests/test_binance_trade_vwap_service.py`
+
+El proveedor consulta `GET /api/v3/aggTrades` del dominio público `data-api.binance.vision` con `startTime` y `endTime` en milisegundos para delimitar la ventana móvil exacta. Calcula el VWAP con aritmética Decimal (`sum(price × base_qty) / sum(base_qty)`) y conserva ventana, primera/última operación, número de operaciones, volumen base y volumen cotizado.
+
+- Página máxima: 1.000 operaciones agregadas; continúa con `fromId` cuando la página está llena.
+- Límite de paginación: configurable y finito; si no puede demostrar que completó la ventana, falla cerrado.
+- Rechaza datos mal formados, precios/cantidades no positivos, IDs repetidos/no crecientes, operaciones anteriores a la ventana y ausencia de operaciones.
+- El intervalo admitido en este primer adaptador es 1–1.440 minutos; las ventanas superiores se rechazan explícitamente.
+
+**Límite:** no está conectado al selector ni al validador. El resultado no autoriza aprobación ni órdenes. La cobertura de la ventana y el comportamiento real de paginación deben quedar confirmados por CI y pruebas de integración con fixtures representativos antes de conectarlo. No se usa un promedio aproximado, ticker 24 h ni velas como sustituto.
+
+Fuente oficial del endpoint y paginación:
+- Binance Spot REST API — Compressed/Aggregate Trades: https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#compressedaggregate-trades-list
+- Binance Market Data Only: https://github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md
