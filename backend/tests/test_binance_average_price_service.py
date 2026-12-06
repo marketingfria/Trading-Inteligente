@@ -17,11 +17,13 @@ CLOSE_MS = int(NOW.timestamp() * 1000)
 
 
 def _service(payload=None, *, clock=lambda: NOW):
-    raw = json.dumps(payload or {
-        "mins": 5,
-        "price": "91234.12000000",
-        "closeTime": CLOSE_MS,
-    }).encode()
+    if payload is None:
+        payload = {
+            "mins": 5,
+            "price": "91234.12000000",
+            "closeTime": CLOSE_MS,
+        }
+    raw = json.dumps(payload).encode()
     return BinanceAveragePriceService(fetcher=lambda symbol: raw, clock=clock)
 
 
@@ -41,7 +43,7 @@ def test_rejects_window_mismatch_instead_of_substituting_another_average():
 
 @pytest.mark.parametrize("payload", [
     [],
-    {"mins": 5, "price": "1", "closeTime": CLOSE_MS},
+    {"mins": 5, "closeTime": CLOSE_MS},
     {"mins": True, "price": "1", "closeTime": CLOSE_MS},
     {"mins": 5, "price": "NaN", "closeTime": CLOSE_MS},
     {"mins": 5, "price": "Infinity", "closeTime": CLOSE_MS},
