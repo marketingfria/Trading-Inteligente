@@ -9,7 +9,7 @@ from typing import Sequence
 
 from .metrics import PerformanceMetrics, calculate_performance_metrics
 from .results import BacktestResult
-from .validation import WalkForwardPlan
+from .validation import SplitError, WalkForwardPlan, validate_walk_forward_plan
 
 
 _ZERO = Decimal("0")
@@ -105,8 +105,10 @@ def evaluate_walk_forward_results(
     validación de su ventana. El llamador declara cuántas configuraciones se
     probaron en total; el módulo no puede verificar intentos externos omitidos.
     """
-    if not isinstance(plan, WalkForwardPlan) or not plan.windows:
-        raise WalkForwardEvaluationError("Se requiere un WalkForwardPlan no vacío.")
+    try:
+        validate_walk_forward_plan(plan)
+    except SplitError as exc:
+        raise WalkForwardEvaluationError(f"Plan walk-forward inválido: {exc}") from exc
     if not isinstance(results, (tuple, list)) or len(results) != len(plan.windows):
         raise WalkForwardEvaluationError("Debe existir exactamente un resultado por ventana.")
     for name, value in (
