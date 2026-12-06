@@ -50,6 +50,7 @@ class PaperTradingRuleValidator:
             or order.symbol != rule.symbol
             or rule.quote_currency != "USDT"
             or rule.status != "APPROVED"
+            or rule.validation_status != "VALIDATED"
         ):
             raise TradingRuleValidationError("La orden o la regla no pertenecen al alcance LIMIT LONG USDT.")
 
