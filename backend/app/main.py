@@ -15,6 +15,7 @@ from app.schemas.reconciliation import ReconciliationResponse
 from app.schemas.risk import RiskAssessmentHistoryResponse, RiskCheckRequest, RiskCheckResponse
 from app.schemas.system import SystemStatus
 from app.services.binance_ticker_stream import BinanceTickerStream
+from app.services.authenticated_backtest_service import AuthenticatedBacktestService
 from app.services.market_data_service import MarketDataService
 from app.services.market_data_health_service import MarketDataHealthService
 from app.services.portfolio_service import (
@@ -29,6 +30,7 @@ from app.services.portfolio_service import (
 from app.services.risk_service import PortfolioMissingForRiskError, risk_assessment_service
 from app.services.system_service import get_system_status
 from trading_engine.trusted_keys import SQLiteTrustedKeyStore, TrustedKeyStoreError
+from trading_engine.replay_protection import SQLiteReplayProtectionStore
 
 
 def _env_enabled() -> bool:
@@ -58,6 +60,16 @@ def _trusted_keys_path(value: str | Path | None = None) -> Path | None:
     return path
 
 
+def _authenticated_replay_path(value: str | Path | None = None) -> Path | None:
+    configured = value if value is not None else os.getenv("AUTHENTICATED_BACKTEST_REPLAY_DB_PATH")
+    if configured is None or not str(configured).strip():
+        return None
+    path = Path(configured).expanduser()
+    if not path.is_absolute():
+        raise ValueError("AUTHENTICATED_BACKTEST_REPLAY_DB_PATH debe ser una ruta absoluta.")
+    return path
+
+
 def create_app(
     *,
     market_data_enabled: bool | None = None,
@@ -65,8 +77,10 @@ def create_app(
     market_data_session_factory=SessionLocal,
     market_data_connect_factory=None,
     trusted_source_keys_database_path: str | Path | None = None,
+    authenticated_backtest_replay_database_path: str | Path | None = None,
 ) -> FastAPI:
     trusted_keys_path = _trusted_keys_path(trusted_source_keys_database_path)
+    replay_path = _authenticated_replay_path(authenticated_backtest_replay_database_path)
     enabled = _env_enabled() if market_data_enabled is None else market_data_enabled
     symbols = _env_symbols() if market_data_symbols is None else [
         item.strip().upper() for item in market_data_symbols if item.strip()
@@ -81,6 +95,16 @@ def create_app(
         application.state.trusted_source_key_store = (
             SQLiteTrustedKeyStore(trusted_keys_path) if trusted_keys_path is not None else None
         )
+        application.state.authenticated_backtest_service = None
+        if trusted_keys_path is not None and replay_path is not None:
+            replay_store = SQLiteReplayProtectionStore(replay_path)
+            application.state.authenticated_backtest_service = AuthenticatedBacktestService(
+                trusted_key_store=application.state.trusted_source_key_store,
+                replay_protection_store=replay_store,
+            )
+            application.state.authenticated_replay_protection_store = replay_store
+        else:
+            application.state.authenticated_replay_protection_store = None
         if enabled:
             if not symbols:
                 raise ValueError(
@@ -127,6 +151,8 @@ def create_app(
     application.state.market_feed_stop = None
     application.state.market_data_service = None
     application.state.trusted_source_key_store = None
+    application.state.authenticated_backtest_service = None
+    application.state.authenticated_replay_protection_store = None
 
     @application.get("/health", tags=["Sistema"])
     def health() -> dict[str, str]:
@@ -145,6 +171,7 @@ def create_app(
                 "trust_store": "DISABLED",
                 "active_trusted_keys": 0,
                 "authenticated_ingestion_available": False,
+                "authenticated_backtest_service_available": False,
             }
         try:
             active_keys = store.load_active_public_keys()
@@ -158,6 +185,7 @@ def create_app(
             "trust_store": "READY" if active_keys else "EMPTY",
             "active_trusted_keys": len(active_keys),
             "authenticated_ingestion_available": False,
+            "authenticated_backtest_service_available": request.app.state.authenticated_backtest_service is not None,
         }
 
     @application.get("/api/v1/market-data/status", tags=["Datos de mercado"])
