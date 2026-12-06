@@ -105,3 +105,70 @@ def test_source_manifest_rejects_raw_payload_hash_mismatch():
             trusted_public_keys={"test-key-1": private_key.public_key()},
             raw_payload=b'{"symbol":"ETHUSDT","bars":[]}',
         )
+
+
+def test_source_manifest_accepts_precomputed_raw_page_digest():
+    import hashlib
+
+    digest = hashlib.sha256(b"framed-binance-pages").hexdigest()
+    dataset, private_key, manifest = _signed_with_digest(digest)
+    verify_source_dataset_manifest(
+        manifest,
+        dataset=dataset,
+        trusted_public_keys={"test-key-1": private_key.public_key()},
+        raw_payload_sha256=digest,
+    )
+
+
+def _signed_with_digest(digest):
+    dataset = make_dataset(30)
+    private_key = Ed25519PrivateKey.generate()
+    manifest = sign_source_dataset_manifest(
+        dataset,
+        manifest_id="manifest-digest-001",
+        ingestion_id="ingestion-digest-001",
+        market="SPOT",
+        endpoint="/api/v3/klines",
+        issued_at=dataset.manifest.captured_at + timedelta(seconds=1),
+        key_id="test-key-1",
+        private_key=private_key,
+        raw_payload_sha256=digest,
+    )
+    return dataset, private_key, manifest
+
+
+def test_source_manifest_rejects_mismatched_precomputed_raw_digest():
+    import hashlib
+
+    digest = hashlib.sha256(b"framed-binance-pages").hexdigest()
+    dataset, private_key, manifest = _signed_with_digest(digest)
+    wrong_digest = hashlib.sha256(b"different-pages").hexdigest()
+    with pytest.raises(SourceManifestError, match="payload bruto"):
+        verify_source_dataset_manifest(
+            manifest,
+            dataset=dataset,
+            trusted_public_keys={"test-key-1": private_key.public_key()},
+            raw_payload_sha256=wrong_digest,
+        )
+
+
+def test_source_manifest_rejects_ambiguous_raw_payload_inputs():
+    import hashlib
+
+    raw = b"raw"
+    digest = hashlib.sha256(raw).hexdigest()
+    dataset = make_dataset(30)
+    private_key = Ed25519PrivateKey.generate()
+    with pytest.raises(SourceManifestError, match="no ambos"):
+        sign_source_dataset_manifest(
+            dataset,
+            manifest_id="manifest-digest-002",
+            ingestion_id="ingestion-digest-002",
+            market="SPOT",
+            endpoint="/api/v3/klines",
+            issued_at=dataset.manifest.captured_at + timedelta(seconds=1),
+            key_id="test-key-1",
+            private_key=private_key,
+            raw_payload=raw,
+            raw_payload_sha256=digest,
+        )
