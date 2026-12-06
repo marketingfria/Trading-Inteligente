@@ -69,3 +69,16 @@ Esta separación por barras es una protección temporal básica. En estrategias 
 - La longitud de entrenamiento es fija (rolling), no expanding.
 - El plan no elige la mejor configuración. Toda selección basada en varias ventanas sigue teniendo riesgo de sobreajuste por pruebas múltiples; registrar el número de configuraciones intentadas y limitar la búsqueda.
 - Tras congelar la configuración usando solo train/validation, ejecutar una única evaluación final sobre el holdout reservado. No reajustar tras ver ese resultado.
+
+
+## Evaluación agregada walk-forward implementada
+
+El módulo `engine/trading_engine/walk_forward.py` agrega resultados `BacktestResult` ya calculados, uno por cada ventana del plan. No ejecuta estrategias ni selecciona parámetros.
+
+- Exige correspondencia exacta entre cada resultado y el SHA-256 del dataset de validación de su ventana; faltantes, duplicados por orden incorrecto o resultados de otro tramo se rechazan.
+- Informa retorno mediano, dispersión (desviación estándar poblacional), mínimo, máximo, proporción de ventanas positivas, drawdown mediano y peor drawdown.
+- Conserva métricas y hashes por ventana y calcula un SHA-256 del informe agregado para reproducibilidad.
+- La etiqueta `OVERLAPPING_VALIDATION_WINDOWS` prevalece cuando `step_bars < validation_bars`: los segmentos solapados no deben interpretarse como observaciones independientes ni como evidencia de tamaño muestral equivalente.
+- Si no hay solapamiento pero hay menos de `minimum_windows`, el estado es `INSUFFICIENT_WINDOWS`; las estadísticas descriptivas se muestran, pero la muestra se marca insuficiente.
+- `configuration_count` y `maximum_configurations` hacen visible y limitan el número declarado de configuraciones probadas. El contador debe incluir todos los intentos de la investigación; el módulo no puede detectar configuraciones ensayadas fuera de este proceso.
+- Un resultado agregado no demuestra rentabilidad futura. La selección de una configuración debe concluirse sin consultar el holdout; después se realiza una única evaluación final sobre ese holdout, sin reajustes posteriores.
