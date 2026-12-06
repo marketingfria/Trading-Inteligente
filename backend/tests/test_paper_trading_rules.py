@@ -12,6 +12,7 @@ from app.db.session import SessionLocal, engine
 from app.services.paper_trading_rule_approval_service import (
     PaperTradingRuleApprovalService,
     TradingRuleInputError,
+    TradingRuleStateError,
 )
 from app.services.paper_trading_rule_validator import (
     TradingRulePriceTickError,
@@ -98,7 +99,7 @@ def test_rule_draft_rejects_invalid_or_unverifiable_inputs(overrides):
 def test_rule_approval_fails_closed_when_validation_is_pending():
     service = PaperTradingRuleApprovalService()
     draft = _draft(service, validation_status="PENDING")
-    with pytest.raises(Exception, match="validación pendiente"):
+    with pytest.raises(TradingRuleStateError, match="validación pendiente"):
         service.approve(
             draft.id, approved_by="operator", approval_reason="Should be blocked"
         )
