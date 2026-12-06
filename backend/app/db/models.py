@@ -280,6 +280,7 @@ class PaperTradingRuleModel(Base):
         CheckConstraint("min_quantity > 0", name="ck_paper_trading_rules_min_quantity_positive"),
         CheckConstraint("max_quantity >= min_quantity", name="ck_paper_trading_rules_quantity_range"),
         CheckConstraint("min_notional > 0", name="ck_paper_trading_rules_min_notional_positive"),
+        CheckConstraint("validation_status IN ('PENDING', 'VALIDATED')", name="ck_paper_trading_rules_validation_status"),
         CheckConstraint(
             "status IN ('DRAFT', 'APPROVED', 'RETIRED')",
             name="ck_paper_trading_rules_status",
