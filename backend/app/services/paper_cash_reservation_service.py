@@ -25,6 +25,11 @@ from app.services.paper_trading_rule_validator import (
     PaperTradingRuleValidator,
     TradingRuleValidationError,
 )
+from app.services.percent_price_reference_selector import (
+    PercentPriceReferenceSelector,
+    PercentPriceReferenceSelectionError,
+)
+from app.services.percent_price_evaluator import PercentPriceEvaluator
 
 
 class CashReservationPortfolioMissingError(Exception):
@@ -63,6 +68,10 @@ class CashReservationTradingRuleStaleError(Exception):
     pass
 
 
+class CashReservationPercentPriceError(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class PaperCashReservationSnapshot:
     id: UUID
@@ -96,6 +105,8 @@ class PaperCashReservationService:
         estimate_service: PaperCashEstimateService | None = None,
         trading_rule_validator: PaperTradingRuleValidator | None = None,
         max_rule_age: timedelta = timedelta(hours=24),
+        percent_price_selector: PercentPriceReferenceSelector | None = None,
+        percent_price_evaluator: PercentPriceEvaluator | None = None,
     ) -> None:
         if max_rule_age <= timedelta(0):
             raise ValueError("La antigüedad máxima de reglas debe ser positiva.")
@@ -104,6 +115,8 @@ class PaperCashReservationService:
         self._portfolio_service = PortfolioService(session_factory)
         self._trading_rule_validator = trading_rule_validator or PaperTradingRuleValidator()
         self._max_rule_age = max_rule_age
+        self._percent_price_selector = percent_price_selector or PercentPriceReferenceSelector()
+        self._percent_price_evaluator = percent_price_evaluator or PercentPriceEvaluator()
 
     def reserve(
         self, order_id: UUID, *, idempotency_key: str
@@ -111,6 +124,71 @@ class PaperCashReservationService:
         key = idempotency_key.strip()
         if not key or len(key) > 128:
             raise ValueError("La clave idempotente debe tener entre 1 y 128 caracteres.")
+
+        # Read detached snapshots first. Any network request happens after this
+        # session closes and before portfolio/order locks are acquired.
+        with self._session_factory() as pre_session:
+            pre_order = pre_session.get(PaperOrderModel, str(order_id))
+            if pre_order is None:
+                raise CashReservationOrderNotFoundError
+            pre_rule_rows = pre_session.scalars(
+                select(PaperTradingRuleModel).where(
+                    PaperTradingRuleModel.symbol == pre_order.symbol,
+                    PaperTradingRuleModel.quote_currency == "USDT",
+                    PaperTradingRuleModel.status == "APPROVED",
+                )
+            ).all()
+            if len(pre_rule_rows) != 1:
+                raise CashReservationTradingRuleNotApprovedError(
+                    "No existe una única regla de mercado APPROVED para el símbolo."
+                )
+            pre_rule = PaperTradingRuleApprovalService._snapshot(pre_rule_rows[0])
+            order_snapshot = (
+                pre_order.symbol, pre_order.side, pre_order.order_type,
+                pre_order.quantity, pre_order.limit_price, pre_order.status,
+            )
+
+        percent_price_evidence = None
+        has_percent_price = pre_rule.percent_price_multiplier_up is not None
+        if has_percent_price:
+            try:
+                reference = self._percent_price_selector.get_reference(
+                    pre_rule.symbol,
+                    avg_price_mins=pre_rule.percent_price_avg_price_mins,
+                )
+            except PercentPriceReferenceSelectionError as exc:
+                raise CashReservationPercentPriceError(
+                    "No se pudo obtener una referencia PERCENT_PRICE verificable."
+                ) from exc
+            evaluation_time = datetime.now(timezone.utc)
+            evaluation = self._percent_price_evaluator.evaluate(
+                rule=pre_rule,
+                reference=reference,
+                order_price=pre_order.limit_price,
+                now=evaluation_time,
+            )
+            percent_price_evidence = {
+                "applicable": True,
+                "rule_id": str(pre_rule.id),
+                "rule_version": pre_rule.version,
+                "symbol": pre_rule.symbol,
+                "source": reference.source,
+                "interval_minutes": reference.interval_minutes,
+                "reference_price": str(reference.price),
+                "source_timestamp": reference.source_timestamp.isoformat(),
+                "received_at": reference.received_at.isoformat(),
+                "lower_bound": str(evaluation.lower_bound) if evaluation.lower_bound is not None else None,
+                "upper_bound": str(evaluation.upper_bound) if evaluation.upper_bound is not None else None,
+                "order_price": str(pre_order.limit_price),
+                "accepted": evaluation.accepted,
+                "reason": evaluation.reason,
+                "evaluated_at": evaluation.evaluated_at.isoformat(),
+                "metadata": reference.metadata,
+            }
+            if not evaluation.accepted:
+                raise CashReservationPercentPriceError(
+                    f"El filtro PERCENT_PRICE rechazó la orden: {evaluation.reason}."
+                )
 
         try:
             with self._session_factory.begin() as session:
@@ -177,6 +255,34 @@ class PaperCashReservationService:
                         "No existe una única regla de mercado APPROVED para el símbolo."
                     )
                 rule = rule_rows[0]
+                current_order_snapshot = (
+                    order.symbol, order.side, order.order_type,
+                    order.quantity, order.limit_price, order.status,
+                )
+                if current_order_snapshot != order_snapshot:
+                    raise CashReservationPercentPriceError(
+                        "La orden cambió mientras se consultaba la referencia; reintenta."
+                    )
+                current_rule_snapshot = PaperTradingRuleApprovalService._snapshot(rule)
+                if (
+                    current_rule_snapshot.id != pre_rule.id
+                    or current_rule_snapshot.version != pre_rule.version
+                    or current_rule_snapshot.symbol != pre_rule.symbol
+                    or current_rule_snapshot.status != "APPROVED"
+                    or current_rule_snapshot.validation_status != pre_rule.validation_status
+                    or current_rule_snapshot.percent_price_multiplier_up != pre_rule.percent_price_multiplier_up
+                    or current_rule_snapshot.percent_price_multiplier_down != pre_rule.percent_price_multiplier_down
+                    or current_rule_snapshot.percent_price_avg_price_mins != pre_rule.percent_price_avg_price_mins
+                    or current_rule_snapshot.captured_at != pre_rule.captured_at
+                ):
+                    raise CashReservationPercentPriceError(
+                        "La regla de mercado cambió durante la consulta; no se crea la reserva."
+                    )
+                if len(rule_rows) != 1:
+                    raise CashReservationTradingRuleNotApprovedError(
+                        "No existe una única regla de mercado APPROVED para el símbolo."
+                    )
+                rule = rule_rows[0]
                 captured_at = self._utc(rule.captured_at)
                 rule_age = datetime.now(timezone.utc) - captured_at
                 if rule_age < timedelta(seconds=-2) or rule_age > self._max_rule_age:
@@ -185,7 +291,9 @@ class PaperCashReservationService:
                     )
                 try:
                     rule_snapshot = PaperTradingRuleApprovalService._snapshot(rule)
-                    self._trading_rule_validator.validate(order, rule_snapshot)
+                    self._trading_rule_validator.validate(
+                        order, rule_snapshot, percent_price_validated=has_percent_price
+                    )
                 except TradingRuleValidationError as exc:
                     raise CashReservationTradingRuleValidationError(
                         "La orden no cumple las reglas de mercado aprobadas."
@@ -223,6 +331,7 @@ class PaperCashReservationService:
                     min_quantity=rule.min_quantity,
                     max_quantity=rule.max_quantity,
                     min_notional=rule.min_notional,
+                    percent_price_evidence=percent_price_evidence,
                     amount=estimate.required_cash,
                     currency=estimate.quote_currency,
                     status="ACTIVE",
