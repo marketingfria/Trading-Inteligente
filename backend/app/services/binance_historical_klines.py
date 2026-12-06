@@ -31,7 +31,7 @@ _ENDPOINT = "https://data-api.binance.vision/api/v3/klines"
 _SOURCE = "BINANCE_SPOT_REST"
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
-_DECIMAL_RE = re.compile(r"^[0-9]+(?:\\.[0-9]+)?$")
+_DECIMAL_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
 _INTERVAL_DURATION = {
     "1m": timedelta(minutes=1),
     "3m": timedelta(minutes=3),
