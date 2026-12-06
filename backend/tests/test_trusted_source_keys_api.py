@@ -38,6 +38,7 @@ def test_trusted_source_key_store_is_initialized_from_absolute_path(tmp_path):
         "trust_store": "EMPTY",
         "active_trusted_keys": 0,
         "authenticated_ingestion_available": False,
+        "authenticated_backtest_service_available": False,
     }
     assert database.exists()
     if os.name == "posix":
@@ -85,6 +86,7 @@ def test_source_provenance_status_counts_active_keys_without_exposing_key_ids(tm
         "trust_store": "READY",
         "active_trusted_keys": 1,
         "authenticated_ingestion_available": False,
+        "authenticated_backtest_service_available": False,
     }
     assert "private-internal-key-id" not in response.text
 
