@@ -327,7 +327,6 @@ def downgrade() -> None:
         op.execute("DROP TRIGGER IF EXISTS trg_percent_price_validation_evidence_immutable ON percent_price_rule_validations")
         op.execute("DROP FUNCTION IF EXISTS validate_percent_price_validation_evidence()")
         op.execute("DROP FUNCTION IF EXISTS prevent_percent_price_validation_evidence_mutation()")
-        op.execute("DROP TABLE IF EXISTS percent_price_rule_validations")
         # A downgrade must not leave the relaxed validation transition in place.
         op.execute("""
             CREATE OR REPLACE FUNCTION prevent_paper_trading_rule_validation_mutation()
@@ -339,5 +338,38 @@ def downgrade() -> None:
                 RETURN NEW;
             END;
             $fn$ LANGUAGE plpgsql;
+        """)
+    if bind.dialect.name == "sqlite":
+        same = """
+            NEW.id IS OLD.id AND NEW.symbol IS OLD.symbol
+            AND NEW.quote_currency IS OLD.quote_currency AND NEW.version IS OLD.version
+            AND NEW.provider IS OLD.provider AND NEW.source_reference IS OLD.source_reference
+            AND NEW.captured_at IS OLD.captured_at AND NEW.tick_size IS OLD.tick_size
+            AND NEW.step_size IS OLD.step_size AND NEW.min_quantity IS OLD.min_quantity
+            AND NEW.max_quantity IS OLD.max_quantity AND NEW.min_notional IS OLD.min_notional
+            AND NEW.percent_price_multiplier_up IS OLD.percent_price_multiplier_up
+            AND NEW.percent_price_multiplier_down IS OLD.percent_price_multiplier_down
+            AND NEW.percent_price_avg_price_mins IS OLD.percent_price_avg_price_mins
+            AND NEW.validation_status IS OLD.validation_status
+            AND NEW.created_at IS OLD.created_at
+        """
+        op.execute(f"""
+            CREATE TRIGGER trg_paper_trading_rules_immutable_update
+            BEFORE UPDATE ON paper_trading_rules
+            WHEN NOT (
+                (OLD.status = 'DRAFT' AND NEW.status = 'APPROVED'
+                 AND NEW.approved_at IS NOT NULL AND NEW.approved_by IS NOT NULL
+                 AND length(trim(NEW.approved_by)) > 0
+                 AND NEW.approval_reason IS NOT NULL
+                 AND length(trim(NEW.approval_reason)) > 0
+                 AND {same})
+                OR
+                (OLD.status = 'APPROVED' AND NEW.status = 'RETIRED'
+                 AND NEW.approved_at IS OLD.approved_at
+                 AND NEW.approved_by IS OLD.approved_by
+                 AND NEW.approval_reason IS OLD.approval_reason
+                 AND {same})
+            )
+            BEGIN SELECT RAISE(ABORT, 'paper trading rules are immutable outside approval transitions'); END;
         """)
     op.drop_table("percent_price_rule_validations")
