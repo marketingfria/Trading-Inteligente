@@ -202,3 +202,142 @@ def test_cancelled_order_is_recorded_without_market_evaluation(evaluation_contex
     )
     assert result["decision"] == "CANCELLED"
     assert result["execution_authorized"] is False
+
+
+def _add_approved_percent_price_rule(factory, now, *, up="1.1", down="0.9", interval=0):
+    from app.db.models import PaperTradingRuleModel
+
+    rule_id = str(uuid4())
+    with factory.begin() as session:
+        session.add(PaperTradingRuleModel(
+            id=rule_id,
+            symbol="BTCUSDT",
+            quote_currency="USDT",
+            version=1,
+            provider="BINANCE",
+            source_reference="https://data-api.binance.vision",
+            captured_at=now,
+            tick_size=Decimal("0.01"),
+            step_size=Decimal("0.00001"),
+            min_quantity=Decimal("0.00001"),
+            max_quantity=Decimal("100"),
+            min_notional=Decimal("5"),
+            percent_price_multiplier_up=Decimal(up),
+            percent_price_multiplier_down=Decimal(down),
+            percent_price_avg_price_mins=interval,
+            validation_status="VALIDATED",
+            status="APPROVED",
+            created_at=now,
+            approved_at=now,
+            approved_by="test-operator",
+            approval_reason="Automated test fixture",
+        ))
+    return rule_id
+
+
+class _FixedPercentPriceSelector:
+    def __init__(self, snapshot):
+        self.snapshot = snapshot
+        self.calls = []
+
+    def get_reference(self, symbol, *, avg_price_mins):
+        self.calls.append((symbol, avg_price_mins))
+        return self.snapshot
+
+
+def _percent_reference(now, *, price="100", interval=0):
+    from app.services.percent_price_reference_selector import PercentPriceReferenceSnapshot
+
+    return PercentPriceReferenceSnapshot(
+        symbol="BTCUSDT",
+        price=Decimal(price),
+        source="BINANCE_LAST_TRADE" if interval == 0 else "BINANCE_AVERAGE_PRICE",
+        interval_minutes=interval,
+        source_timestamp=now,
+        received_at=now,
+        metadata={"test": True},
+    )
+
+
+def test_limit_evaluation_records_accepted_percent_price_evidence(evaluation_context):
+    engine, factory, market, _service, order_id, now = evaluation_context
+    add_quote(market, now, bid="99", ask="100")
+    with factory.begin() as session:
+        order = session.get(PaperOrderModel, order_id)
+        order.order_type = "LIMIT"
+        order.limit_price = Decimal("100")
+    _add_approved_percent_price_rule(factory, now)
+    selector = _FixedPercentPriceSelector(_percent_reference(now))
+    service = PaperOrderEvaluationService(
+        market, factory, percent_price_selector=selector
+    )
+
+    result = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at=now, now=now,
+    )
+
+    assert result["decision"] == "BLOCKED_RISK_POLICY"
+    assert result["percent_price"]["applicable"] is True
+    assert result["percent_price"]["accepted"] is True
+    assert result["percent_price"]["lower_bound"] == "90.0"
+    assert result["percent_price"]["upper_bound"] == "110.0"
+    assert result["percent_price"]["source"] == "BINANCE_LAST_TRADE"
+    assert selector.calls == [("BTCUSDT", 0)]
+    assert result["execution_authorized"] is False
+    assert result["fills_created"] is False
+    assert result["positions_changed"] is False
+    assert result["ledger_changed"] is False
+
+
+def test_limit_evaluation_blocks_percent_price_outside_dynamic_bounds(evaluation_context):
+    engine, factory, market, _service, order_id, now = evaluation_context
+    add_quote(market, now, bid="99", ask="100")
+    with factory.begin() as session:
+        order = session.get(PaperOrderModel, order_id)
+        order.order_type = "LIMIT"
+        order.limit_price = Decimal("120")
+    _add_approved_percent_price_rule(factory, now)
+    selector = _FixedPercentPriceSelector(_percent_reference(now))
+    service = PaperOrderEvaluationService(
+        market, factory, percent_price_selector=selector
+    )
+
+    result = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at=now, now=now,
+    )
+
+    assert result["decision"] == "BLOCKED_RISK_POLICY"
+    assert result["percent_price"]["accepted"] is False
+    assert result["percent_price"]["reason"] == "OUTSIDE_PERCENT_PRICE"
+    assert result["percent_price"]["lower_bound"] == "90.0"
+    assert result["percent_price"]["upper_bound"] == "110.0"
+    assert result["execution_authorized"] is False
+
+
+def test_limit_evaluation_fails_closed_when_percent_price_reference_is_unavailable(evaluation_context):
+    engine, factory, market, _service, order_id, now = evaluation_context
+    add_quote(market, now, bid="99", ask="100")
+    with factory.begin() as session:
+        order = session.get(PaperOrderModel, order_id)
+        order.order_type = "LIMIT"
+        order.limit_price = Decimal("100")
+    _add_approved_percent_price_rule(factory, now)
+
+    class FailingSelector:
+        def get_reference(self, symbol, *, avg_price_mins):
+            raise RuntimeError("provider unavailable")
+
+    service = PaperOrderEvaluationService(
+        market, factory, percent_price_selector=FailingSelector()
+    )
+    result = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at=now, now=now,
+    )
+
+    assert result["decision"] == "BLOCKED_RISK_POLICY"
+    assert result["percent_price"]["accepted"] is False
+    assert result["percent_price"]["reason"] == "PERCENT_PRICE_REFERENCE_UNAVAILABLE"
+    assert result["execution_authorized"] is False
