@@ -204,3 +204,20 @@ El proveedor consulta `GET /api/v3/aggTrades` del dominio público `data-api.bin
 Fuente oficial del endpoint y paginación:
 - Binance Spot REST API — Compressed/Aggregate Trades: https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#compressedaggregate-trades-list
 - Binance Market Data Only: https://github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md
+
+
+## Implementación aislada — selector y evaluador PERCENT_PRICE
+
+El selector `PercentPriceReferenceSelector` aplica la precedencia documentada por Binance: referencia primaria no nula; si falta y `avgPriceMins=0`, última operación; si la ventana es positiva, promedio solo con intervalo exacto o VWAP de operaciones agregadas dentro de esa ventana. Si una fuente no puede verificarse, no se sustituye por una aproximación.
+
+El evaluador `PercentPriceEvaluator` calcula con Decimal:
+
+- `lower_bound = reference_price × multiplierDown`
+- `upper_bound = reference_price × multiplierUp`
+- La comparación es inclusiva: `lower_bound <= order_price <= upper_bound`.
+
+Antes de aceptar exige regla APPROVED/VALIDATED, símbolo coincidente, precio positivo y finito, fuente permitida, intervalo coincidente para fuentes basadas en ventana y timestamp fresco. Cualquier incumplimiento devuelve un bloqueo con razón explícita.
+
+**Estado:** selector y pruebas superaron CI #331 y #332. El evaluador y sus pruebas están en CI #333/#334 (en curso al actualizar este documento); no declararlos validados hasta que el run del último commit termine en success.
+
+**Aislamiento:** selector y evaluador no aprueban reglas, no crean reservas, no alteran órdenes, fills, posiciones ni ledger y no se conectan al motor. PERCENT_PRICE continúa sin autorización de ejecución. PERCENT_PRICE_BY_SIDE sigue fuera de alcance y bloqueado.
