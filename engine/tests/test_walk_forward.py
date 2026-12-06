@@ -164,7 +164,7 @@ def test_walk_forward_binds_excluded_timestamps_to_source_indices():
     window = plan.windows[0]
     altered_window = replace(
         window,
-        excluded_open_times=(window.excluded_open_times[0] + timedelta(minutes=1),)
+        excluded_open_times=(window.excluded_open_times[0] + timedelta(seconds=30),)
         + window.excluded_open_times[1:],
     )
     altered = replace(plan, windows=(altered_window,))
