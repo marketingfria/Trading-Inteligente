@@ -161,6 +161,11 @@ def validate_ohlcv_dataset(
     previous: OHLCVBar | None = None
     gaps: list[datetime] = []
     expected_step = _INTERVALS[first.interval]
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    if (first.open_time - epoch) % expected_step != timedelta(0):
+        raise OHLCVValidationError(
+            "El primer timestamp no está alineado con el límite UTC del intervalo."
+        )
 
     for bar in items:
         if bar.symbol != first.symbol or bar.interval != first.interval:
