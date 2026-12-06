@@ -130,7 +130,7 @@ class BinanceSpotRuleCaptureService:
                 provider="BINANCE_SPOT",
                 source_reference=source_reference,
                 captured_at=captured_at,
-                validation_status="VALIDATED",
+                validation_status="PENDING" if "percent_price_avg_price_mins" in filters else "VALIDATED",
                 **filters,
             )
         except Exception as exc:
@@ -193,7 +193,7 @@ class BinanceSpotRuleCaptureService:
         return row
 
     @classmethod
-    def _parse_filters(cls, raw_filters: object) -> dict[str, Decimal]:
+    def _parse_filters(cls, raw_filters: object) -> dict[str, object]:
         if not isinstance(raw_filters, list):
             raise BinanceRuleSourceError("La lista filters no existe o no es válida.")
 
@@ -202,7 +202,7 @@ class BinanceSpotRuleCaptureService:
             if not isinstance(item, dict) or not isinstance(item.get("filterType"), str):
                 raise BinanceRuleSourceError("Se encontró un filtro mal formado.")
             kind = item["filterType"]
-            if kind in {"PRICE_FILTER", "LOT_SIZE", "MIN_NOTIONAL", "NOTIONAL"}:
+            if kind in {"PRICE_FILTER", "LOT_SIZE", "MIN_NOTIONAL", "NOTIONAL", "PERCENT_PRICE"}:
                 if kind in relevant:
                     raise BinanceRuleSourceError(f"Filtro duplicado: {kind}.")
                 relevant[kind] = item
@@ -249,12 +249,33 @@ class BinanceSpotRuleCaptureService:
         if any(value.as_tuple().exponent < -8 for value in values):
             raise BinanceRuleSourceError("Un filtro supera la precisión decimal soportada (8 decimales).")
 
+        percent_price: dict[str, object] = {}
+        if "PERCENT_PRICE" in relevant:
+            percent = relevant["PERCENT_PRICE"]
+            multiplier_up = cls._positive_decimal(percent.get("multiplierUp"), "multiplierUp")
+            multiplier_down = cls._positive_decimal(percent.get("multiplierDown"), "multiplierDown")
+            avg_price_mins = percent.get("avgPriceMins")
+            if (
+                isinstance(avg_price_mins, bool)
+                or not isinstance(avg_price_mins, int)
+                or avg_price_mins < 0
+            ):
+                raise BinanceRuleSourceError("PERCENT_PRICE.avgPriceMins inválido.")
+            if any(value.as_tuple().exponent < -8 for value in (multiplier_up, multiplier_down)):
+                raise BinanceRuleSourceError("PERCENT_PRICE supera la precisión decimal soportada.")
+            percent_price = {
+                "percent_price_multiplier_up": multiplier_up,
+                "percent_price_multiplier_down": multiplier_down,
+                "percent_price_avg_price_mins": avg_price_mins,
+            }
+
         return {
             "tick_size": tick_size,
             "step_size": step_size,
             "min_quantity": min_quantity,
             "max_quantity": max_quantity,
             "min_notional": max(minimums),
+            **percent_price,
         }
 
     @staticmethod
