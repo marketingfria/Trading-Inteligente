@@ -414,22 +414,6 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
             raise SplitError("Todas las ventanas deben compartir símbolo, intervalo y fuente.")
         if train.bars[-1].close_time >= validation.bars[0].open_time:
             raise SplitError("Train y validation se solapan o no están separados cronológicamente.")
-        if window.excluded_open_times != plan.source_bar_open_times[
-            window.train_end_index:window.validation_start_index
-        ]:
-            raise SplitError("Las barras excluidas no coinciden con sus índices en el dataset de origen.")
-        for label, dataset, start_index, end_index in (
-            ("train", train, window.train_start_index, window.train_end_index),
-            ("validation", validation, window.validation_start_index, window.validation_end_index),
-        ):
-            expected_source_hashes = plan.source_bar_sha256[start_index:end_index]
-            actual_source_hashes = tuple(ohlcv_bar_sha256(bar) for bar in dataset.bars)
-            expected_source_times = plan.source_bar_open_times[start_index:end_index]
-            actual_source_times = tuple(bar.open_time for bar in dataset.bars)
-            if actual_source_hashes != expected_source_hashes or actual_source_times != expected_source_times:
-                raise SplitError(
-                    f"El dataset {label} no coincide con las barras de sus índices de origen."
-                )
         excluded = window.excluded_open_times
         interval_step = _interval_delta(train.manifest.interval)
         epoch = datetime(1970, 1, 1, tzinfo=train.bars[0].open_time.tzinfo)
@@ -447,6 +431,22 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
                 )
         if train.bars[-1].close_time >= validation.bars[0].open_time:
             raise SplitError("Train y validation se solapan o no están separados cronológicamente.")
+        if window.excluded_open_times != plan.source_bar_open_times[
+            window.train_end_index:window.validation_start_index
+        ]:
+            raise SplitError("Las barras excluidas no coinciden con sus índices en el dataset de origen.")
+        for label, dataset, start_index, end_index in (
+            ("train", train, window.train_start_index, window.train_end_index),
+            ("validation", validation, window.validation_start_index, window.validation_end_index),
+        ):
+            expected_source_hashes = plan.source_bar_sha256[start_index:end_index]
+            actual_source_hashes = tuple(ohlcv_bar_sha256(bar) for bar in dataset.bars)
+            expected_source_times = plan.source_bar_open_times[start_index:end_index]
+            actual_source_times = tuple(bar.open_time for bar in dataset.bars)
+            if actual_source_hashes != expected_source_hashes or actual_source_times != expected_source_times:
+                raise SplitError(
+                    f"El dataset {label} no coincide con las barras de sus índices de origen."
+                )
 
         identity = {
             "index": window.index,
