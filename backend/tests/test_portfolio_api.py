@@ -402,3 +402,18 @@ def test_database_rejects_reservation_currency_mismatch_with_market_rule():
 
     with pytest.raises(DBAPIError):
         _create_active_reservation(Decimal("100"), currency="USDC")
+
+
+def test_reconciliation_detects_active_reservation_market_rule_snapshot_mismatch():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("250"))
+
+    with SessionLocal.begin() as session:
+        reservation = session.query(PaperCashReservationModel).one()
+        reservation.step_size = Decimal("0.02")
+
+    payload = client.get("/api/v1/portfolio/reconciliation").json()
+    assert payload["status"] == "INCONSISTENT"
+    assert "RESERVATION_MARKET_RULE_MISMATCH" in [
+        issue["code"] for issue in payload["issues"]
+    ]
