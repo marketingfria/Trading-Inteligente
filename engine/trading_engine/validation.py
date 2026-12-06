@@ -181,6 +181,8 @@ def build_walk_forward_plan(
         isinstance(max_windows, bool) or not isinstance(max_windows, int) or max_windows < 1
     ):
         raise SplitError("max_windows debe ser un entero positivo.")
+    if purge_bars >= train_bars:
+        raise SplitError("purge_bars debe ser menor que train_bars para conservar entrenamiento.")
 
     minimum = train_bars + purge_bars + embargo_bars + validation_bars
     if len(dataset.bars) < minimum:
