@@ -94,3 +94,10 @@ El módulo `engine/trading_engine/walk_forward.py` agrega resultados `BacktestRe
 - Cada ventana empieza con el mismo capital inicial y el mismo modelo de comisiones, spread y slippage; las posiciones no se liquidan artificialmente al final.
 - El resultado de cada ventana se valida y agrega con el evaluador walk-forward existente. El holdout final sigue fuera del plan y fuera de este ejecutor.
 - La interfaz es un contrato de código, no una sandbox de seguridad: las estrategias personalizadas deben revisarse para asegurar que no acceden a datos externos o a estado global con información futura.
+
+
+## Estrategia de referencia sin optimización
+
+`engine/trading_engine/reference_strategies.py` incorpora `TrainingMeanThresholdFactory`, una baseline determinista: calcula la media aritmética de los cierres del train y usa ese valor fijo como umbral de entrada/salida durante validation. No optimiza parámetros ni afirma rentabilidad. Sirve para probar el contrato de ajuste y ejecución, no como estrategia recomendada.
+
+La suite del runner también comprueba que aumentar comisiones, spread y slippage no mejora el equity final en el escenario determinista de prueba, y que una posición abierta al final de validation permanece abierta en el resultado: no se inventa un cierre ni se cuenta como operación cerrada. La posición se reinicia en la siguiente ventana, que comienza con un ledger independiente y capital inicial declarado.
