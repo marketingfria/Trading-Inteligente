@@ -38,6 +38,14 @@ def _env_enabled() -> bool:
     return value in {"true", "1", "yes"}
 
 
+def _env_symbols() -> list[str]:
+    return [
+        item.strip().upper()
+        for item in os.getenv("MARKET_DATA_SYMBOLS", "").split(",")
+        if item.strip()
+    ]
+
+
 def _trusted_keys_path(value: str | Path | None = None) -> Path | None:
     configured = value if value is not None else os.getenv("TRUSTED_SOURCE_KEYS_DB_PATH")
     if configured is None or not str(configured).strip():
