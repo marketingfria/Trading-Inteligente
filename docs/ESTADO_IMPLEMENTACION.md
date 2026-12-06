@@ -525,6 +525,23 @@ Diseño documentado en [DISENO_FILTROS_DINAMICOS_BINANCE_SPOT.md](DISENO_FILTROS
 - Añadidos `backend/app/services/binance_average_price_service.py` y pruebas unitarias dedicadas.
 - Consulta el endpoint público `/api/v3/avgPrice`; exige coincidencia exacta entre `mins` y el intervalo requerido.
 - Rechaza precio inválido, timestamp ausente, antigüedad superior a 10 segundos o timestamp más de 2 segundos en el futuro.
+- La conversión del timestamp evita pasar por `float`; timestamps fuera del rango admitido se convierten en un error de fuente controlado (`BinanceAveragePriceSourceError`), sin dejar escapar `OverflowError`, `OSError` o `ValueError`.
+- La prueba incluye un `closeTime` extremo (`10**30`) y verifica el rechazo controlado.
 - No sustituye el promedio por `lastPrice` ni por promedio de 24 horas.
 - **No integrado todavía:** el parser de exchangeInfo sigue rechazando `PERCENT_PRICE` y `PERCENT_PRICE_BY_SIDE`. Este componente aislado no modifica reglas, reservas, órdenes, posiciones, ledger ni ejecución.
-- La validación CI de este incremento queda pendiente del run asociado al commit de código.
+
+### Verificación CI posterior
+
+- GitHub Actions [run #313](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47597115065), commit `0e34a2b1ce97282f7c6a7a83aa8cd3fc010a2363`: **success**.
+- GitHub Actions [run #314](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47597489576), commit `042c5dca69525c2e8a9186f16bbc1b31680b2a08`: **success**.
+- GitHub Actions [run #315](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47597498947), commit `3ca06f835f189c32194be26e6407811dae024185`: **success**.
+- En los tres runs finalizaron correctamente instalación, migraciones SQLite, migraciones PostgreSQL 16 y suite de pruebas PostgreSQL.
+- El PR #1 continúa abierto y sin merge.
+
+### Próxima etapa — preparación de PERCENT_PRICE para LIMIT BUY
+
+La inspección del código confirma que el validador actual solo aplica `tickSize`, `stepSize`, límites de cantidad y `minNotional`. El capturador rechaza expresamente `PERCENT_PRICE` y `PERCENT_PRICE_BY_SIDE`; por tanto, no existe todavía una ruta que permita aprobarlos por accidente.
+
+Antes de habilitar esos filtros deben ampliarse conjuntamente el modelo versionado, el snapshot de aprobación, la captura Binance, las restricciones de inmutabilidad de base de datos, el snapshot de reserva y la evaluación auditable. El precio promedio aislado no es suficiente: también deben definirse la semántica del intervalo cero, la frescura y la persistencia del dato de referencia usado en cada evaluación.
+
+**Estado de seguridad:** paper solamente. No hay matching, fills, P&L de cierre, trading real, credenciales Binance ni conexión autenticada.
