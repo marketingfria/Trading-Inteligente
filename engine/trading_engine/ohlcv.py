@@ -77,6 +77,10 @@ class OHLCVBar:
         _require_utc(self.ingested_at, "ingested_at")
         if self.close_time <= self.open_time:
             raise OHLCVValidationError("close_time debe ser posterior a open_time.")
+        if self.close_time >= self.open_time + _INTERVALS[self.interval]:
+            raise OHLCVValidationError(
+                "close_time debe ser anterior a la apertura de la siguiente barra."
+            )
         if not isinstance(self.is_closed, bool):
             raise OHLCVValidationError("is_closed debe ser booleano.")
         if not self.is_closed:
