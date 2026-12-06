@@ -5,7 +5,6 @@ import re
 from uuid import uuid4
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import MarketQuoteModel
@@ -70,7 +69,7 @@ class MarketDataService:
             event_ms = payload["E"]
             if isinstance(event_ms, bool) or not isinstance(event_ms, int) or event_ms <= 0:
                 raise InvalidMarketQuoteError("Timestamp de evento inválido.")
-            source_at = datetime.fromtimestamp(event_ms / 1000, tz=timezone.utc)
+            source_at = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=event_ms)
             bid = self._positive_decimal(payload["b"], "bid")
             ask = self._positive_decimal(payload["a"], "ask")
             last = self._positive_decimal(payload["c"], "last")
