@@ -14,7 +14,7 @@ from trading_engine.source_manifest import (
 from test_validation import make_dataset
 
 
-def _signed(dataset=None):
+def _signed(dataset=None, raw_payload=None):
     dataset = dataset or make_dataset(30)
     private_key = Ed25519PrivateKey.generate()
     manifest = sign_source_dataset_manifest(
@@ -26,6 +26,7 @@ def _signed(dataset=None):
         issued_at=dataset.manifest.captured_at + timedelta(seconds=1),
         key_id="test-key-1",
         private_key=private_key,
+        raw_payload=raw_payload,
     )
     return dataset, private_key, manifest
 
@@ -77,4 +78,30 @@ def test_source_manifest_rejects_a_different_dataset_even_with_valid_signature()
             manifest,
             dataset=make_dataset(31),
             trusted_public_keys={"test-key-1": private_key.public_key()},
+        )
+
+
+
+def test_source_manifest_verifies_raw_payload_hash_when_present():
+    raw_payload = b'{"symbol":"BTCUSDT","bars":[]}'
+    dataset, private_key, manifest = _signed(raw_payload=raw_payload)
+
+    verify_source_dataset_manifest(
+        manifest,
+        dataset=dataset,
+        trusted_public_keys={"test-key-1": private_key.public_key()},
+        raw_payload=raw_payload,
+    )
+
+
+def test_source_manifest_rejects_raw_payload_hash_mismatch():
+    raw_payload = b'{"symbol":"BTCUSDT","bars":[]}'
+    dataset, private_key, manifest = _signed(raw_payload=raw_payload)
+
+    with pytest.raises(SourceManifestError, match="payload bruto"):
+        verify_source_dataset_manifest(
+            manifest,
+            dataset=dataset,
+            trusted_public_keys={"test-key-1": private_key.public_key()},
+            raw_payload=b'{"symbol":"ETHUSDT","bars":[]}',
         )
