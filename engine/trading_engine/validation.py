@@ -7,7 +7,7 @@ import json
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from .ohlcv import ValidatedDataset, validate_ohlcv_dataset
+from .ohlcv import ValidatedDataset, ohlcv_bar_sha256, validate_ohlcv_dataset
 
 
 class SplitError(ValueError):
@@ -141,6 +141,8 @@ class WalkForwardWindow:
 class WalkForwardPlan:
     source_dataset_sha256: str
     source_bar_count: int
+    source_bar_open_times: tuple[datetime, ...]
+    source_bar_sha256: tuple[str, ...]
     windows: tuple[WalkForwardWindow, ...]
     train_bars: int
     validation_bars: int
@@ -239,6 +241,8 @@ def build_walk_forward_plan(
     plan_identity = {
         "source_dataset_sha256": dataset.manifest.content_sha256,
         "source_bar_count": len(dataset.bars),
+        "source_bar_open_times": [bar.open_time.isoformat() for bar in dataset.bars],
+        "source_bar_sha256": [ohlcv_bar_sha256(bar) for bar in dataset.bars],
         "train_bars": train_bars,
         "validation_bars": validation_bars,
         "step_bars": step_bars,
@@ -252,6 +256,8 @@ def build_walk_forward_plan(
     return WalkForwardPlan(
         source_dataset_sha256=dataset.manifest.content_sha256,
         source_bar_count=len(dataset.bars),
+        source_bar_open_times=tuple(bar.open_time for bar in dataset.bars),
+        source_bar_sha256=tuple(ohlcv_bar_sha256(bar) for bar in dataset.bars),
         windows=tuple(windows),
         train_bars=train_bars,
         validation_bars=validation_bars,
@@ -291,6 +297,27 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
         or plan.source_bar_count < 1
     ):
         raise SplitError("source_bar_count debe ser un entero positivo.")
+    if (
+        not isinstance(plan.source_bar_open_times, tuple)
+        or not isinstance(plan.source_bar_sha256, tuple)
+        or len(plan.source_bar_open_times) != plan.source_bar_count
+        or len(plan.source_bar_sha256) != plan.source_bar_count
+    ):
+        raise SplitError("El índice de origen debe contener una entrada por cada barra.")
+    if any(
+        not isinstance(value, datetime)
+        or value.tzinfo is None
+        or value.utcoffset() != timedelta(0)
+        for value in plan.source_bar_open_times
+    ):
+        raise SplitError("Los timestamps del índice de origen deben ser datetime UTC.")
+    if any(
+        plan.source_bar_open_times[i] >= plan.source_bar_open_times[i + 1]
+        for i in range(len(plan.source_bar_open_times) - 1)
+    ):
+        raise SplitError("Los timestamps del índice de origen deben estar en orden estricto.")
+    if any(not _is_sha256(value) for value in plan.source_bar_sha256):
+        raise SplitError("Cada fingerprint del índice de origen debe ser SHA-256 válido.")
 
     common_metadata = None
     window_hashes = []
@@ -345,9 +372,16 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
         ):
             raise SplitError("Las fechas excluidas deben estar en orden estricto.")
 
-        for label, dataset, expected_count in (
-            ("train", window.train, plan.train_bars - plan.purge_bars),
-            ("validation", window.validation, plan.validation_bars),
+        if window.excluded_open_times != plan.source_bar_open_times[
+            window.train_end_index:window.validation_start_index
+        ]:
+            raise SplitError("Las barras excluidas no coinciden con sus índices en el dataset de origen.")
+
+        for label, dataset, expected_count, start_index, end_index in (
+            ("train", window.train, plan.train_bars - plan.purge_bars,
+             window.train_start_index, window.train_end_index),
+            ("validation", window.validation, plan.validation_bars,
+             window.validation_start_index, window.validation_end_index),
         ):
             if not isinstance(dataset, ValidatedDataset):
                 raise SplitError(f"El dataset {label} no es ValidatedDataset.")
@@ -366,6 +400,14 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
                 raise SplitError(f"El dataset {label} no supera la revalidación: {exc}") from exc
             if rebuilt.manifest != manifest:
                 raise SplitError(f"El manifiesto o hash del dataset {label} no coincide con sus barras.")
+            expected_source_hashes = plan.source_bar_sha256[start_index:end_index]
+            actual_source_hashes = tuple(ohlcv_bar_sha256(bar) for bar in dataset.bars)
+            expected_source_times = plan.source_bar_open_times[start_index:end_index]
+            actual_source_times = tuple(bar.open_time for bar in dataset.bars)
+            if actual_source_hashes != expected_source_hashes or actual_source_times != expected_source_times:
+                raise SplitError(
+                    f"El dataset {label} no coincide con las barras de sus índices de origen."
+                )
 
         train = window.train
         validation = window.validation
@@ -423,6 +465,8 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
     plan_identity = {
         "source_dataset_sha256": plan.source_dataset_sha256,
         "source_bar_count": plan.source_bar_count,
+        "source_bar_open_times": [value.isoformat() for value in plan.source_bar_open_times],
+        "source_bar_sha256": list(plan.source_bar_sha256),
         "train_bars": plan.train_bars,
         "validation_bars": plan.validation_bars,
         "step_bars": plan.step_bars,
