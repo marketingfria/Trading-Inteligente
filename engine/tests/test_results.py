@@ -81,3 +81,29 @@ def test_rejects_fill_price_or_signal_not_supported_by_dataset():
     wrong_signal = replace(fill, signal_time=fill.signal_time - __import__("datetime").timedelta(minutes=1))
     with pytest.raises(BacktestError, match="barra inmediatamente anterior"):
         build_backtest_result(data, [wrong_signal], starting_cash=Decimal("1000"), costs=COSTS)
+
+
+def test_reconciles_closed_position_realized_pnl_and_drawdown():
+    from dataclasses import replace
+    from trading_engine.backtest import SignalAction, MarketSignal, execute_signal_at_next_open
+
+    first, second, third = bar(0), bar(1), replace(bar(2), close=Decimal("95"))
+    data = dataset(first, second, third)
+    buy_signal = MarketSignal(SignalAction.ENTER_LONG, first.close_time, Decimal("2"))
+    buy, ledger = execute_signal_at_next_open(
+        buy_signal, first, second, COSTS, SimulationLedger(Decimal("1000"))
+    )
+    sell_signal = MarketSignal(SignalAction.EXIT_LONG, second.close_time)
+    sell, _ = execute_signal_at_next_open(sell_signal, second, third, COSTS, ledger)
+
+    result = build_backtest_result(
+        data, [buy, sell], starting_cash=Decimal("1000"), costs=COSTS
+    )
+    assert result.final_ledger.quantity == 0
+    assert result.final_ledger.average_entry_cost == 0
+    assert result.equity_curve[-1].unrealized_pnl == 0
+    assert result.equity_curve[-1].realized_pnl == (
+        sell.notional - sell.fee - buy.notional - buy.fee
+    )
+    assert result.final_equity == result.final_ledger.cash
+    assert result.max_drawdown > 0
