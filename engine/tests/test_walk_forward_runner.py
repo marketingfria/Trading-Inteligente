@@ -137,32 +137,36 @@ def test_higher_execution_costs_reduce_or_preserve_final_equity():
         assert high_window.result.final_ledger.fees_paid >= low_window.result.final_ledger.fees_paid
 
 
-class EnterAndHoldFittedStrategy:
+class EnterThenHoldFittedStrategy:
     def __init__(self):
-        self.entered = False
+        self.entered_once = False
+        self.exited_once = False
 
     def generate_signal(self, bar, *, has_open_position):
-        if not self.entered and not has_open_position:
-            self.entered = True
+        if has_open_position and not self.exited_once:
+            self.exited_once = True
+            return MarketSignal(SignalAction.EXIT_LONG, bar.close_time)
+        if not has_open_position and (not self.entered_once or self.exited_once):
+            self.entered_once = True
             return MarketSignal(SignalAction.ENTER_LONG, bar.close_time, Decimal("1"))
         return None
 
 
-class EnterAndHoldStrategy:
+class EnterThenHoldStrategy:
     def fit(self, training_data):
-        return EnterAndHoldFittedStrategy()
+        return EnterThenHoldFittedStrategy()
 
 
 def test_runner_does_not_force_close_position_at_validation_boundary():
     plan = make_plan()
     run = run_walk_forward_backtest(
-        plan, EnterAndHoldStrategy,
+        plan, EnterThenHoldStrategy,
         starting_cash=Decimal("1000"), costs=COSTS,
         periods_per_year=525600, minimum_windows=3,
-        minimum_observations=2, minimum_closed_trades=0,
+        minimum_observations=2, minimum_closed_trades=1,
         minimum_ratio_observations=2,
     )
     for window in run.windows:
-        assert len(window.result.fills) == 1
+        assert len(window.result.fills) == 3
         assert window.result.final_ledger.quantity == Decimal("1")
-        assert run.evaluation.total_closed_trades == 0
+        assert run.evaluation.total_closed_trades == len(run.windows)
