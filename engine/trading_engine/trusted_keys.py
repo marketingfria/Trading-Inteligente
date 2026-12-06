@@ -11,6 +11,8 @@ import base64
 import re
 import sqlite3
 from pathlib import Path
+import os
+import stat
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -67,6 +69,13 @@ class SQLiteTrustedKeyStore:
                     )
                     """
                 )
+            if os.name == "posix":
+                try:
+                    os.chmod(self.database_path, stat.S_IRUSR | stat.S_IWUSR)
+                except OSError as exc:
+                    raise TrustedKeyStoreError(
+                        "No se pudieron restringir los permisos del almacén de claves."
+                    ) from exc
         except sqlite3.Error as exc:
             raise TrustedKeyStoreError("No se pudo inicializar el almacén de claves.") from exc
 
