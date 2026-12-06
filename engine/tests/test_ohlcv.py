@@ -120,6 +120,26 @@ def test_rejects_unaligned_timestamp_and_out_of_range_data():
         validate([bar(10)])
 
 
+def test_rejects_bars_not_closed_at_capture_time():
+    with pytest.raises(OHLCVValidationError, match="cierre sea igual o posterior"):
+        validate_ohlcv_dataset(
+            [bar(0)],
+            requested_start=START,
+            requested_end=START + timedelta(minutes=10),
+            captured_at=START + timedelta(seconds=59, milliseconds=999),
+        )
+
+
+def test_rejects_bar_ingested_after_dataset_capture_time():
+    with pytest.raises(OHLCVValidationError, match="ingested_at"):
+        validate_ohlcv_dataset(
+            [bar(0, ingested_at=CAPTURED + timedelta(microseconds=1))],
+            requested_start=START,
+            requested_end=START + timedelta(minutes=10),
+            captured_at=CAPTURED,
+        )
+
+
 def test_rejects_empty_dataset():
     with pytest.raises(OHLCVValidationError, match="vacío"):
         validate([])
