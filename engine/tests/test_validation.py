@@ -1,5 +1,4 @@
 from datetime import timedelta
-from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -19,13 +18,12 @@ def make_dataset(count):
     )
 
 
-
-def test_ohlcv_rejects_close_time_at_or_after_next_bar_open():
-    malformed = replace(
-        bar(0),
-        close_time=bar(0).open_time + timedelta(minutes=1),
-    )
+def test_ohlcv_bar_rejects_close_time_at_or_after_next_bar_open():
     with pytest.raises(OHLCVValidationError, match="anterior a la apertura"):
+        malformed = bar(
+            0,
+            close_time=bar(0).open_time + timedelta(minutes=1),
+        )
         validate_ohlcv_dataset(
             [malformed],
             requested_start=START,
