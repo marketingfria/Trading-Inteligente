@@ -20,7 +20,9 @@ from app.services.portfolio_service import (
     IdempotencyConflictError,
     InsufficientBalanceError,
     PortfolioAlreadyExistsError,
+    PortfolioLedgerInvariantError,
     PortfolioNotFoundError,
+    PortfolioReservationInvariantError,
     portfolio_service,
 )
 from app.services.risk_service import PortfolioMissingForRiskError, risk_assessment_service
@@ -189,6 +191,11 @@ def create_app(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Todavía no se ha creado una cartera virtual.",
             )
+        except PortfolioReservationInvariantError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="La cartera contiene reservas incompatibles; consulta la conciliación.",
+            ) from exc
 
     @application.post("/api/v1/portfolio/deposits", response_model=PortfolioResponse, tags=["Cartera virtual"])
     def deposit_to_portfolio(request: LedgerMovementRequest) -> PortfolioResponse:
@@ -198,6 +205,11 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
         except IdempotencyConflictError:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="La clave de idempotencia ya se utilizó con otros datos.")
+        except (PortfolioLedgerInvariantError, PortfolioReservationInvariantError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="La cartera presenta inconsistencias contables o de reservas; no se modificó el saldo.",
+            ) from exc
 
     @application.post("/api/v1/portfolio/withdrawals", response_model=PortfolioResponse, tags=["Cartera virtual"])
     def withdraw_from_portfolio(request: LedgerMovementRequest) -> PortfolioResponse:
@@ -209,6 +221,11 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Saldo virtual insuficiente.")
         except IdempotencyConflictError:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="La clave de idempotencia ya se utilizó con otros datos.")
+        except (PortfolioLedgerInvariantError, PortfolioReservationInvariantError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="La cartera presenta inconsistencias contables o de reservas; no se modificó el saldo.",
+            ) from exc
 
     @application.get(
         "/api/v1/portfolio/reconciliation",
