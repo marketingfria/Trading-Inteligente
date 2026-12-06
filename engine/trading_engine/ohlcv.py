@@ -185,6 +185,14 @@ def validate_ohlcv_dataset(
             raise OHLCVValidationError("No se pueden mezclar símbolos o intervalos.")
         if bar.source != first.source:
             raise OHLCVValidationError("No se pueden mezclar fuentes en un mismo dataset.")
+        if bar.close_time >= captured_at:
+            raise OHLCVValidationError(
+                "No se admiten barras cuyo cierre sea igual o posterior a captured_at."
+            )
+        if bar.ingested_at > captured_at:
+            raise OHLCVValidationError(
+                "ingested_at no puede ser posterior a captured_at."
+            )
         if bar.open_time in seen:
             raise OHLCVValidationError("Hay timestamps duplicados.")
         seen.add(bar.open_time)
