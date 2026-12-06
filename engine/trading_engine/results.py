@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 import hashlib
 import json
@@ -49,6 +49,18 @@ def _decimal_text(value: Decimal) -> str:
     return str(value)
 
 
+def _interval_delta(interval: str) -> timedelta:
+    units = {"m": 60, "h": 3600, "d": 86400}
+    try:
+        amount = int(interval[:-1])
+        seconds = amount * units[interval[-1]]
+    except (ValueError, KeyError, IndexError):
+        raise BacktestError("Intervalo no soportado al auditar fills.") from None
+    if amount <= 0:
+        raise BacktestError("Intervalo inválido al auditar fills.")
+    return timedelta(seconds=seconds)
+
+
 def build_backtest_result(
     dataset: ValidatedDataset,
     fills: tuple[Fill, ...] | list[Fill],
@@ -85,6 +97,8 @@ def build_backtest_result(
         signal_bar = dataset.bars[bar_index - 1]
         if fill.signal_time != signal_bar.close_time or fill.execution_time <= fill.signal_time:
             raise BacktestError("La señal debe corresponder al cierre de la barra inmediatamente anterior.")
+        if bar.open_time != signal_bar.open_time + _interval_delta(signal_bar.interval):
+            raise BacktestError("No se admite un fill después de un hueco de datos.")
         if fill.reference_price != bar.open:
             raise BacktestError("El precio de referencia del fill no coincide con el open.")
         if fill.side not in (FillSide.BUY, FillSide.SELL):
