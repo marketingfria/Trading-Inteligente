@@ -935,3 +935,48 @@ def test_idempotent_reservation_retry_returns_existing_snapshot_before_ledger_gu
     retry = service.reserve(order_id, idempotency_key="reserve-ledger-retry-0001")
     assert retry.id == first.id
     assert retry.status == "ACTIVE"
+
+
+def test_cancel_releases_reservation_even_when_portfolio_ledger_is_corrupt(
+    reservation_context,
+):
+    _, order_id, _, _, _ = reservation_context
+    reservation = PaperCashReservationService().reserve(
+        order_id, idempotency_key="reserve-before-corrupt-ledger-cancel"
+    )
+
+    with SessionLocal.begin() as session:
+        portfolio = session.get(PortfolioModel, reservation_context[0])
+        portfolio.initial_balance = Decimal("1200")
+
+    response = PaperOrderService().cancel(
+        order_id,
+        CancelPaperOrderRequest(
+            idempotency_key="cancel-with-corrupt-ledger-must-release"
+        ),
+    )
+    assert response.status == "CANCELLED"
+
+    with SessionLocal() as session:
+        saved_reservation = session.get(
+            PaperCashReservationModel, str(reservation.id)
+        )
+        saved_order = session.get(PaperOrderModel, str(order_id))
+        events = session.scalars(
+            select(PaperOrderEventModel).where(
+                PaperOrderEventModel.order_id == str(order_id),
+                PaperOrderEventModel.action == "CANCELLED",
+            )
+        ).all()
+        assert saved_reservation.status == "RELEASED"
+        assert saved_reservation.resolved_at is not None
+        assert saved_order.status == "CANCELLED"
+        assert len(events) == 1
+
+    reconciliation = portfolio_service.reconcile()
+    assert reconciliation.status == "INCONSISTENT"
+    assert reconciliation.active_reserved_cash == Decimal("0")
+    assert reconciliation.available_cash == Decimal("1000.00000000")
+    assert "INITIAL_BALANCE_MISMATCH" in {
+        issue.code for issue in reconciliation.issues
+    }
