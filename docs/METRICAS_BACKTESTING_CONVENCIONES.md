@@ -1,0 +1,45 @@
+# Convenciones de métricas del backtesting
+
+**Estado:** implementado en `engine/trading_engine/metrics.py`.  
+**Ámbito:** cálculo offline sobre `BacktestResult`; no autoriza órdenes ni evalúa rentabilidad futura.
+
+## Retornos por periodo
+
+- Se calcula un retorno simple por barra: el primer valor compara la primera equity al cierre con el capital inicial; los siguientes comparan cierres consecutivos.
+- La frecuencia anualizada no se infiere: el llamador debe proporcionar `periods_per_year` según el intervalo y calendario de mercado usados.
+- La tasa libre de riesgo y la rentabilidad mínima aceptable (MAR) se expresan por periodo, como `Decimal`, y quedan incluidas en el objeto de métricas.
+- No se convierten retornos a logarítmicos ni se rellenan barras ausentes.
+
+## Sharpe
+
+`mean(period_return - risk_free_rate) / sample_standard_deviation(excess_returns) * sqrt(periods_per_year)`
+
+- Usa desviación estándar muestral (denominador n-1).
+- Se informa `INSUFFICIENT_OBSERVATIONS` por debajo del mínimo configurado.
+- Si la desviación es cero, el ratio queda nulo con estado `ZERO_VOLATILITY`; no se informa infinito ni cero artificial.
+
+## Sortino
+
+`mean(period_return - MAR) / downside_deviation * sqrt(periods_per_year)`
+
+- Downside deviation es la raíz del promedio, sobre todos los periodos, de `min(period_return - MAR, 0)^2`.
+- Si no hay desviaciones por debajo del MAR, el ratio queda nulo con estado `NO_DOWNSIDE_DEVIATION`.
+- La tasa libre de riesgo no sustituye al MAR en Sortino.
+
+## Estadísticas por operación
+
+- Un trade es un ciclo LONG completo BUY→SELL.
+- El P&L neto incluye la comisión del BUY y la del SELL; spread y slippage ya están incorporados en los precios de fill, no se descuentan por segunda vez.
+- Las posiciones abiertas se excluyen del conteo de trades cerrados, pero permanecen reflejadas en equity.
+- Win rate = operaciones ganadoras / operaciones cerradas.
+- Profit factor = suma de P&L netos positivos / valor absoluto de la suma de P&L netos negativos.
+- Payoff = ganancia neta media / pérdida neta media absoluta.
+- Si no hay operaciones perdedoras, profit factor y payoff quedan nulos; estado del profit factor: `NO_LOSING_TRADES`. No se presenta un infinito como ventaja.
+- Si no hay operaciones cerradas, estado: `NO_CLOSED_TRADES`.
+
+## Interpretación y límites
+
+- Los mínimos de observaciones y operaciones se configuran explícitamente y se conservan en el resultado de métricas.
+- Los ratios no son evidencia de rentabilidad futura y no corrigen sesgo de selección, overfitting, gaps, calidad de datos ni realismo del modelo de ejecución.
+- La frecuencia anual debe corresponder al periodo real de las barras. Usar una frecuencia incorrecta distorsiona Sharpe y Sortino.
+- La métrica no se conecta al backend, al ledger de cartera, a reservas, al feed ni a una API de exchange.
