@@ -94,8 +94,8 @@ La creación/cancelación de intenciones paper, la evaluación previa, la captur
 - Las intenciones MARKET/LIMIT y sus evaluaciones previas se conservan para auditoría, pero una evaluación puede quedar bloqueada por política de riesgo no aprobada.
 - El endpoint de tamaño de posición es informativo; los límites históricos del 1%/10% son provisionales y no constituyen una política aprobada para ejecutar.
 - El servicio interno de posiciones paper no es un motor de matching: su cierre histórico no calcula P&L ni acredita efectivo.
-- El paquete `engine` es actualmente un esqueleto seguro. Su snapshot declara modo PAPER, estado STOPPED, sin conexión y `live_trading_enabled=false`; no consume datos ni genera órdenes.
-- No hay todavía estrategia operativa validada, backtesting implementado ni paper trading autónomo prolongado.
+- El runtime del paquete `engine` mantiene un snapshot seguro: modo PAPER, estado STOPPED, sin conexión y `live_trading_enabled=false`; no consume un feed en vivo ni genera órdenes. Por separado, el motor incluye validación OHLCV y backtesting walk-forward **offline** para investigación reproducible; ese runner no está conectado a la API ni al ciclo de trading paper.
+- No hay todavía una estrategia operativa validada ni paper trading autónomo prolongado. El backtesting walk-forward offline está implementado, pero no acredita rentabilidad ni autoriza una estrategia para operar.
 
 ## Migraciones y pruebas
 
@@ -113,7 +113,7 @@ El workflow de GitHub Actions instala ambos paquetes, aplica migraciones sobre S
 
 - Mantener paper-only; no añadir claves privadas ni endpoints autenticados de exchange.
 - No habilitar fills hasta tener política de riesgo aprobada, reglas de mercado completas, reserva transaccional de exposición, matching determinista y contabilidad de apertura/cierre con P&L.
-- Antes de backtesting: definir fuente de datos histórica, granularidad, tratamiento de velas incompletas, zona horaria, comisiones, spread, deslizamiento, latencia y reglas de ejecución.
+- Antes de usar el backtesting para evaluar una estrategia: documentar y validar la fuente histórica, granularidad, tratamiento de velas incompletas, zona horaria, comisiones, spread, deslizamiento, latencia y reglas de ejecución; conservar la procedencia de los datos y separar cronológicamente train, validation y holdout.
 - Separar cronológicamente entrenamiento, validación y prueba; evitar look-ahead, survivorship bias y selección retrospectiva de parámetros.
 - Reportar al menos retorno neto, drawdown máximo, exposición, número de operaciones, tasa de acierto junto con payoff, profit factor y estabilidad por periodo; no declarar rentabilidad sin resultados reproducibles fuera de muestra.
 - Toda nueva autorización debe ser explícita, versionada, auditable y protegida por controles centrales que ninguna estrategia pueda sobreescribir.
