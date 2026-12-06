@@ -147,12 +147,16 @@ def calculate_performance_metrics(
             else:
                 sharpe_status = "ZERO_VOLATILITY"
 
-            downside = [min(value - minimum_acceptable_return_per_period, _ZERO) for value in returns]
+            sortino_excess = [
+                value - minimum_acceptable_return_per_period for value in returns
+            ]
+            mean_sortino_excess = sum(sortino_excess, _ZERO) / Decimal(observation_count)
+            downside = [min(value, _ZERO) for value in sortino_excess]
             downside_deviation = (
                 sum((value * value for value in downside), _ZERO) / Decimal(observation_count)
             ).sqrt()
             if downside_deviation > 0:
-                sortino = mean_excess / downside_deviation * Decimal(periods_per_year).sqrt()
+                sortino = mean_sortino_excess / downside_deviation * Decimal(periods_per_year).sqrt()
                 sortino_status = "OK"
             else:
                 sortino_status = "NO_DOWNSIDE_DEVIATION"
@@ -160,7 +164,9 @@ def calculate_performance_metrics(
     gross_profit = sum(winners, _ZERO)
     gross_loss = abs(sum(losers, _ZERO))
     profit_factor: Decimal | None = None
-    if not enough_trades:
+    if not trades:
+        profit_factor_status = "NO_CLOSED_TRADES"
+    elif not enough_trades:
         profit_factor_status = "INSUFFICIENT_CLOSED_TRADES"
     elif gross_loss == 0:
         profit_factor_status = "NO_LOSING_TRADES"
