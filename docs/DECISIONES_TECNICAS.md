@@ -174,7 +174,7 @@ La representación canónica versionada debe incluir, como mínimo:
 - captured_at, issued_at, versión de software de ingestión y key_id.
 - Campos necesarios para detectar repetición o sustitución de manifiestos, sin incluir secretos ni credenciales.
 
-La serialización firmada debe estar definida de forma inequívoca (JSON canónico RFC 8785 o un formato binario canónico versionado). La firma cubre todos los campos del manifiesto excepto el propio valor de firma. El hash del dataset normalizado debe coincidir con la representación canónica utilizada por el motor.
+La implementación inicial usa un formato JSON restringido y versionado: claves ASCII ordenadas, UTF-8, separadores compactos, sin números de coma flotante, timestamps UTC con seis decimales y prefijo de separación de dominio `TRADING-INTELIGENTE-SOURCE-MANIFEST-V1`. La firma cubre todos los campos del manifiesto excepto el propio valor de firma. El hash del dataset normalizado debe coincidir con la representación canónica utilizada por el motor. Si se declara una huella del payload bruto, el verificador exige los bytes originales y recalcula SHA-256; no acepta esa huella como afirmación no comprobada.
 
 ### 14.3 Verificación y ciclo de vida de claves
 
