@@ -253,7 +253,13 @@ def test_store_backed_builder_and_runner_recheck_revocation_before_backtest(tmp_
         )
 
     # Failed trust validation must happen before consuming the replay receipt.
-    with pytest.raises(Exception, match="no fueron consumidos|consumidos"):
+    # The failed trust check must not consume the manifest's one-time receipt.
+    replay_store.claim(
+        authenticated.source_manifest,
+        dataset_sha256=dataset.manifest.content_sha256,
+    )
+    from trading_engine.replay_protection import ReplayProtectionError
+    with pytest.raises(ReplayProtectionError, match="ya fueron consumidos"):
         replay_store.claim(
             authenticated.source_manifest,
             dataset_sha256=dataset.manifest.content_sha256,
