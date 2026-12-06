@@ -66,7 +66,7 @@ class SQLiteReplayProtectionStore:
             raise ReplayStoreError("La huella del dataset no es válida.")
         signed_bytes = (
             canonical_manifest_bytes(manifest)
-            + b"\\x00"
+            + b"\x00"
             + manifest.signature_b64.encode("ascii")
         )
         manifest_sha256 = hashlib.sha256(signed_bytes).hexdigest()
