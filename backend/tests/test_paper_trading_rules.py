@@ -252,3 +252,50 @@ def test_percent_price_rule_remains_blocked_from_reservation_validation():
 
     with pytest.raises(TradingRulePercentPriceNotIntegratedError):
         PaperTradingRuleValidator().validate(order, validated_approved_snapshot)
+
+
+def test_concurrent_rule_approvals_leave_exactly_one_approved_rule():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.services.paper_trading_rule_approval_service import (
+        TradingRuleApprovalConflictError,
+    )
+
+    symbol = f"RACE{uuid4().hex[:8].upper()}USDT"
+    service = PaperTradingRuleApprovalService()
+    first = _draft(service, symbol=symbol)
+    second = _draft(service, symbol=symbol)
+    barrier = Barrier(2)
+
+    def approve(rule_id, reason):
+        barrier.wait(timeout=10)
+        return PaperTradingRuleApprovalService().approve(
+            rule_id,
+            approved_by="concurrency-test",
+            approval_reason=reason,
+        )
+
+    outcomes = []
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(approve, first.id, "Concurrent approval A"),
+            executor.submit(approve, second.id, "Concurrent approval B"),
+        ]
+        for future in futures:
+            try:
+                outcomes.append(("APPROVED", future.result(timeout=20)))
+            except TradingRuleApprovalConflictError as exc:
+                outcomes.append(("CONFLICT", exc))
+
+    assert [kind for kind, _ in outcomes].count("APPROVED") == 1
+    assert [kind for kind, _ in outcomes].count("CONFLICT") == 1
+    with SessionLocal() as session:
+        approved = session.scalars(
+            select(PaperTradingRuleModel).where(
+                PaperTradingRuleModel.symbol == symbol,
+                PaperTradingRuleModel.quote_currency == "USDT",
+                PaperTradingRuleModel.status == "APPROVED",
+            )
+        ).all()
+        assert len(approved) == 1
