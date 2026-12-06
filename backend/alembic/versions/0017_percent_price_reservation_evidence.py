@@ -1,13 +1,13 @@
 """Persist and guard immutable PERCENT_PRICE reservation evidence.
 
-Revision ID: 0017_pct_price_reservation_evidence
+Revision ID: 0017_pct_resv_evidence
 Revises: 0016_pct_price_validation
 """
 from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0017_pct_price_reservation_evidence"
+revision = "0017_pct_resv_evidence"
 down_revision = "0016_pct_price_validation"
 branch_labels = None
 depends_on = None
