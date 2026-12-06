@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import pytest
 
+from trading_engine.ohlcv import ohlcv_bar_sha256
 from trading_engine.validation import SplitError, build_walk_forward_plan, validate_walk_forward_plan
 
 from test_validation import make_dataset
@@ -124,3 +125,48 @@ def test_walk_forward_plan_records_source_dataset_bar_count():
 
     assert plan.source_bar_count == len(dataset.bars)
     validate_walk_forward_plan(plan)
+
+
+
+def test_walk_forward_binds_train_and_validation_bars_to_source_fingerprints():
+    dataset = make_dataset(30)
+    plan = build_walk_forward_plan(
+        dataset,
+        train_bars=10,
+        validation_bars=4,
+        step_bars=4,
+        max_windows=1,
+    )
+
+    assert plan.source_bar_open_times == tuple(bar.open_time for bar in dataset.bars)
+    assert plan.source_bar_sha256 == tuple(ohlcv_bar_sha256(bar) for bar in dataset.bars)
+    validate_walk_forward_plan(plan)
+
+    altered_fingerprints = list(plan.source_bar_sha256)
+    altered_fingerprints[0] = "0" * 64
+    altered = replace(plan, source_bar_sha256=tuple(altered_fingerprints))
+
+    with pytest.raises(SplitError, match="no coincide con las barras de sus índices de origen"):
+        validate_walk_forward_plan(altered)
+
+
+def test_walk_forward_binds_excluded_timestamps_to_source_indices():
+    plan = build_walk_forward_plan(
+        make_dataset(30),
+        train_bars=10,
+        validation_bars=4,
+        step_bars=4,
+        purge_bars=1,
+        embargo_bars=1,
+        max_windows=1,
+    )
+    window = plan.windows[0]
+    altered_window = replace(
+        window,
+        excluded_open_times=(window.excluded_open_times[0] + __import__("datetime").timedelta(minutes=1),)
+        + window.excluded_open_times[1:],
+    )
+    altered = replace(plan, windows=(altered_window,))
+
+    with pytest.raises(SplitError, match="no coinciden con sus índices en el dataset de origen"):
+        validate_walk_forward_plan(altered)
