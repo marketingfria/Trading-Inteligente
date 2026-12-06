@@ -92,3 +92,77 @@ def test_runner_restarts_strategy_state_for_each_window():
     )
     assert len(instances) == len(plan.windows)
     assert len({id(item) for item in instances}) == len(instances)
+
+
+def test_training_mean_reference_strategy_uses_only_training_closes():
+    from trading_engine.reference_strategies import TrainingMeanThresholdFactory
+
+    plan = make_plan()
+    fitted = TrainingMeanThresholdFactory().fit(plan.windows[0].train)
+    expected = sum(
+        (bar.close for bar in plan.windows[0].train.bars), Decimal("0")
+    ) / Decimal(len(plan.windows[0].train.bars))
+    assert fitted.threshold == expected
+    assert fitted.threshold == Decimal("102")
+
+
+def test_higher_execution_costs_reduce_or_preserve_final_equity():
+    plan = make_plan()
+    low_costs = CostModel(
+        fee_bps_per_side=Decimal("1"),
+        spread_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+    )
+    high_costs = CostModel(
+        fee_bps_per_side=Decimal("30"),
+        spread_bps=Decimal("20"),
+        slippage_bps=Decimal("20"),
+    )
+    low = run_walk_forward_backtest(
+        plan, lambda: AlternatingStrategy([]),
+        starting_cash=Decimal("1000"), costs=low_costs,
+        periods_per_year=525600, minimum_windows=3,
+        minimum_observations=2, minimum_closed_trades=1,
+        minimum_ratio_observations=2,
+    )
+    high = run_walk_forward_backtest(
+        plan, lambda: AlternatingStrategy([]),
+        starting_cash=Decimal("1000"), costs=high_costs,
+        periods_per_year=525600, minimum_windows=3,
+        minimum_observations=2, minimum_closed_trades=1,
+        minimum_ratio_observations=2,
+    )
+    for low_window, high_window in zip(low.windows, high.windows):
+        assert high_window.result.final_equity <= low_window.result.final_equity
+        assert high_window.result.final_ledger.fees_paid >= low_window.result.final_ledger.fees_paid
+
+
+class EnterAndHoldFittedStrategy:
+    def __init__(self):
+        self.entered = False
+
+    def generate_signal(self, bar, *, has_open_position):
+        if not self.entered and not has_open_position:
+            self.entered = True
+            return MarketSignal(SignalAction.ENTER_LONG, bar.close_time, Decimal("1"))
+        return None
+
+
+class EnterAndHoldStrategy:
+    def fit(self, training_data):
+        return EnterAndHoldFittedStrategy()
+
+
+def test_runner_does_not_force_close_position_at_validation_boundary():
+    plan = make_plan()
+    run = run_walk_forward_backtest(
+        plan, EnterAndHoldStrategy,
+        starting_cash=Decimal("1000"), costs=COSTS,
+        periods_per_year=525600, minimum_windows=3,
+        minimum_observations=2, minimum_closed_trades=0,
+        minimum_ratio_observations=2,
+    )
+    for window in run.windows:
+        assert len(window.result.fills) == 1
+        assert window.result.final_ledger.quantity == Decimal("1")
+        assert run.evaluation.total_closed_trades == 0
