@@ -723,3 +723,41 @@ def test_percent_price_reservation_evidence_is_immutable(reservation_context):
                 .where(PaperCashReservationModel.id == str(reservation.id))
                 .values(percent_price_evidence={"accepted": False})
             )
+
+
+def test_concurrent_reservations_for_same_order_create_only_one_hold(reservation_context):
+    _, order_id, symbol, _, _ = reservation_context
+    _enable_percent_price_rule(symbol, str(uuid4()))
+    reference_barrier = Barrier(2)
+    selector = _ReservationPercentPriceSelector(
+        _reservation_reference(symbol),
+        callback=lambda _symbol: reference_barrier.wait(timeout=10),
+    )
+
+    def reserve(key):
+        return PaperCashReservationService(
+            percent_price_selector=selector
+        ).reserve(order_id, idempotency_key=key)
+
+    outcomes = []
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(reserve, "reserve-same-order-race-a"),
+            executor.submit(reserve, "reserve-same-order-race-b"),
+        ]
+        for future in futures:
+            try:
+                outcomes.append(("SUCCESS", future.result(timeout=20)))
+            except (CashReservationAlreadyExistsError, CashReservationIdempotencyConflictError) as exc:
+                outcomes.append(("CONFLICT", exc))
+
+    assert [kind for kind, _ in outcomes].count("SUCCESS") == 1
+    assert [kind for kind, _ in outcomes].count("CONFLICT") == 1
+    with SessionLocal() as session:
+        reservations = session.scalars(
+            select(PaperCashReservationModel).where(
+                PaperCashReservationModel.order_id == str(order_id)
+            )
+        ).all()
+        assert len(reservations) == 1
+        assert reservations[0].status == "ACTIVE"
