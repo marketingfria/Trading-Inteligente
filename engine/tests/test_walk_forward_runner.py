@@ -1,6 +1,8 @@
 from decimal import Decimal
 
-from trading_engine.backtest import CostModel, MarketSignal, SignalAction
+import pytest
+
+from trading_engine.backtest import BacktestError, CostModel, MarketSignal, SignalAction
 from trading_engine.validation import build_walk_forward_plan
 from trading_engine.walk_forward_runner import run_walk_forward_backtest
 
@@ -170,3 +172,35 @@ def test_runner_does_not_force_close_position_at_validation_boundary():
         assert len(window.result.fills) == 3
         assert window.result.final_ledger.quantity == Decimal("1")
         assert run.evaluation.total_closed_trades == len(run.windows)
+
+
+def test_runner_rejects_reused_trainable_strategy_instance():
+    plan = make_plan()
+    shared = AlternatingStrategy([])
+
+    with pytest.raises(BacktestError, match="instancia nueva por ventana"):
+        run_walk_forward_backtest(
+            plan, lambda: shared,
+            starting_cash=Decimal("1000"), costs=COSTS,
+            periods_per_year=525600, minimum_windows=3,
+            minimum_observations=2, minimum_closed_trades=1,
+            minimum_ratio_observations=2,
+        )
+
+
+def test_runner_rejects_reused_fitted_strategy_instance():
+    plan = make_plan()
+    shared_fitted = AlternatingFittedStrategy()
+
+    class ReusingFittedStrategy:
+        def fit(self, training_data):
+            return shared_fitted
+
+    with pytest.raises(BacktestError, match="instancia ajustada nueva por ventana"):
+        run_walk_forward_backtest(
+            plan, ReusingFittedStrategy,
+            starting_cash=Decimal("1000"), costs=COSTS,
+            periods_per_year=525600, minimum_windows=3,
+            minimum_observations=2, minimum_closed_trades=1,
+            minimum_ratio_observations=2,
+        )
