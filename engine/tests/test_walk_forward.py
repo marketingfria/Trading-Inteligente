@@ -69,6 +69,7 @@ def test_walk_forward_can_limit_number_of_windows():
         {"train_bars": 10, "validation_bars": 0, "step_bars": 1},
         {"train_bars": 10, "validation_bars": 4, "step_bars": 0},
         {"train_bars": 10, "validation_bars": 4, "step_bars": 1, "purge_bars": -1},
+        {"train_bars": 3, "validation_bars": 4, "step_bars": 1, "purge_bars": 3},
         {"train_bars": 10, "validation_bars": 4, "step_bars": 1, "max_windows": 0},
     ],
 )
