@@ -341,3 +341,45 @@ def test_limit_evaluation_fails_closed_when_percent_price_reference_is_unavailab
     assert result["percent_price"]["accepted"] is False
     assert result["percent_price"]["reason"] == "PERCENT_PRICE_REFERENCE_UNAVAILABLE"
     assert result["execution_authorized"] is False
+
+def test_newly_approved_percent_price_rule_during_evaluation_fails_closed(evaluation_context):
+    engine, factory, market, _service, order_id, now = evaluation_context
+    add_quote(market, now, bid="99", ask="100")
+    with factory.begin() as session:
+        order = session.get(PaperOrderModel, order_id)
+        order.order_type = "LIMIT"
+        order.limit_price = Decimal("100")
+
+    class RuleAppearingFactory:
+        """Inject a newly approved rule between snapshot read and locked phase."""
+
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+            self.inserted = False
+
+        def __call__(self, *args, **kwargs):
+            return self.wrapped(*args, **kwargs)
+
+        def begin(self, *args, **kwargs):
+            if not self.inserted:
+                _add_approved_percent_price_rule(self.wrapped, now)
+                self.inserted = True
+            return self.wrapped.begin(*args, **kwargs)
+
+    injected_factory = RuleAppearingFactory(factory)
+    service = PaperOrderEvaluationService(market, injected_factory)
+
+    result = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at=now, now=now,
+    )
+
+    assert result["decision"] == "BLOCKED_RISK_POLICY"
+    assert result["percent_price"]["applicable"] is True
+    assert result["percent_price"]["accepted"] is False
+    assert result["percent_price"]["reason"] == "RULE_CHANGED_DURING_EVALUATION"
+    assert result["percent_price"]["rule_changed_during_evaluation"] is True
+    assert result["execution_authorized"] is False
+    assert result["fills_created"] is False
+    assert result["positions_changed"] is False
+    assert result["ledger_changed"] is False
