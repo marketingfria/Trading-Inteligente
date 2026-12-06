@@ -332,6 +332,45 @@ class PaperTradingRuleModel(Base):
     approval_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
+class PercentPriceRuleValidationModel(Base):
+    """Append-only evidence that a captured PERCENT_PRICE rule passed live-source validation."""
+
+    __tablename__ = "percent_price_rule_validations"
+    __table_args__ = (
+        UniqueConstraint(
+            "rule_id", "rule_version",
+            name="uq_percent_price_rule_validations_rule_version",
+        ),
+        CheckConstraint(
+            "source IN ('BINANCE_REFERENCE_PRICE', 'BINANCE_AVERAGE_PRICE', "
+            "'BINANCE_AGG_TRADES_VWAP', 'BINANCE_LAST_TRADE')",
+            name="ck_percent_price_rule_validations_source",
+        ),
+        CheckConstraint("reference_price > 0", name="ck_percent_price_validation_price_positive"),
+        CheckConstraint(
+            "interval_minutes IS NULL OR interval_minutes >= 0",
+            name="ck_percent_price_validation_interval",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    rule_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("paper_trading_rules.id", ondelete="RESTRICT"), nullable=False
+    )
+    rule_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    source: Mapped[str] = mapped_column(String(40), nullable=False)
+    interval_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reference_price: Mapped[Decimal] = mapped_column(Numeric(24, 12), nullable=False)
+    source_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    metadata_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+
+
 class PaperCashReservationModel(Base):
     """Cash reserved for a paper order; separate from the append-only cash ledger."""
 
