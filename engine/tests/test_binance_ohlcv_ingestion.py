@@ -19,18 +19,8 @@ CAPTURED = START + timedelta(minutes=5)
 def kline(offset_minutes=0, *, close_time_offset_ms=59_999):
     open_ms = int((START + timedelta(minutes=offset_minutes)).timestamp() * 1000)
     return [
-        open_ms,
-        "100.00",
-        "105.00",
-        "95.00",
-        "102.00",
-        "1.2500",
-        open_ms + close_time_offset_ms,
-        "127.5000",
-        12,
-        "0.5000",
-        "51.0000",
-        "0",
+        open_ms, "100.00", "105.00", "95.00", "102.00", "1.2500",
+        open_ms + close_time_offset_ms, "127.5000", 12, "0.5000", "51.0000", "0",
     ]
 
 
@@ -55,9 +45,7 @@ def ingest(payload, **overrides):
 
 
 def test_normalizes_and_signs_exact_binance_spot_klines_payload():
-    payload = raw([kline(0), kline(1)])
-    result = ingest(payload)
-    public_key = result.source_manifest
+    result = ingest(raw([kline(0), kline(1)]))
     assert result.dataset.manifest.bar_count == 2
     assert result.dataset.bars[0].symbol == "BTCUSDT"
     assert result.dataset.bars[0].source == "BINANCE_SPOT"
@@ -65,20 +53,11 @@ def test_normalizes_and_signs_exact_binance_spot_klines_payload():
     assert result.source_manifest.endpoint == "/api/v3/klines"
     assert result.source_manifest.raw_payload_sha256 is not None
 
-    private_key = None
-    # The signer is deliberately not returned or persisted by the ingestion result.
-    # Verification uses the public key held by the caller's trusted key registry.
-    assert public_key.raw_payload_sha256
-
 
 def test_signed_manifest_verifies_against_exact_raw_payload_and_dataset():
     payload = raw([kline(0), kline(1)])
     private_key = Ed25519PrivateKey.generate()
-    result = ingest(
-        payload,
-        private_key=private_key,
-        key_id="trusted-ingestion-key",
-    )
+    result = ingest(payload, private_key=private_key, key_id="trusted-ingestion-key")
     verify_source_dataset_manifest(
         result.source_manifest,
         dataset=result.dataset,
@@ -101,11 +80,10 @@ def test_rejects_modified_raw_payload_after_signing():
 
 
 def test_rejects_open_or_not_yet_finalized_candle():
-    incomplete = raw([kline(0, close_time_offset_ms=59_999)])
     with pytest.raises(BinanceOHLCVIngestionError, match="todavía no está cerrada"):
         ingest(
-            incomplete,
-            captured_at=START + timedelta(minutes=1, milliseconds=59_999),
+            raw([kline(0)]),
+            captured_at=START + timedelta(milliseconds=59_999),
         )
 
 
@@ -134,10 +112,9 @@ def test_rejects_invalid_payload_shapes_and_json_numbers(payload):
         ingest(payload)
 
 
-def test_rejects_mixed_symbol_and_unexpected_float_fields():
-    payload = raw([kline(0)])
+def test_rejects_non_normalized_symbol_and_unexpected_float_fields():
     with pytest.raises(BinanceOHLCVIngestionError, match="symbol"):
-        ingest(payload, symbol="ETHUSDT")
+        ingest(raw([kline(0)]), symbol="btcusdt")
     float_payload = b'[[1767225600000,100.0,"105","95","102","1",1767225659999,"1",1,"1","1","0"]]'
     with pytest.raises(BinanceOHLCVIngestionError, match="float"):
         ingest(float_payload)
