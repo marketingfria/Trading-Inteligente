@@ -9,6 +9,8 @@ from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import sqlite3
+import os
+import stat
 from pathlib import Path
 
 from .source_manifest import SourceDatasetManifest, canonical_manifest_bytes
@@ -46,6 +48,16 @@ class SQLiteReplayProtectionStore:
                     )
                     """
                 )
+            if os.name == "posix":
+                try:
+                    os.chmod(
+                        Path(raw_path).expanduser(),
+                        stat.S_IRUSR | stat.S_IWUSR,
+                    )
+                except OSError as exc:
+                    raise ReplayStoreError(
+                        "No se pudieron restringir los permisos del registro anti-replay."
+                    ) from exc
         except sqlite3.Error as exc:
             raise ReplayStoreError("No se pudo inicializar el registro anti-replay.") from exc
 
