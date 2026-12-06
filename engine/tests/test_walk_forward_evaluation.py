@@ -1,0 +1,125 @@
+from decimal import Decimal
+
+import pytest
+
+from trading_engine.backtest import CostModel
+from trading_engine.results import build_backtest_result
+from trading_engine.validation import build_walk_forward_plan
+from trading_engine.walk_forward import (
+    WalkForwardEvaluationError,
+    evaluate_walk_forward_results,
+)
+
+from test_validation import make_dataset
+
+
+COSTS = CostModel(
+    fee_bps_per_side=Decimal("10"),
+    spread_bps=Decimal("4"),
+    slippage_bps=Decimal("3"),
+)
+
+
+def make_plan(*, step_bars=4):
+    return build_walk_forward_plan(
+        make_dataset(30),
+        train_bars=10,
+        validation_bars=4,
+        step_bars=step_bars,
+    )
+
+
+def make_results(plan):
+    return [
+        build_backtest_result(
+            window.validation,
+            [],
+            starting_cash=Decimal("1000"),
+            costs=COSTS,
+        )
+        for window in plan.windows
+    ]
+
+
+def test_walk_forward_aggregation_is_reproducible_and_checks_dataset_identity():
+    plan = make_plan()
+    results = make_results(plan)
+    kwargs = {
+        "periods_per_year": 525600,
+        "minimum_windows": 3,
+        "minimum_observations": 2,
+        "minimum_ratio_observations": 2,
+    }
+    report = evaluate_walk_forward_results(plan, results, **kwargs)
+    repeated = evaluate_walk_forward_results(plan, results, **kwargs)
+
+    assert report.window_count == len(plan.windows)
+    assert report.sample_status == "OK"
+    assert not report.validation_windows_overlap
+    assert report.median_return == Decimal("0")
+    assert report.return_dispersion == Decimal("0")
+    assert report.positive_window_rate == Decimal("0")
+    assert report.worst_max_drawdown == Decimal("0")
+    assert report.total_closed_trades == 0
+    assert report.evaluation_sha256 == repeated.evaluation_sha256
+    assert len(report.evaluation_sha256) == 64
+
+
+def test_overlapping_validation_windows_are_explicitly_flagged():
+    plan = make_plan(step_bars=2)
+    report = evaluate_walk_forward_results(
+        plan,
+        make_results(plan),
+        periods_per_year=365,
+        minimum_observations=2,
+        minimum_ratio_observations=2,
+    )
+    assert report.validation_windows_overlap
+    assert report.sample_status == "OVERLAPPING_VALIDATION_WINDOWS"
+
+
+def test_walk_forward_report_warns_when_multiple_configurations_were_tested():
+    plan = make_plan()
+    report = evaluate_walk_forward_results(
+        plan,
+        make_results(plan),
+        periods_per_year=365,
+        configuration_count=4,
+        minimum_observations=2,
+        minimum_ratio_observations=2,
+    )
+    assert report.multiple_configuration_warning
+    assert report.configuration_count == 4
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"configuration_count": 0},
+        {"maximum_configurations": 0},
+        {"minimum_windows": 0},
+        {"configuration_count": 3, "maximum_configurations": 2},
+    ],
+)
+def test_walk_forward_report_rejects_invalid_governance_parameters(kwargs):
+    plan = make_plan()
+    with pytest.raises(WalkForwardEvaluationError):
+        evaluate_walk_forward_results(
+            plan,
+            make_results(plan),
+            periods_per_year=365,
+            **kwargs,
+        )
+
+
+def test_walk_forward_report_rejects_missing_or_mismatched_results():
+    plan = make_plan()
+    results = make_results(plan)
+    with pytest.raises(WalkForwardEvaluationError, match="exactamente un resultado"):
+        evaluate_walk_forward_results(plan, results[:-1], periods_per_year=365)
+    with pytest.raises(WalkForwardEvaluationError, match="no corresponde"):
+        evaluate_walk_forward_results(
+            plan,
+            [results[1], results[0], *results[2:]],
+            periods_per_year=365,
+        )
