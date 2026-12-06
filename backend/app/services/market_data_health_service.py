@@ -33,6 +33,20 @@ class MarketDataHealthService:
             current = current.replace(tzinfo=timezone.utc)
         current = current.astimezone(timezone.utc)
 
+        last_message_age_seconds = None
+        feed_message_stale = False
+        feed_message_from_future = False
+        if last_message_at is not None:
+            message_time = last_message_at
+            if message_time.tzinfo is None:
+                message_time = message_time.replace(tzinfo=timezone.utc)
+            message_time = message_time.astimezone(timezone.utc)
+            message_age = (current - message_time).total_seconds()
+            last_message_age_seconds = round(max(0.0, message_age), 3)
+            feed_message_stale = message_age > self.max_age_seconds
+            # Permit at most two seconds of clock skew, matching ingestion policy.
+            feed_message_from_future = message_age < -2.0
+
         if not enabled:
             overall = "DISABLED"
         elif not feed_active:
@@ -78,10 +92,8 @@ class MarketDataHealthService:
                     item["status"] = "ERROR"
             results.append(item)
 
-        # Feed lifecycle has precedence over stored quote snapshots. A previously
-        # persisted quote must not make a stopped/disconnected feed look healthy.
-        # Likewise, before the first message, missing quotes mean "waiting", not
-        # a quote-quality degradation.
+        # Feed lifecycle and feed-message freshness have precedence over stored
+        # snapshots: a fresh old snapshot must not hide a stalled live feed.
         if enabled:
             if not feed_active:
                 overall = "FEED_STOPPED"
@@ -91,6 +103,8 @@ class MarketDataHealthService:
                 overall = "WAITING_FOR_DATA"
             elif not results:
                 overall = "MISCONFIGURED"
+            elif feed_message_stale or feed_message_from_future:
+                overall = "DEGRADED"
             elif any(row["status"] in {"STALE", "INVALID", "ERROR", "UNAVAILABLE"} for row in results):
                 overall = "DEGRADED"
             elif any(row["status"] != "FRESH" for row in results):
@@ -104,6 +118,7 @@ class MarketDataHealthService:
             "feed_active": feed_active,
             "connected": connected,
             "last_message_at": last_message_at.isoformat() if last_message_at else None,
+            "last_message_age_seconds": last_message_age_seconds,
             "symbols": results,
             "execution_authorized": False,
         }
