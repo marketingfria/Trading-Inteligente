@@ -31,6 +31,63 @@ Si no se define `DATABASE_URL`, el backend usa SQLite local según su configurac
 
 La documentación interactiva está **desactivada por defecto** (`/docs`, `/redoc` y `/openapi.json`). Para desarrollo local únicamente, puedes activarla explícitamente con `API_DOCS_ENABLED=true` antes de iniciar Uvicorn. No la habilites en una instancia pública de producción.
 
+## Despliegue reproducible con Docker Compose (PAPER)
+
+El repositorio incluye un contenedor de backend no-root y una composición inicial
+con PostgreSQL 16, migración previa al arranque de la API y volúmenes persistentes.
+No incluye un worker de trading: el motor sigue detenido y desacoplado.
+
+Desde la raíz del repositorio, en un host con Docker Engine y Docker Compose:
+
+```bash
+cp .env.example .env
+```
+
+Genera dos secretos distintos con el generador criptográfico de Python:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Copia un valor en `POSTGRES_PASSWORD` y otro en `API_OPERATOR_TOKEN` dentro de
+`.env`. Usa el alfabeto URL-safe generado, conserva el archivo fuera de Git y
+restringe sus permisos. No reutilices contraseñas ni tokens de otros servicios.
+
+Valida la configuración y arranca:
+
+```bash
+docker compose config
+docker compose up --build -d
+docker compose ps
+docker compose logs -f api
+```
+
+La API se publica solo en `127.0.0.1:8000`; no queda expuesta directamente a
+Internet. Para acceso remoto, coloca delante un proxy inverso con HTTPS/TLS,
+autenticación/controles de red y gestión segura de certificados. No abras el
+puerto de la API públicamente ni reenvíes el puerto PostgreSQL.
+
+La migración `alembic upgrade head` se ejecuta como servicio de inicialización
+y la API espera a que termine correctamente. PostgreSQL usa healthcheck y sus
+datos quedan en el volumen `postgres_data`. Los almacenes SQLite de claves
+confiables y anti-replay quedan en `runtime_data`. Ambos volúmenes sobreviven
+a `docker compose down`; **no uses `docker compose down -v` salvo que quieras
+eliminar permanentemente los datos**.
+
+Comprobación básica:
+
+```bash
+curl -fsS http://127.0.0.1:8000/health
+```
+
+`/health` es una comprobación de vida del proceso, no una prueba completa de
+conectividad de negocio ni de disponibilidad de Binance. La configuración
+mantiene `MARKET_DATA_ENABLED=false`, `API_DOCS_ENABLED=false` y no arranca
+ningún worker ni genera órdenes. Esta composición es una base de despliegue
+para pruebas controladas; todavía requiere validación real de build, arranque,
+migración, persistencia y recuperación en un host Docker antes de considerarse
+apta para producción.
+
 ## Autenticación de la API
 
 La API usa un único token de operador para esta fase inicial. Configúralo en el
@@ -75,7 +132,7 @@ Riesgo:
 - `POST /api/v1/risk/position-size`: cálculo informativo de tamaño a partir de datos persistidos; no crea ni aprueba órdenes.
 - `GET /api/v1/risk/assessments`: consulta evaluaciones de riesgo auditadas.
 
-La creación/cancelación de intenciones paper, la evaluación previa, la captura/aprobación de reglas y la reserva de efectivo se implementan como servicios internos. No deben confundirse con endpoints de ejecución. Consulta el esquema OpenAPI de la instalación y los servicios para confirmar la superficie HTTP efectiva de una versión concreta.
+La creación/cancelación de intenciones paper, la evaluación previa, la captura/aprobación de reglas y la reserva de efectivo se implementan como servicios internos. No deben confundirse con endpoints de ejecución. La documentación OpenAPI está desactivada por defecto; habilítala solo en desarrollo para inspeccionar el esquema.
 
 ## Arquitectura y límites funcionales actuales
 
