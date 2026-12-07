@@ -157,12 +157,12 @@ class HistoricalDatasetRecoveryService:
         raw_evidence = record.raw_evidence
         if not isinstance(raw_evidence, bytes) or len(raw_evidence) != record.raw_evidence_size:
             raise HistoricalDatasetRecoveryError("La evidencia bruta está ausente o su tamaño no coincide.")
+        if isinstance(record.page_count, bool) or not isinstance(record.page_count, int) or record.page_count < 1:
+            raise HistoricalDatasetRecoveryError("page_count persistido no es válido.")
         _validate_raw_bundle(raw_evidence, record.page_count)
         raw_digest = sha256(raw_evidence).hexdigest()
         if raw_digest != record.raw_payload_sha256 or raw_digest != manifest.raw_payload_sha256:
             raise HistoricalDatasetRecoveryError("La evidencia bruta no coincide con la huella SHA-256 firmada.")
-        if isinstance(record.page_count, bool) or not isinstance(record.page_count, int) or record.page_count < 1:
-            raise HistoricalDatasetRecoveryError("page_count persistido no es válido.")
 
         rows = session.scalars(
             select(HistoricalOHLCVBarModel)
