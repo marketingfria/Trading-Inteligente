@@ -329,12 +329,25 @@ jobs:
           )
           print("Seeded backup probe, trusted Ed25519 key and anti-replay receipt.")
           PY
+          # Capture the source PostgreSQL state so the exact dump produced by backup.sh can be restored and compared.
+          docker compose exec -T db psql -U trading -d trading_inteligente -At -F '|' \
+            -c "SELECT p.id, p.currency, p.initial_balance::text, count(l.id), COALESCE(sum(l.amount), 0)::text FROM portfolios p LEFT JOIN ledger_entries l ON l.portfolio_id = p.id GROUP BY p.id, p.currency, p.initial_balance ORDER BY p.id" \
+            > /tmp/backup-bundle-postgres-before.txt
           BACKUP_DIR=/tmp/trading-inteligente-ci-backups bash scripts/backup.sh
           backup_dir="$(find /tmp/trading-inteligente-ci-backups -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print -quit)"
           test -n "$backup_dir"
           (cd "$backup_dir" && sha256sum --check SHA256SUMS)
           docker compose exec -T db pg_restore --list < "$backup_dir/postgres.dump" > /tmp/backup-restore-list.txt
           grep -q "TABLE public portfolios" /tmp/backup-restore-list.txt
+          # Restore the PostgreSQL dump from this exact multi-store backup bundle into an isolated database.
+          docker compose exec -T db createdb -U trading trading_bundle_restore_test
+          docker compose exec -T db pg_restore --no-owner --no-privileges -U trading -d trading_bundle_restore_test \
+            < "$backup_dir/postgres.dump"
+          docker compose exec -T db psql -U trading -d trading_bundle_restore_test -At -F '|' \
+            -c "SELECT p.id, p.currency, p.initial_balance::text, count(l.id), COALESCE(sum(l.amount), 0)::text FROM portfolios p LEFT JOIN ledger_entries l ON l.portfolio_id = p.id GROUP BY p.id, p.currency, p.initial_balance ORDER BY p.id" \
+            > /tmp/backup-bundle-postgres-after.txt
+          diff -u /tmp/backup-bundle-postgres-before.txt /tmp/backup-bundle-postgres-after.txt
+          docker compose exec -T db dropdb -U trading trading_bundle_restore_test
           python - "$backup_dir" <<'PY'
           import sqlite3
           import sys
