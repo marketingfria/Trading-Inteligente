@@ -285,7 +285,7 @@ jobs:
           test -n "$backup_dir"
           (cd "$backup_dir" && sha256sum --check SHA256SUMS)
           docker compose exec -T db pg_restore --list < "$backup_dir/postgres.dump" > /tmp/backup-restore-list.txt
-          grep -q "TABLE public.portfolios" /tmp/backup-restore-list.txt
+          grep -q "TABLE public portfolios" /tmp/backup-restore-list.txt
           python - "$backup_dir" <<'PY'
           import sqlite3
           import sys
