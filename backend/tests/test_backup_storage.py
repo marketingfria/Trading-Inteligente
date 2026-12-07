@@ -11,17 +11,20 @@ from app.services.backup_storage import (
 
 
 class FakeStorage:
-    def __init__(self, *, failures=0, corrupt_download=False, existing=False):
+    def __init__(self, *, failures=0, corrupt_download=False, existing=False, preexisting=None):
         self.failures = failures
         self.corrupt_download = corrupt_download
         self.existing = existing
-        self.objects = {}
+        self.objects = dict(preexisting or {})
         self.put_calls = 0
 
     def put_file(self, source, object_key, *, timeout_seconds):
         self.put_calls += 1
         assert timeout_seconds > 0
-        if self.existing or object_key in self.objects:
+        if self.existing and object_key not in self.objects:
+            self.objects[object_key] = b"conflicting-existing-object"
+            raise BackupObjectAlreadyExistsError("already exists")
+        if object_key in self.objects:
             raise BackupObjectAlreadyExistsError("already exists")
         if self.failures:
             self.failures -= 1
@@ -74,11 +77,23 @@ def test_transient_failure_stops_after_bounded_attempts(tmp_path):
     assert storage.put_calls == 2
 
 
-def test_existing_object_is_never_overwritten_or_retried(tmp_path):
-    storage = FakeStorage(existing=True)
-    with pytest.raises(BackupObjectAlreadyExistsError):
-        upload_encrypted_backup(make_backup(tmp_path), "trading/existing.tar.age", storage)
+def test_identical_existing_object_is_accepted_without_overwrite(tmp_path):
+    source = make_backup(tmp_path)
+    key = "trading/existing.tar.age"
+    storage = FakeStorage(preexisting={key: source.read_bytes()})
+    result = upload_encrypted_backup(source, key, storage)
+    assert result.sha256
     assert storage.put_calls == 1
+    assert storage.objects[key] == source.read_bytes()
+
+
+def test_different_existing_object_is_rejected_without_overwrite(tmp_path):
+    key = "trading/conflict.tar.age"
+    storage = FakeStorage(existing=True)
+    with pytest.raises(BackupIntegrityError):
+        upload_encrypted_backup(make_backup(tmp_path), key, storage)
+    assert storage.put_calls == 1
+    assert storage.objects[key] == b"conflicting-existing-object"
 
 
 def test_downloaded_checksum_mismatch_fails_closed(tmp_path):
@@ -101,8 +116,9 @@ def test_rejects_empty_archive_and_unsafe_object_key(tmp_path):
     with pytest.raises(ValueError):
         upload_encrypted_backup(source, "trading/empty.tar.age", FakeStorage())
     source.write_bytes(b"encrypted")
-    with pytest.raises(ValueError):
-        upload_encrypted_backup(source, "../outside.tar.age", FakeStorage())
+    for unsafe_key in ("../outside.tar.age", "trading//empty.tar.age", "trading/./dot.tar.age"):
+        with pytest.raises(ValueError):
+            upload_encrypted_backup(source, unsafe_key, FakeStorage())
 
 
 def test_rejects_symlink_source(tmp_path):
