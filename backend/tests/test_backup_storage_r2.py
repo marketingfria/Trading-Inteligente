@@ -2,14 +2,20 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
+from botocore.response import StreamingBody
+from botocore.stub import ANY, Stubber
 
 from app.services.backup_storage import (
+    BackupIntegrityError,
     BackupObjectAlreadyExistsError,
     BackupStorageError,
     BackupStorageTransientError,
     upload_encrypted_backup,
 )
-from app.services.backup_storage_r2 import CloudflareR2BackupStorageAdapter
+from app.services.backup_storage_r2 import (
+    CloudflareR2BackupStorageAdapter,
+    create_r2_s3_client,
+)
 
 
 class ProviderError(Exception):
@@ -84,10 +90,8 @@ def test_r2_existing_different_object_fails_closed(tmp_path):
     source = make_backup(tmp_path)
     key = "production/collision.tar.age"
     client = FakeS3(existing={key: b"different encrypted bytes"})
-    with pytest.raises(Exception) as error:
+    with pytest.raises(BackupIntegrityError):
         upload_encrypted_backup(source, key, adapter(client), timeout_seconds=12.0)
-    from app.services.backup_storage import BackupIntegrityError
-    assert isinstance(error.value, BackupIntegrityError)
     assert client.objects[key] == b"different encrypted bytes"
 
 
@@ -109,7 +113,6 @@ def test_r2_rejects_timeout_mismatch_and_non_https_endpoint(tmp_path):
     client = FakeS3()
     with pytest.raises(ValueError):
         adapter(client).put_file(make_backup(tmp_path), "production/x.tar.age", timeout_seconds=30.0)
-    from app.services.backup_storage_r2 import create_r2_s3_client
     invalid_endpoints = [
         "http://example.com",
         "https://attacker.example/path/0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com",
@@ -134,3 +137,47 @@ def test_r2_download_refuses_to_overwrite_local_destination(tmp_path):
             "production/x.tar.age", destination, timeout_seconds=12.0
         )
     assert destination.read_bytes() == b"keep-me"
+
+def test_real_botocore_model_accepts_conditional_put_and_streaming_get(tmp_path):
+    """Validate the installed boto3/botocore request model without network access."""
+    source = make_backup(tmp_path)
+    payload = source.read_bytes()
+    client = create_r2_s3_client(
+        endpoint_url="https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com",
+        access_key_id="test-access-key",
+        secret_access_key="test-secret-key",
+        timeout_seconds=12.0,
+    )
+    expected_put = {
+        "Bucket": "ti-encrypted-backups",
+        "Key": "production/sdk-contract.tar.age",
+        "Body": ANY,
+        "ContentLength": len(payload),
+        "ContentType": "application/octet-stream",
+        "IfNoneMatch": "*",
+    }
+    expected_get = {
+        "Bucket": "ti-encrypted-backups",
+        "Key": "production/sdk-contract.tar.age",
+    }
+    with Stubber(client) as stubber:
+        stubber.add_response("put_object", {}, expected_put)
+        stubber.add_response(
+            "get_object",
+            {
+                "Body": StreamingBody(BytesIO(payload), len(payload)),
+                "ContentLength": len(payload),
+            },
+            expected_get,
+        )
+        storage = CloudflareR2BackupStorageAdapter(
+            client, "ti-encrypted-backups", socket_timeout_seconds=12.0
+        )
+        storage.put_file(
+            source, "production/sdk-contract.tar.age", timeout_seconds=12.0
+        )
+        downloaded = tmp_path / "sdk-contract-download.tar.age"
+        storage.download_file(
+            "production/sdk-contract.tar.age", downloaded, timeout_seconds=12.0
+        )
+    assert downloaded.read_bytes() == payload
