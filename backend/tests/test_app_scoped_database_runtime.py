@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from app.db.base import Base
 from app.db.session import create_database_runtime

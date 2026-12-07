@@ -21,6 +21,7 @@ from app.services.binance_ticker_stream import BinanceTickerStream
 from app.services.authenticated_backtest_service import AuthenticatedBacktestService
 from app.services.market_data_service import MarketDataService
 from app.services.market_data_health_service import MarketDataHealthService
+from app.services.paper_runtime import create_paper_service_runtime
 from app.services.portfolio_service import (
     IdempotencyConflictError,
     InsufficientBalanceError,
@@ -177,6 +178,7 @@ def create_app(
     )
     application.state.portfolio_service = PortfolioService(session_factory)
     application.state.risk_assessment_service = RiskAssessmentService(session_factory)
+    application.state.paper_services = create_paper_service_runtime(session_factory)
     application.state.market_data_enabled = enabled
     application.state.market_data_symbols = tuple(symbols)
     application.state.market_feed = None
