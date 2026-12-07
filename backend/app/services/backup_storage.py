@@ -32,10 +32,13 @@ class BackupIntegrityError(BackupStorageError):
 class BackupStorageAdapter(Protocol):
     """Minimal provider adapter contract.
 
-    put_file MUST be create-only (never overwrite an existing key) and MUST
-    apply its timeout to the complete transfer. Temporary network failures
+    put_file MUST be create-only (never overwrite an existing key). Adapters
+    must document whether timeout_seconds bounds total transfer duration or
+    connection/socket inactivity; callers must not assume a wall-clock deadline
+    unless the adapter explicitly guarantees one. Temporary network failures
     should raise BackupStorageTransientError; permanent failures should raise
-    BackupStorageError. download_file must write the exact object bytes.
+    BackupStorageError. download_file must write the exact object bytes and
+    remove any partial destination it created if the transfer fails.
     """
 
     def put_file(self, source: Path, object_key: str, *, timeout_seconds: float) -> None:
