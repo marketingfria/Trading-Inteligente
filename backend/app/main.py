@@ -21,7 +21,7 @@ from app.services.binance_ticker_stream import BinanceTickerStream
 from app.services.authenticated_backtest_service import AuthenticatedBacktestService
 from app.services.market_data_service import MarketDataService
 from app.services.market_data_health_service import MarketDataHealthService
-from app.services.paper_runtime import create_paper_service_runtime
+from app.services.application_runtime import create_application_runtime
 from app.services.portfolio_service import (
     IdempotencyConflictError,
     InsufficientBalanceError,
@@ -141,7 +141,7 @@ def create_app(
                 raise ValueError(
                     "MARKET_DATA_ENABLED=true requiere MARKET_DATA_SYMBOLS con al menos un símbolo."
                 )
-            market_data = MarketDataService(session_factory=session_factory)
+            market_data = application.state.runtime.market_data
             application.state.market_data_service = market_data
             stream = BinanceTickerStream(
                 symbols=symbols,
@@ -176,9 +176,10 @@ def create_app(
         lifespan=lifespan,
         openapi_url="/openapi.json" if docs_enabled else None,
     )
-    application.state.portfolio_service = PortfolioService(session_factory)
-    application.state.risk_assessment_service = RiskAssessmentService(session_factory)
-    application.state.paper_services = create_paper_service_runtime(session_factory)
+    application.state.runtime = create_application_runtime(session_factory)
+    application.state.portfolio_service = application.state.runtime.portfolio
+    application.state.risk_assessment_service = application.state.runtime.risk
+    application.state.paper_services = application.state.runtime.paper
     application.state.market_data_enabled = enabled
     application.state.market_data_symbols = tuple(symbols)
     application.state.market_feed = None
