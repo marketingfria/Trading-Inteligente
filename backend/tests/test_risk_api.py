@@ -385,6 +385,11 @@ def test_paper_order_service_requires_portfolio():
 
 
 def test_position_audit_history_prevents_position_deletion():
+    audit_foreign_key = next(iter(
+        PositionAuditModel.__table__.c.position_id.foreign_keys
+    ))
+    assert audit_foreign_key.ondelete == "RESTRICT"
+
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
     opened = PaperPositionService().open_position(
         _open_request("audit-preserve-position-key")
