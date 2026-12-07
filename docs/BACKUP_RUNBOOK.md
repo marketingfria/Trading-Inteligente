@@ -1,0 +1,52 @@
+# Respaldo y recuperación — Trading Inteligente
+
+## Generar un paquete de respaldo
+
+Ejecutar desde la raíz del repositorio, con Docker Compose levantado y los servicios `db` y `api` saludables:
+
+```bash
+BACKUP_DIR=/ruta/segura/trading-backups bash scripts/backup.sh
+```
+
+El script crea un directorio por ejecución que contiene:
+
+- `postgres.dump`: PostgreSQL en formato custom (`pg_dump`).
+- `trusted-source-keys.sqlite3`: copia online del registro de claves públicas confiables.
+- `authenticated-replay.sqlite3`: copia online del registro anti-replay.
+- `backup-info.txt`: metadatos no secretos del paquete.
+- `SHA256SUMS`: huellas SHA-256 para detectar corrupción o alteraciones accidentales.
+
+La copia SQLite utiliza la API online `sqlite3.Connection.backup()`, que incluye transacciones confirmadas aunque SQLite esté usando WAL. El script comprueba `PRAGMA integrity_check` antes de publicar el paquete. El directorio y los archivos se crean con permisos restrictivos en sistemas POSIX; la publicación local se realiza mediante renombrado después de completar los archivos.
+
+## Verificar un paquete
+
+```bash
+cd /ruta/segura/trading-backups/FECHA_UTC
+sha256sum --check SHA256SUMS
+```
+
+Para inspeccionar que PostgreSQL puede leer el archivo custom-format:
+
+```bash
+docker compose exec -T db pg_restore --list < postgres.dump
+```
+
+Esta inspección no sustituye una restauración completa. La restauración PostgreSQL en una base aislada está cubierta por el smoke test de CI. El workflow `Backup bundle checks` genera un paquete real con Compose y valida hashes, integridad SQLite y legibilidad del dump PostgreSQL.
+
+## Protección fuera del servidor
+
+El paquete contiene datos operativos. No lo publiques en Git, no lo guardes dentro de los volúmenes que protege y no lo subas sin cifrar a almacenamiento externo. Antes de transferirlo, cifra el directorio completo con una herramienta de cifrado de archivos y conserva la clave de descifrado fuera del servidor y separada de las copias. El repositorio no incorpora claves de cifrado ni credenciales de almacenamiento.
+
+La retención, programación, transferencia off-site y alertas de fallo todavía deben configurarse en el host real y en el proveedor de almacenamiento elegido. No se afirma que existan backups automáticos ni externos.
+
+## Límites de recuperación actuales
+
+- CI demuestra una restauración PostgreSQL en una base temporal y compara datos de cartera/ledger.
+- CI demuestra que las dos bases SQLite pueden copiarse online, mantienen integridad y sobreviven a la recreación de contenedores.
+- CI todavía no ejecuta una restauración de los archivos SQLite desde un paquete de backup hacia un volumen limpio.
+- No hay procedimiento automatizado para restaurar conjuntamente PostgreSQL y ambos SQLite en un host independiente.
+- No hay servidor de producción, almacenamiento off-site, programación, cifrado de backups ni política de retención configurados.
+
+Hasta validar una restauración integral en un entorno aislado, conserva los volúmenes originales y no uses este paquete como único mecanismo de recuperación.
+
+**Seguridad:** el sistema permanece en PAPER. Este procedimiento no inicia el motor, no conecta claves privadas de Binance y no habilita órdenes reales.
