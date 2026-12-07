@@ -61,3 +61,25 @@ def test_unauthorized_portfolio_write_is_rejected_before_request_validation():
 def test_operator_token_must_have_at_least_32_characters():
     with pytest.raises(ValueError, match="al menos 32 caracteres"):
         create_app(operator_token="too-short")
+
+
+def test_api_documentation_is_disabled_by_default():
+    app = create_app(operator_token=VALID_TOKEN)
+    with TestClient(app) as client:
+        assert client.get("/docs").status_code == 404
+        assert client.get("/redoc").status_code == 404
+        assert client.get("/openapi.json").status_code == 404
+
+
+def test_api_documentation_can_be_enabled_explicitly_for_development():
+    app = create_app(operator_token=VALID_TOKEN, api_docs_enabled=True)
+    with TestClient(app) as client:
+        assert client.get("/docs").status_code == 200
+        assert client.get("/redoc").status_code == 200
+        assert client.get("/openapi.json").status_code == 200
+
+
+def test_api_documentation_environment_flag_rejects_invalid_values(monkeypatch):
+    monkeypatch.setenv("API_DOCS_ENABLED", "sometimes")
+    with pytest.raises(ValueError, match="API_DOCS_ENABLED"):
+        create_app(operator_token=VALID_TOKEN)
