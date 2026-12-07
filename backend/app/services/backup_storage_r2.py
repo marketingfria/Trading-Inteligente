@@ -51,7 +51,7 @@ def create_r2_s3_client(
             and parsed_endpoint.path in {"", "/"}
             and not parsed_endpoint.query
             and not parsed_endpoint.fragment
-            and re.fullmatch(r"[0-9a-f]{32}\\.r2\\.cloudflarestorage\\.com", hostname) is not None
+            and re.fullmatch(r"[0-9a-f]{32}\.r2\.cloudflarestorage\.com", hostname) is not None
         )
     except ValueError:
         valid_endpoint = False
