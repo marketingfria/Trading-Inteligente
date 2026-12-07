@@ -708,3 +708,16 @@ El selector no aprueba reglas, no evalúa órdenes, no crea fills ni se conecta 
 - **Siguiente etapa:** preparar un despliegue reproducible con PostgreSQL persistente, separación API/worker, migraciones explícitas, healthchecks, política de reinicio, almacenamiento persistente de los dos registros SQLite de confianza/anti-replay o su migración planificada, protección de documentación OpenAPI y pruebas de recuperación tras reinicio. Mantener PAPER y no activar el worker de trading hasta validar cada control.
 
 Este consolidado describe el estado comprobado del repositorio y CI; no certifica un entorno de producción ni una disponibilidad 24/7.
+
+
+## Entrega 19 — preparación inicial de despliegue (7 de diciembre de 2026)
+
+- Se añadió `API_DOCS_ENABLED`, desactivado por defecto. Cuando está desactivado, FastAPI no publica `/docs`, `/redoc` ni `/openapi.json`; para desarrollo local puede habilitarse explícitamente.
+- Se añadieron pruebas para verificar documentación desactivada por defecto, habilitación explícita y rechazo de valores de configuración inválidos. **Estas pruebas están añadidas al repositorio, pero todavía no hay una ejecución CI confirmada para el nuevo commit.**
+- Se añadió un `Dockerfile` inicial basado en Python 3.12 slim, instalación de los paquetes engine/backend y ejecución con usuario no-root.
+- Se añadió `compose.yaml` con PostgreSQL 16, healthcheck de base de datos, migración Alembic como servicio de inicialización, API dependiente de la migración y volúmenes persistentes para PostgreSQL y los almacenes SQLite de confianza/anti-replay.
+- La API se publica únicamente en loopback (`127.0.0.1`); la composición exige secretos externos en `.env`, mantiene `API_DOCS_ENABLED=false` y `MARKET_DATA_ENABLED=false`.
+- Se añadió `.env.example` con marcadores, no secretos reales, y `.dockerignore` para excluir secretos, bases locales y archivos de pruebas del contexto de construcción.
+- No se añadió servicio worker: el motor todavía no está integrado como proceso autónomo. No se crean órdenes ni se habilita trading real.
+
+**Validación pendiente antes de considerar utilizable este despliegue:** ejecutar CI sobre el commit actual; validar `docker compose config`; construir la imagen; arrancar PostgreSQL y migraciones; comprobar autenticación y healthcheck; reiniciar contenedores y verificar que cartera, ledger, claves confiables y anti-replay conservan sus datos. La composición es una base inicial de pruebas, no una certificación de producción ni una garantía de disponibilidad.
