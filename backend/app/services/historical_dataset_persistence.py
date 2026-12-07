@@ -7,6 +7,7 @@ filesystem path or public HTTP endpoint is involved.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 from hashlib import sha256
 import uuid
 from typing import Mapping
@@ -27,6 +28,8 @@ from app.services.binance_historical_ingestion import SignedHistoricalIngestion
 
 
 _MAX_EVIDENCE_BYTES = 32 * 1024 * 1024
+_MAX_NUMERIC_SCALE = 18
+_MAX_NUMERIC_INTEGER_DIGITS = 20
 
 
 class HistoricalDatasetPersistenceError(RuntimeError):
@@ -35,6 +38,15 @@ class HistoricalDatasetPersistenceError(RuntimeError):
 
 def _iso(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _validate_decimal_storage(value: Decimal, field: str) -> None:
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise HistoricalDatasetPersistenceError(f"{field} debe ser Decimal finito.")
+    if value.as_tuple().exponent < -_MAX_NUMERIC_SCALE:
+        raise HistoricalDatasetPersistenceError(f"{field} supera 18 decimales y no se puede persistir sin pérdida.")
+    if value != 0 and value.adjusted() >= _MAX_NUMERIC_INTEGER_DIGITS:
+        raise HistoricalDatasetPersistenceError(f"{field} supera la precisión entera permitida.")
 
 
 def _manifest_json(manifest: SourceDatasetManifest) -> dict:
@@ -100,6 +112,10 @@ class HistoricalDatasetPersistenceService:
         except (TypeError, ValueError) as exc:
             raise HistoricalDatasetPersistenceError("La firma, el dataset o la evidencia no superaron la verificación.") from exc
 
+        for bar in download.dataset.bars:
+            for field in ("open", "high", "low", "close", "volume"):
+                _validate_decimal_storage(getattr(bar, field), field)
+
         manifest_json = _manifest_json(manifest)
         try:
             with session.begin():
@@ -138,6 +154,7 @@ class HistoricalDatasetPersistenceService:
                     first_open_time=manifest.first_open_time,
                     last_open_time=manifest.last_open_time,
                     bar_count=manifest.bar_count,
+                    page_count=download.page_count,
                     normalized_sha256=manifest.normalized_sha256,
                     raw_payload_sha256=manifest.raw_payload_sha256,
                     normalizer_version=manifest.normalizer_version,
@@ -161,10 +178,15 @@ class HistoricalDatasetPersistenceService:
                             open_time=bar.open_time,
                             close_time=bar.close_time,
                             open=bar.open,
+                            open_text=str(bar.open),
                             high=bar.high,
+                            high_text=str(bar.high),
                             low=bar.low,
+                            low_text=str(bar.low),
                             close=bar.close,
+                            close_text=str(bar.close),
                             volume=bar.volume,
+                            volume_text=str(bar.volume),
                             source=bar.source,
                             ingested_at=bar.ingested_at,
                         )
