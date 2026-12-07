@@ -1,9 +1,11 @@
 import asyncio
+import hmac
 import os
 from pathlib import Path
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 
 from app.db.session import SessionLocal
 from app.schemas.portfolio import (
@@ -48,6 +50,16 @@ def _env_symbols() -> list[str]:
     ]
 
 
+def _api_operator_token(value: str | None = None) -> str | None:
+    configured = value if value is not None else os.getenv("API_OPERATOR_TOKEN")
+    if configured is None or not str(configured).strip():
+        return None
+    token = str(configured).strip()
+    if len(token) < 32:
+        raise ValueError("API_OPERATOR_TOKEN debe tener al menos 32 caracteres.")
+    return token
+
+
 def _trusted_keys_path(value: str | Path | None = None) -> Path | None:
     configured = value if value is not None else os.getenv("TRUSTED_SOURCE_KEYS_DB_PATH")
     if configured is None or not str(configured).strip():
@@ -78,7 +90,9 @@ def create_app(
     market_data_connect_factory=None,
     trusted_source_keys_database_path: str | Path | None = None,
     authenticated_backtest_replay_database_path: str | Path | None = None,
+    operator_token: str | None = None,
 ) -> FastAPI:
+    api_operator_token = _api_operator_token(operator_token)
     trusted_keys_path = _trusted_keys_path(trusted_source_keys_database_path)
     replay_path = _authenticated_replay_path(authenticated_backtest_replay_database_path)
     if trusted_keys_path is not None and replay_path is not None:
@@ -156,6 +170,33 @@ def create_app(
     application.state.trusted_source_key_store = None
     application.state.authenticated_backtest_service = None
     application.state.authenticated_replay_protection_store = None
+    application.state.api_auth_configured = api_operator_token is not None
+
+    @application.middleware("http")
+    async def require_api_operator(request: Request, call_next):
+        # Keep only the liveness probe public. All versioned API routes expose
+        # private portfolio, risk, provenance, or operational information.
+        if request.url.path.startswith("/api/"):
+            if api_operator_token is None:
+                return JSONResponse(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    content={"detail": "La autenticación de la API no está configurada."},
+                )
+            authorization = request.headers.get("Authorization", "")
+            scheme, separator, supplied_token = authorization.partition(" ")
+            token_matches = False
+            if separator and scheme.lower() == "bearer" and supplied_token:
+                token_matches = hmac.compare_digest(
+                    supplied_token.encode("utf-8"),
+                    api_operator_token.encode("utf-8"),
+                )
+            if not token_matches:
+                return JSONResponse(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    content={"detail": "Autenticación requerida."},
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+        return await call_next(request)
 
     @application.get("/health", tags=["Sistema"])
     def health() -> dict[str, str]:
