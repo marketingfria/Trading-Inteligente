@@ -50,6 +50,24 @@ class FakeS3:
         return {"Body": BytesIO(self.objects[kwargs["Key"]])}
 
 
+class InterruptedBody(BytesIO):
+    def __init__(self, payload):
+        super().__init__(payload)
+        self.read_count = 0
+
+    def read(self, size=-1):
+        self.read_count += 1
+        if self.read_count == 1:
+            return super().read(min(size, 4))
+        raise OSError("simulated interrupted download")
+
+
+class InterruptedDownloadS3(FakeS3):
+    def get_object(self, **kwargs):
+        self.get_calls.append(kwargs)
+        return {"Body": InterruptedBody(b"partial-object-payload")}
+
+
 def make_backup(tmp_path: Path) -> Path:
     path = tmp_path / "encrypted.tar.age"
     path.write_bytes(b"opaque-encrypted-backup")
@@ -181,3 +199,15 @@ def test_real_botocore_model_accepts_conditional_put_and_streaming_get(tmp_path)
             "production/sdk-contract.tar.age", downloaded, timeout_seconds=12.0
         )
     assert downloaded.read_bytes() == payload
+
+
+def test_r2_failed_download_removes_partial_destination(tmp_path):
+    client = InterruptedDownloadS3(existing={"production/x.tar.age": b"unused"})
+    destination = tmp_path / "partial-download.tar.age"
+
+    with pytest.raises(BackupStorageError):
+        adapter(client).download_file(
+            "production/x.tar.age", destination, timeout_seconds=12.0
+        )
+
+    assert not destination.exists()
