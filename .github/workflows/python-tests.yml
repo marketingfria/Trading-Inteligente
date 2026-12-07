@@ -408,7 +408,7 @@ jobs:
 
               replay = SQLiteReplayProtectionStore(restored / "authenticated-replay.sqlite3")
               try:
-                  replay.claim(manifest, dataset_sha256="b" * 64)
+                  replay.claim(manifest, dataset_sha256="d" * 64)
               except ReplayProtectionError:
                   pass
               else:
