@@ -490,16 +490,16 @@ class HistoricalDatasetModel(Base):
 
 
 class HistoricalOHLCVBarModel(Base):
-    """OHLCV bars scoped to one immutable ingestion; no cross-ingestion overwrites."""
+    """OHLCV bars scoped to one immutable ingestion; decimal lexemes remain exact."""
 
     __tablename__ = "historical_ohlcv_bars"
     __table_args__ = (
         UniqueConstraint("ingestion_id", "open_time", name="uq_historical_ohlcv_ingestion_open_time"),
-        CheckConstraint("open > 0 AND high > 0 AND low > 0 AND close > 0", name="ck_historical_ohlcv_prices_positive"),
-        CheckConstraint("volume >= 0", name="ck_historical_ohlcv_volume_nonnegative"),
-        CheckConstraint("length(open_text) > 0 AND length(high_text) > 0 AND length(low_text) > 0 AND length(close_text) > 0 AND length(volume_text) > 0", name="ck_historical_ohlcv_decimal_text_present"),
-        CheckConstraint("high >= low AND high >= open AND high >= close", name="ck_historical_ohlcv_high_valid"),
-        CheckConstraint("low <= open AND low <= close", name="ck_historical_ohlcv_low_valid"),
+        CheckConstraint(
+            "length(open) > 0 AND length(high) > 0 AND length(low) > 0 "
+            "AND length(close) > 0 AND length(volume) > 0",
+            name="ck_historical_ohlcv_decimal_text_present",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -510,15 +510,10 @@ class HistoricalOHLCVBarModel(Base):
     interval: Mapped[str] = mapped_column(String(8), nullable=False)
     open_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     close_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    open: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
-    open_text: Mapped[str] = mapped_column(String(64), nullable=False)
-    high: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
-    high_text: Mapped[str] = mapped_column(String(64), nullable=False)
-    low: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
-    low_text: Mapped[str] = mapped_column(String(64), nullable=False)
-    close: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
-    close_text: Mapped[str] = mapped_column(String(64), nullable=False)
-    volume: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
-    volume_text: Mapped[str] = mapped_column(String(64), nullable=False)
+    open: Mapped[str] = mapped_column(String(64), nullable=False)
+    high: Mapped[str] = mapped_column(String(64), nullable=False)
+    low: Mapped[str] = mapped_column(String(64), nullable=False)
+    close: Mapped[str] = mapped_column(String(64), nullable=False)
+    volume: Mapped[str] = mapped_column(String(64), nullable=False)
     source: Mapped[str] = mapped_column(String(40), nullable=False)
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
