@@ -48,7 +48,7 @@ Esta inspección no sustituye una restauración completa. El workflow principal 
 
 ## Protección fuera del servidor
 
-El paquete contiene datos operativos. No lo publiques en Git, no lo guardes dentro de los volúmenes que protege y no lo subas sin cifrar a almacenamiento externo. Antes de transferirlo, cifra el directorio completo con una herramienta de cifrado de archivos y conserva la clave de descifrado fuera del servidor y separada de las copias. El repositorio no incorpora claves de cifrado ni credenciales de almacenamiento.
+El paquete contiene datos operativos. No lo publiques en Git ni lo guardes dentro de los volúmenes que protege. El archivo `.tar.age` ya sale cifrado desde el script y debe mantenerse cifrado durante la transferencia y en el almacenamiento externo. Conserva la identidad privada fuera del servidor y separada de las copias. El repositorio no incorpora claves de cifrado ni credenciales de almacenamiento.
 
 La retención, programación, transferencia off-site y alertas de fallo todavía deben configurarse en el host real y en el proveedor de almacenamiento elegido. No se afirma que existan backups automáticos ni externos.
 
