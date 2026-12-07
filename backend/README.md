@@ -29,7 +29,7 @@ uvicorn app.main:app --reload
 
 Si no se define `DATABASE_URL`, el backend usa SQLite local según su configuración. No guardes contraseñas, claves API ni secretos en el repositorio.
 
-Documentación interactiva: `/docs` cuando la API está en ejecución.
+La documentación interactiva está **desactivada por defecto** (`/docs`, `/redoc` y `/openapi.json`). Para desarrollo local únicamente, puedes activarla explícitamente con `API_DOCS_ENABLED=true` antes de iniciar Uvicorn. No la habilites en una instancia pública de producción.
 
 ## Autenticación de la API
 
@@ -39,6 +39,7 @@ en logs:
 
 ```bash
 export API_OPERATOR_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+# Solo para desarrollo local: export API_DOCS_ENABLED=true
 uvicorn app.main:app --app-dir backend
 ```
 
