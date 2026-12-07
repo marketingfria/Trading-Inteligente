@@ -11,6 +11,12 @@ command -v docker >/dev/null 2>&1 || {
   echo "Se requiere Docker con Docker Compose." >&2
   exit 2
 }
+command -v age >/dev/null 2>&1 || {
+  echo "Se requiere age para cifrar los respaldos." >&2
+  exit 2
+}
+: "${BACKUP_AGE_RECIPIENT:?Define BACKUP_AGE_RECIPIENT con el destinatario público age; nunca uses aquí la clave privada}"
+
 command -v sha256sum >/dev/null 2>&1 || {
   echo "Se requiere sha256sum para verificar el paquete." >&2
   exit 2
@@ -26,7 +32,9 @@ chmod 700 "$staging"
 # a container staging directory or publish into the same timestamp folder.
 staging_id="${staging##*.backup-staging.}"
 backup_id="${timestamp}-${staging_id}"
-destination="${backup_root%/}/$backup_id"
+destination="${backup_root%/}/trading-inteligente-backup-${backup_id}.tar.age"
+encrypted_staging="$(mktemp "${backup_root%/}/.backup-encrypted.XXXXXX")"
+chmod 600 "$encrypted_staging"
 container_tmp="/tmp/trading-inteligente-backup-$backup_id"
 
 cleanup() {
@@ -35,6 +43,9 @@ cleanup() {
   fi
   if [[ -n "${staging:-}" && -d "$staging" ]]; then
     rm -rf "$staging"
+  fi
+  if [[ -n "${encrypted_staging:-}" && -f "$encrypted_staging" ]]; then
+    rm -f "$encrypted_staging"
   fi
 }
 trap cleanup EXIT
@@ -99,8 +110,16 @@ if [[ -e "$destination" ]]; then
   echo "Ya existe el destino de backup: $destination" >&2
   exit 1
 fi
-mv "$staging" "$destination"
-staging=""
 
-echo "Backup creado y verificado: $destination"
-echo "Antes de copiarlo fuera del servidor, cifra el directorio completo y conserva la clave de descifrado fuera del servidor."
+# Encrypt the complete bundle before it is published. The private identity is never needed here.
+tar --create --file=- --directory="$staging" . \
+  | age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$encrypted_staging"
+test -s "$encrypted_staging"
+chmod 600 "$encrypted_staging"
+rm -rf "$staging"
+staging=""
+mv "$encrypted_staging" "$destination"
+encrypted_staging=""
+
+echo "Backup cifrado creado: $destination"
+echo "Conserva la identidad privada age fuera del servidor y prueba periódicamente la restauración."
