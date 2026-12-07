@@ -17,6 +17,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from trading_engine.ohlcv import validate_ohlcv_dataset
+
 from trading_engine.source_manifest import (
     SourceDatasetManifest,
     verify_source_dataset_manifest,
@@ -96,6 +98,21 @@ class HistoricalDatasetPersistenceService:
             raise HistoricalDatasetPersistenceError("La evidencia original no coincide con su SHA-256.")
         if manifest.raw_payload_sha256 != download.raw_payload_sha256:
             raise HistoricalDatasetPersistenceError("La huella de evidencia no coincide con el manifiesto firmado.")
+        if isinstance(download.page_count, bool) or not isinstance(download.page_count, int) or download.page_count < 1:
+            raise HistoricalDatasetPersistenceError("page_count debe ser un entero positivo.")
+
+        try:
+            revalidated_dataset = validate_ohlcv_dataset(
+                download.dataset.bars,
+                requested_start=download.dataset.manifest.requested_start,
+                requested_end=download.dataset.manifest.requested_end,
+                captured_at=download.dataset.manifest.captured_at,
+                allow_gaps=bool(download.dataset.manifest.gaps),
+            )
+        except (TypeError, ValueError) as exc:
+            raise HistoricalDatasetPersistenceError("El dataset OHLCV no supera la validación estructural.") from exc
+        if revalidated_dataset.manifest != download.dataset.manifest:
+            raise HistoricalDatasetPersistenceError("La huella declarada del dataset no coincide con sus velas.")
 
         try:
             verify_source_dataset_manifest(
