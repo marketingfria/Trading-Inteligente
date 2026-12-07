@@ -8,7 +8,7 @@ from sqlalchemy import select, func
 
 from app.db.base import Base
 from app.db.models import PaperTradingRuleModel
-from app.db.session import SessionLocal, engine
+from app.db.session import create_database_runtime
 from app.services.binance_spot_rule_capture_service import (
     BinanceRuleSourceError,
     BinanceRuleSymbolUnavailableError,
@@ -17,9 +17,16 @@ from app.services.binance_spot_rule_capture_service import (
 )
 
 
-@pytest.fixture(autouse=True)
-def create_tables():
-    Base.metadata.create_all(bind=engine)
+@pytest.fixture
+def isolated_database(tmp_path):
+    runtime = create_database_runtime(
+        f"sqlite:///{tmp_path / 'binance-rule-capture.sqlite3'}"
+    )
+    Base.metadata.create_all(bind=runtime.engine)
+    try:
+        yield runtime
+    finally:
+        runtime.dispose()
 
 
 def _payload(symbol="BTCUSDT", **overrides):
@@ -41,16 +48,17 @@ def _payload(symbol="BTCUSDT", **overrides):
     return {"timezone": "UTC", "symbols": [row]}
 
 
-def _service(payload=None, *, clock=None):
+def _service(payload=None, *, clock=None, session_factory=None):
     raw = json.dumps(payload or _payload(), separators=(",", ":")).encode()
     return BinanceSpotRuleCaptureService(
+        session_factory=session_factory,
         fetcher=lambda symbol: raw,
         clock=clock or (lambda: datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)),
     ), raw
 
 
-def test_capture_creates_unapproved_draft_with_exact_decimals_and_hash():
-    service, raw = _service()
+def test_capture_creates_unapproved_draft_with_exact_decimals_and_hash(isolated_database):
+    service, raw = _service(session_factory=isolated_database.session_factory)
     result = service.capture_symbol("btcusdt")
 
     assert result.symbol == "BTCUSDT"
@@ -66,11 +74,11 @@ def test_capture_creates_unapproved_draft_with_exact_decimals_and_hash():
     assert result.created is True
 
 
-def test_capture_recovers_same_source_draft_after_concurrent_insert_wins():
+def test_capture_recovers_same_source_draft_after_concurrent_insert_wins(isolated_database):
     from app.services.paper_trading_rule_approval_service import PaperTradingRuleApprovalService
 
     symbol = f"RACE{uuid4().hex[:8].upper()}USDT"
-    approval = PaperTradingRuleApprovalService()
+    approval = PaperTradingRuleApprovalService(isolated_database.session_factory)
 
     class InsertThenLoseRace:
         def create_draft(self, **kwargs):
@@ -85,6 +93,7 @@ def test_capture_recovers_same_source_draft_after_concurrent_insert_wins():
 
     raw = json.dumps(_payload(symbol=symbol), separators=(",", ":")).encode()
     service = BinanceSpotRuleCaptureService(
+        session_factory=isolated_database.session_factory,
         approval_service=InsertThenLoseRace(),
         fetcher=lambda requested: raw,
         clock=lambda: datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc),
@@ -95,7 +104,7 @@ def test_capture_recovers_same_source_draft_after_concurrent_insert_wins():
     assert result.created is False
     assert result.rule.status == "DRAFT"
     assert result.rule.symbol == symbol
-    with SessionLocal() as session:
+    with isolated_database.session_factory() as session:
         count = session.scalar(
             select(func.count()).select_from(PaperTradingRuleModel).where(
                 PaperTradingRuleModel.symbol == symbol
@@ -104,9 +113,9 @@ def test_capture_recovers_same_source_draft_after_concurrent_insert_wins():
     assert count == 1
 
 
-def test_capture_is_idempotent_for_same_symbol_and_response():
+def test_capture_is_idempotent_for_same_symbol_and_response(isolated_database):
     symbol = f"IDEM{uuid4().hex[:8].upper()}USDT"
-    service, _ = _service(_payload(symbol=symbol))
+    service, _ = _service(_payload(symbol=symbol), session_factory=isolated_database.session_factory)
     first = service.capture_symbol(symbol)
     second = service.capture_symbol(symbol)
 
@@ -205,8 +214,8 @@ def test_capture_rejects_duplicate_symbol_rows_and_invalid_json():
         invalid.capture_symbol("BTCUSDT")
 
 
-def test_capture_normalizes_naive_clock_to_utc():
-    service, _ = _service(clock=lambda: datetime(2026, 12, 5, 12, 0))
+def test_capture_normalizes_naive_clock_to_utc(isolated_database):
+    service, _ = _service(clock=lambda: datetime(2026, 12, 5, 12, 0), session_factory=isolated_database.session_factory)
     result = service.capture_symbol("BTCUSDT")
     assert result.captured_at.tzinfo is not None
     assert result.captured_at.utcoffset().total_seconds() == 0
@@ -224,7 +233,7 @@ def test_capture_does_not_call_exchange_when_fetcher_is_injected():
 
 
 
-def test_capture_percent_price_persists_parameters_but_keeps_rule_pending():
+def test_capture_percent_price_persists_parameters_but_keeps_rule_pending(isolated_database):
     from app.services.paper_trading_rule_approval_service import (
         PaperTradingRuleApprovalService,
         TradingRuleStateError,
@@ -237,7 +246,7 @@ def test_capture_percent_price_persists_parameters_but_keeps_rule_pending():
         "multiplierDown": "0.70000000",
         "avgPriceMins": 5,
     })
-    service, _ = _service(payload)
+    service, _ = _service(payload, session_factory=isolated_database.session_factory)
     result = service.capture_symbol("BTCUSDT")
 
     assert result.rule.percent_price_multiplier_up == Decimal("1.30000000")
@@ -245,7 +254,7 @@ def test_capture_percent_price_persists_parameters_but_keeps_rule_pending():
     assert result.rule.percent_price_avg_price_mins == 5
     assert result.rule.validation_status == "PENDING"
     with pytest.raises(TradingRuleStateError, match="validación pendiente"):
-        PaperTradingRuleApprovalService().approve(
+        PaperTradingRuleApprovalService(isolated_database.session_factory).approve(
             result.rule.id, approved_by="test-operator",
             approval_reason="PERCENT_PRICE must remain blocked",
         )
