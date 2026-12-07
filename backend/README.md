@@ -170,48 +170,16 @@ operación administrativa controlada sobre `SQLiteTrustedKeyStore`. No existe
 endpoint público para registrar claves. Las claves privadas permanecen fuera
 del backend y del repositorio, en un KMS/HSM o gestor de secretos.
 
-**Límite actual:** esta integración inicializa y supervisa el almacén, pero el
-backend todavía no recibe ni normaliza velas OHLCV históricas ni emite
-manifiestos firmados de ingestión. Por tanto, el estado `READY` del almacén
-no significa que la ingestión autenticada esté disponible; el endpoint lo
-declara explícitamente como `false`. La siguiente fase debe conectar un
-adaptador de ingestión con verificación basada en este almacén antes de
-permitir que sus datos alimenten el runner autenticado.
+**Estado actualizado — entregas 18A, 18B y 18C**
 
+El pipeline interno de OHLCV histórico ya está implementado en tres etapas:
 
-### Servicio interno de backtesting con procedencia autenticada
+- **18A — descarga y firma:** descarga de solo lectura desde el endpoint fijo público de Binance Spot, valida las velas y firma con Ed25519 el manifiesto y las huellas de los datos/evidencia. No usa claves privadas de Binance.
+- **18B — persistencia y recuperación:** guarda metadatos, manifiesto firmado, evidencia original y velas normalizadas en una única transacción SQLAlchemy. La recuperación vuelve a comprobar integridad, huellas, clave confiable y firma antes de devolver los datos.
+- **18C — backtest autenticado:** `AuthenticatedBacktestService.run_persisted()` recupera por `ingestion_id`, exige procedencia Binance Spot REST configurada, verifica el manifiesto y consume los identificadores anti-replay antes de ejecutar el runner walk-forward autenticado.
 
-El backend puede inicializar el servicio interno de backtesting autenticado
-cuando están configuradas **ambas** rutas absolutas:
+Para el servicio autenticado se requieren los dos almacenes persistentes y separados descritos arriba. El flujo es interno: **no existe endpoint HTTP para descargar, ingerir o lanzar este backtest**, no hay ingestión automática y no se conecta al ciclo operativo del motor. La descarga/firma requiere una clave privada de ingestión configurada externamente; nunca debe incorporarse al repositorio. La firma acredita al servicio de ingestión configurado, no a Binance ni a la veracidad económica de los datos.
 
-- `TRUSTED_SOURCE_KEYS_DB_PATH`: registro persistente de claves públicas confiables.
-- `AUTHENTICATED_BACKTEST_REPLAY_DB_PATH`: registro persistente de manifiestos ya consumidos.
+La CI documentada para la entrega 18C aprobó migraciones SQLite/PostgreSQL 16 y 519 pruebas (1 warning). El workflow posterior #579 también terminó correctamente, con instalación, migraciones SQLite/PostgreSQL 16 y suite de pruebas PostgreSQL. Estas pruebas no equivalen a una conexión real con Binance ni a una validación de producción.
 
-Los dos registros deben usar archivos SQLite separados. En sistemas POSIX,
-el archivo anti-replay queda con permisos `0600`; el directorio padre debe
-tener permisos restrictivos administrados por el operador.
-
-Ejemplo de desarrollo:
-
-```bash
-mkdir -p ./var
-chmod 700 ./var
-export TRUSTED_SOURCE_KEYS_DB_PATH="$(pwd)/var/trusted-source-keys.sqlite3"
-export AUTHENTICATED_BACKTEST_REPLAY_DB_PATH="$(pwd)/var/authenticated-replay.sqlite3"
-uvicorn app.main:app --app-dir backend
-```
-
-El servicio queda disponible internamente en
-`app.state.authenticated_backtest_service`; no se expone una ruta HTTP para
-ejecutarlo y no acepta claves públicas enviadas por clientes. Antes de cada
-backtest vuelve a consultar las claves activas, valida firma y vinculación
-del manifiesto/dataset/plan y consume atómicamente los identificadores
-anti-replay antes de ajustar la estrategia. La estrategia debe ser provista
-por código interno controlado, nunca por una petición del cliente.
-
-El estado `authenticated_backtest_service_available=true` solo indica que
-ambos almacenes persistentes pudieron inicializarse. **No significa que haya
-ingestión autenticada disponible**: el backend todavía no recibe ni normaliza
-OHLCV ni emite manifiestos firmados. Por eso
-`authenticated_ingestion_available` continúa en `false`. El servicio no
-debe invocarse hasta que un pipeline interno de ingestión valide esos datos.
+**Límites operativos:** el runtime continúa en PAPER/STOPPED; no hay matching, fills, P&L realizado, órdenes al exchange ni trading real. La procedencia autenticada permite investigar/backtestear datos persistidos, pero no activa estrategias ni autoriza ejecución.
