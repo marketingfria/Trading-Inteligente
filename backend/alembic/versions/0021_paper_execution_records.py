@@ -38,6 +38,7 @@ def upgrade() -> None:
         sa.UniqueConstraint(
             "idempotency_key", name="uq_paper_execution_events_idempotency_key"
         ),
+        sa.UniqueConstraint("id", "order_id", name="uq_paper_execution_events_id_order"),
     )
     op.create_index(
         "ix_paper_execution_events_order_id",
@@ -74,9 +75,9 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["execution_event_id"], ["paper_execution_events.id"],
-            name="fk_paper_fills_execution_event_id_paper_execution_events",
-            ondelete="RESTRICT",
+            ["execution_event_id", "order_id"],
+            ["paper_execution_events.id", "paper_execution_events.order_id"],
+            name="fk_paper_fills_event_order", ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
             ["source_quote_id"], ["market_quotes.id"],
@@ -95,7 +96,47 @@ def upgrade() -> None:
     )
 
 
+    # Execution history is append-only on both supported database engines.
+    bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        for table in ("paper_execution_events", "paper_fills"):
+            op.execute(f"""
+                CREATE TRIGGER trg_{table}_immutable_update
+                BEFORE UPDATE ON {table}
+                BEGIN SELECT RAISE(ABORT, 'paper execution records are immutable'); END;
+            """)
+            op.execute(f"""
+                CREATE TRIGGER trg_{table}_immutable_delete
+                BEFORE DELETE ON {table}
+                BEGIN SELECT RAISE(ABORT, 'paper execution records are immutable'); END;
+            """)
+    elif bind.dialect.name == "postgresql":
+        op.execute("""
+            CREATE FUNCTION reject_paper_execution_mutation()
+            RETURNS trigger AS $fn$
+            BEGIN
+                RAISE EXCEPTION 'paper execution records are immutable';
+            END;
+            $fn$ LANGUAGE plpgsql;
+        """)
+        for table in ("paper_execution_events", "paper_fills"):
+            op.execute(f"""
+                CREATE TRIGGER trg_{table}_immutable
+                BEFORE UPDATE OR DELETE ON {table}
+                FOR EACH ROW EXECUTE FUNCTION reject_paper_execution_mutation();
+            """)
+
+
 def downgrade() -> None:
+    bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        for table in ("paper_execution_events", "paper_fills"):
+            op.execute(f"DROP TRIGGER IF EXISTS trg_{table}_immutable_update")
+            op.execute(f"DROP TRIGGER IF EXISTS trg_{table}_immutable_delete")
+    elif bind.dialect.name == "postgresql":
+        for table in ("paper_execution_events", "paper_fills"):
+            op.execute(f"DROP TRIGGER IF EXISTS trg_{table}_immutable ON {table}")
+        op.execute("DROP FUNCTION IF EXISTS reject_paper_execution_mutation()")
     op.drop_index("ix_paper_fills_order_executed", table_name="paper_fills")
     op.drop_index("ix_paper_fills_order_id", table_name="paper_fills")
     op.drop_table("paper_fills")

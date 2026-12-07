@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, Numeric, String, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, LargeBinary, Numeric, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -524,6 +524,7 @@ class PaperExecutionEventModel(Base):
     __tablename__ = "paper_execution_events"
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_paper_execution_events_idempotency_key"),
+        UniqueConstraint("id", "order_id", name="uq_paper_execution_events_id_order"),
         CheckConstraint(
             "event_type IN ('VALIDATION_PASSED', 'VALIDATION_REJECTED', 'ORDER_OPENED', "
             "'PARTIALLY_FILLED', 'FILLED', 'CANCELLED', 'EXPIRED', 'EXECUTION_BLOCKED')",
@@ -553,6 +554,7 @@ class PaperFillModel(Base):
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_paper_fills_idempotency_key"),
         UniqueConstraint("order_id", "fill_sequence", name="uq_paper_fills_order_sequence"),
+        ForeignKeyConstraint(["execution_event_id", "order_id"], ["paper_execution_events.id", "paper_execution_events.order_id"], name="fk_paper_fills_event_order", ondelete="RESTRICT"),
         CheckConstraint("fill_sequence > 0", name="ck_paper_fills_sequence_positive"),
         CheckConstraint("quantity > 0", name="ck_paper_fills_quantity_positive"),
         CheckConstraint("price > 0", name="ck_paper_fills_price_positive"),
@@ -565,9 +567,7 @@ class PaperFillModel(Base):
     order_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("paper_orders.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    execution_event_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("paper_execution_events.id", ondelete="RESTRICT"), nullable=False
-    )
+    execution_event_id: Mapped[str] = mapped_column(String(36), nullable=False)
     source_quote_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("market_quotes.id", ondelete="RESTRICT"), nullable=True
     )

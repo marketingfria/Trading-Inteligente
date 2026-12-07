@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, select, func
+from sqlalchemy import create_engine, select, func, event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -25,6 +25,11 @@ def execution_db():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
     Base.metadata.create_all(bind=engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     now = datetime(2026, 12, 7, tzinfo=timezone.utc)
@@ -148,6 +153,55 @@ def test_paper_fill_rejects_nonpositive_quantity(execution_db):
                 fee_amount=Decimal("0"),
                 fee_currency="USDT",
                 idempotency_key="invalid-fill-quantity",
+                executed_at=now,
+                created_at=now,
+            ))
+
+
+
+def test_fill_cannot_reference_an_event_from_another_order(execution_db):
+    factory, order_id, quote_id, event_id, now = execution_db
+    other_order_id = str(uuid4())
+    other_event_id = str(uuid4())
+    with factory.begin() as session:
+        original = session.get(PaperOrderModel, order_id)
+        session.add(PaperOrderModel(
+            id=other_order_id,
+            portfolio_id=original.portfolio_id,
+            symbol="ETHUSDT",
+            side="LONG",
+            order_type="LIMIT",
+            quantity=Decimal("0.10000000"),
+            limit_price=Decimal("2000"),
+            stop_price=Decimal("1900"),
+            status="AWAITING_PRICE",
+            idempotency_key="order-create-002",
+            created_at=now,
+        ))
+        session.add(PaperExecutionEventModel(
+            id=other_event_id,
+            order_id=other_order_id,
+            event_type="ORDER_OPENED",
+            from_status="AWAITING_PRICE",
+            to_status="OPEN",
+            idempotency_key="execution-event-002",
+            payload={"reason": "automated-test"},
+            created_at=now,
+        ))
+    with pytest.raises(IntegrityError):
+        with factory.begin() as session:
+            session.add(PaperFillModel(
+                id=str(uuid4()),
+                order_id=order_id,
+                execution_event_id=other_event_id,
+                source_quote_id=quote_id,
+                fill_sequence=1,
+                quantity=Decimal("0.001"),
+                price=Decimal("60000"),
+                quote_quantity=Decimal("60"),
+                fee_amount=Decimal("0"),
+                fee_currency="USDT",
+                idempotency_key="cross-order-fill",
                 executed_at=now,
                 created_at=now,
             ))
