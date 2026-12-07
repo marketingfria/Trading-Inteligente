@@ -333,9 +333,14 @@ jobs:
           docker compose exec -T db psql -U trading -d trading_inteligente -At -F '|' \
             -c "SELECT p.id, p.currency, p.initial_balance::text, count(l.id), COALESCE(sum(l.amount), 0)::text FROM portfolios p LEFT JOIN ledger_entries l ON l.portfolio_id = p.id GROUP BY p.id, p.currency, p.initial_balance ORDER BY p.id" \
             > /tmp/backup-bundle-postgres-before.txt
-          BACKUP_DIR=/tmp/trading-inteligente-ci-backups bash scripts/backup.sh
-          backup_dir="$(find /tmp/trading-inteligente-ci-backups -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print -quit)"
-          test -n "$backup_dir"
+          age-keygen -o /tmp/trading-inteligente-ci-age-identity.txt
+          BACKUP_AGE_RECIPIENT="$(age-keygen -y /tmp/trading-inteligente-ci-age-identity.txt)" BACKUP_DIR=/tmp/trading-inteligente-ci-backups bash scripts/backup.sh
+          backup_file="$(find /tmp/trading-inteligente-ci-backups -mindepth 1 -maxdepth 1 -type f -name '*.tar.age' -print -quit)"
+          test -n "$backup_file"
+          age --decrypt --identity /tmp/trading-inteligente-ci-age-identity.txt --output /tmp/trading-inteligente-ci-backup.tar "$backup_file"
+          mkdir -m 700 /tmp/trading-inteligente-ci-backup-restored
+          tar --extract --file=/tmp/trading-inteligente-ci-backup.tar --directory=/tmp/trading-inteligente-ci-backup-restored
+          backup_dir=/tmp/trading-inteligente-ci-backup-restored
           (cd "$backup_dir" && sha256sum --check SHA256SUMS)
           docker compose exec -T db pg_restore --list < "$backup_dir/postgres.dump" > /tmp/backup-restore-list.txt
           grep -q "TABLE public portfolios" /tmp/backup-restore-list.txt
