@@ -42,6 +42,13 @@ def _env_enabled() -> bool:
     return value in {"true", "1", "yes"}
 
 
+def _env_api_docs_enabled() -> bool:
+    value = os.getenv("API_DOCS_ENABLED", "false").strip().lower()
+    if value not in {"true", "false", "1", "0", "yes", "no"}:
+        raise ValueError("API_DOCS_ENABLED debe ser true o false.")
+    return value in {"true", "1", "yes"}
+
+
 def _env_symbols() -> list[str]:
     return [
         item.strip().upper()
@@ -91,6 +98,7 @@ def create_app(
     trusted_source_keys_database_path: str | Path | None = None,
     authenticated_backtest_replay_database_path: str | Path | None = None,
     operator_token: str | None = None,
+    api_docs_enabled: bool | None = None,
 ) -> FastAPI:
     api_operator_token = _api_operator_token(operator_token)
     trusted_keys_path = _trusted_keys_path(trusted_source_keys_database_path)
@@ -99,6 +107,7 @@ def create_app(
         if trusted_keys_path.resolve() == replay_path.resolve():
             raise ValueError("El registro de claves y el registro anti-replay deben usar archivos separados.")
     enabled = _env_enabled() if market_data_enabled is None else market_data_enabled
+    docs_enabled = _env_api_docs_enabled() if api_docs_enabled is None else api_docs_enabled
     symbols = _env_symbols() if market_data_symbols is None else [
         item.strip().upper() for item in market_data_symbols if item.strip()
     ]
@@ -160,6 +169,7 @@ def create_app(
             "datos públicos de mercado opcionales en solo lectura; no envía órdenes ni opera con dinero real."
         ),
         lifespan=lifespan,
+        openapi_url="/openapi.json" if docs_enabled else None,
     )
     application.state.market_data_enabled = enabled
     application.state.market_data_symbols = tuple(symbols)
