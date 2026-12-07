@@ -98,6 +98,56 @@ jobs:
           diff -u /tmp/postgres-before-restore.txt /tmp/postgres-after-restore.txt
           docker compose exec -T db dropdb -U trading trading_restore_test
 
+          # Seed both persistent SQLite security registries through their real store APIs.
+          docker compose exec -T api python - <<'PY'
+          import base64
+          from dataclasses import replace
+          from datetime import datetime, timedelta, timezone
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from trading_engine.source_manifest import SourceDatasetManifest, canonical_manifest_bytes
+          from trading_engine.trusted_keys import SQLiteTrustedKeyStore
+          from trading_engine.replay_protection import SQLiteReplayProtectionStore
+
+          private_key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+          captured = datetime(2026, 1, 1, tzinfo=timezone.utc)
+          unsigned = SourceDatasetManifest(
+              manifest_version=1,
+              manifest_id="ci-runtime-manifest-001",
+              ingestion_id="ci-runtime-ingestion-001",
+              source="BINANCE_SPOT_REST",
+              market="SPOT",
+              endpoint="/api/v3/klines",
+              symbol="BTCUSDT",
+              interval="1m",
+              requested_start=captured - timedelta(minutes=2),
+              requested_end=captured - timedelta(minutes=1),
+              captured_at=captured,
+              issued_at=captured + timedelta(seconds=1),
+              bar_count=1,
+              first_open_time=captured - timedelta(minutes=2),
+              last_open_time=captured - timedelta(minutes=2),
+              gaps=(),
+              normalized_sha256="a" * 64,
+              raw_payload_sha256=None,
+              normalizer_version="1",
+              key_id="ci-runtime-key-001",
+              signature_b64="pending",
+          )
+          manifest = replace(
+              unsigned,
+              signature_b64=base64.b64encode(
+                  private_key.sign(canonical_manifest_bytes(unsigned))
+              ).decode("ascii"),
+          )
+          SQLiteTrustedKeyStore("/var/lib/trading/trusted-source-keys.sqlite3").add_key(
+              manifest.key_id, private_key.public_key(), created_at=captured - timedelta(seconds=1)
+          )
+          SQLiteReplayProtectionStore("/var/lib/trading/authenticated-replay.sqlite3").claim(
+              manifest, dataset_sha256="b" * 64
+          )
+          print("Seeded trusted-key and anti-replay SQLite stores.")
+          PY
+
           docker compose restart api
           for attempt in $(seq 1 30); do
             if curl --fail --silent http://127.0.0.1:8000/health >/dev/null; then
@@ -127,6 +177,63 @@ jobs:
           curl --fail --silent --show-error \
             --header "Authorization: Bearer $API_OPERATOR_TOKEN" \
             http://127.0.0.1:8000/api/v1/portfolio > /tmp/portfolio-after-recreate.json
+
+          # Confirm both SQLite registries survived removal and recreation of all containers.
+          docker compose exec -T api python - <<'PY'
+          import base64
+          from dataclasses import replace
+          from datetime import datetime, timedelta, timezone
+          from cryptography.exceptions import InvalidSignature
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from trading_engine.source_manifest import SourceDatasetManifest, canonical_manifest_bytes
+          from trading_engine.trusted_keys import SQLiteTrustedKeyStore
+          from trading_engine.replay_protection import SQLiteReplayProtectionStore, ReplayProtectionError
+
+          private_key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+          captured = datetime(2026, 1, 1, tzinfo=timezone.utc)
+          unsigned = SourceDatasetManifest(
+              manifest_version=1,
+              manifest_id="ci-runtime-manifest-001",
+              ingestion_id="ci-runtime-ingestion-001",
+              source="BINANCE_SPOT_REST",
+              market="SPOT",
+              endpoint="/api/v3/klines",
+              symbol="BTCUSDT",
+              interval="1m",
+              requested_start=captured - timedelta(minutes=2),
+              requested_end=captured - timedelta(minutes=1),
+              captured_at=captured,
+              issued_at=captured + timedelta(seconds=1),
+              bar_count=1,
+              first_open_time=captured - timedelta(minutes=2),
+              last_open_time=captured - timedelta(minutes=2),
+              gaps=(),
+              normalized_sha256="a" * 64,
+              raw_payload_sha256=None,
+              normalizer_version="1",
+              key_id="ci-runtime-key-001",
+              signature_b64="pending",
+          )
+          manifest = replace(
+              unsigned,
+              signature_b64=base64.b64encode(
+                  private_key.sign(canonical_manifest_bytes(unsigned))
+              ).decode("ascii"),
+          )
+          keys = SQLiteTrustedKeyStore("/var/lib/trading/trusted-source-keys.sqlite3").load_active_public_keys()
+          assert set(keys) == {manifest.key_id}, "Trusted key missing after container recreation"
+          keys[manifest.key_id].verify(
+              base64.b64decode(manifest.signature_b64), canonical_manifest_bytes(unsigned)
+          )
+          replay = SQLiteReplayProtectionStore("/var/lib/trading/authenticated-replay.sqlite3")
+          try:
+              replay.claim(manifest, dataset_sha256="b" * 64)
+          except ReplayProtectionError:
+              pass
+          else:
+              raise AssertionError("Anti-replay receipt missing after container recreation")
+          print("Both SQLite stores survived container recreation; key signature verifies and replay remains blocked.")
+          PY
 
           python - <<'PY'
           import json
