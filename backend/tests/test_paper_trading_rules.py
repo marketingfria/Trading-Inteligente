@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.db.base import Base
 from app.db.models import PaperTradingRuleModel, PaperOrderModel
-from app.db.session import SessionLocal, engine
+from app.db.session import create_database_runtime
 from app.services.paper_trading_rule_approval_service import (
     PaperTradingRuleApprovalService,
     TradingRuleInputError,
@@ -25,13 +25,25 @@ from app.services.paper_trading_rule_validator import (
 )
 
 
-@pytest.fixture(autouse=True)
-def create_rule_table():
-    Base.metadata.create_all(bind=engine)
+@pytest.fixture
+def isolated_database(tmp_path):
+    runtime = create_database_runtime(
+        f"sqlite:///{tmp_path / 'paper-trading-rules.sqlite3'}"
+    )
+    Base.metadata.create_all(bind=runtime.engine)
+    try:
+        yield runtime
+    finally:
+        runtime.dispose()
 
 
-def _draft(service=None, **overrides):
-    service = service or PaperTradingRuleApprovalService()
+def _draft(service=None, *, session_factory=None, **overrides):
+    if service is None:
+        service = (
+            PaperTradingRuleApprovalService(session_factory)
+            if session_factory is not None
+            else PaperTradingRuleApprovalService(isolated_database.session_factory)
+        )
     values = {
         "symbol": f"TEST{uuid4().hex[:8].upper()}USDT",
         "quote_currency": "USDT",
@@ -65,7 +77,7 @@ def _order(symbol, *, quantity=Decimal("0.100"), price=Decimal("100.00")):
     )
 
 
-def test_rule_draft_is_not_approved_and_versions_are_incremented():
+def test_rule_draft_is_not_approved_and_versions_are_incremented(isolated_database):
     service = PaperTradingRuleApprovalService()
     symbol = f"VERSION{uuid4().hex[:8].upper()}USDT"
     first = _draft(service, symbol=symbol)
@@ -93,12 +105,12 @@ def test_rule_draft_is_not_approved_and_versions_are_incremented():
         {"quote_currency": "BTC"},
     ],
 )
-def test_rule_draft_rejects_invalid_or_unverifiable_inputs(overrides):
+def test_rule_draft_rejects_invalid_or_unverifiable_inputs(overrides, isolated_database):
     with pytest.raises(TradingRuleInputError):
-        _draft(**overrides)
+        _draft(session_factory=isolated_database.session_factory, **overrides)
 
 
-def test_rule_approval_fails_closed_when_validation_is_pending():
+def test_rule_approval_fails_closed_when_validation_is_pending(isolated_database):
     service = PaperTradingRuleApprovalService()
     draft = _draft(service, validation_status="PENDING")
     with pytest.raises(TradingRuleStateError, match="validación pendiente"):
@@ -107,7 +119,7 @@ def test_rule_approval_fails_closed_when_validation_is_pending():
         )
 
 
-def test_rule_approval_retires_previous_version_without_rewriting_filters():
+def test_rule_approval_retires_previous_version_without_rewriting_filters(isolated_database):
     service = PaperTradingRuleApprovalService()
     symbol = f"APPROVE{uuid4().hex[:8].upper()}USDT"
     first = _draft(service, symbol=symbol)
@@ -122,7 +134,7 @@ def test_rule_approval_retires_previous_version_without_rewriting_filters():
     assert approved_first.status == "APPROVED"
     assert approved_second.status == "APPROVED"
     assert approved_second.version == 2
-    with SessionLocal() as session:
+    with isolated_database.session_factory() as session:
         saved_first = session.get(PaperTradingRuleModel, str(first.id))
         assert saved_first.status == "RETIRED"
         assert saved_first.tick_size == Decimal("0.01000000")
@@ -134,7 +146,7 @@ def test_rule_approval_retires_previous_version_without_rewriting_filters():
         ).id == str(second.id)
 
 
-def test_database_rejects_duplicate_approved_market_rule():
+def test_database_rejects_duplicate_approved_market_rule(isolated_database):
     symbol = f"UNIQUE{uuid4().hex[:8].upper()}USDT"
     service = PaperTradingRuleApprovalService()
     first = _draft(service, symbol=symbol)
@@ -142,7 +154,7 @@ def test_database_rejects_duplicate_approved_market_rule():
     service.approve(first.id, approved_by="operator", approval_reason="Test approval")
 
     with pytest.raises(IntegrityError):
-        with SessionLocal.begin() as session:
+        with isolated_database.session_factory.begin() as session:
             row = session.get(PaperTradingRuleModel, str(second.id))
             row.status = "APPROVED"
             row.approved_at = datetime.now(timezone.utc)
@@ -151,8 +163,9 @@ def test_database_rejects_duplicate_approved_market_rule():
             session.flush()
 
 
-def test_validator_accepts_exact_decimal_boundaries():
+def test_validator_accepts_exact_decimal_boundaries(isolated_database):
     rule = _draft(
+        session_factory=isolated_database.session_factory,
         symbol=f"VALID{uuid4().hex[:8].upper()}USDT",
         min_quantity=Decimal("0.100"),
         max_quantity=Decimal("1.000"),
@@ -178,7 +191,7 @@ def test_validator_accepts_exact_decimal_boundaries():
         (Decimal("0.100"), Decimal("10.00"), TradingRuleMinimumNotionalError),
     ],
 )
-def test_validator_rejects_market_filter_violations(quantity, price, error):
+def test_validator_rejects_market_filter_violations(quantity, price, error, isolated_database):
     rule = _draft(
         symbol=f"FILTER{uuid4().hex[:8].upper()}USDT",
         min_quantity=Decimal("0.100"),
@@ -198,7 +211,7 @@ def test_validator_rejects_market_filter_violations(quantity, price, error):
 
 
 
-def test_percent_price_rule_forces_pending_even_when_caller_requests_validated():
+def test_percent_price_rule_forces_pending_even_when_caller_requests_validated(isolated_database):
     service = PaperTradingRuleApprovalService()
     draft = _draft(
         service,
@@ -216,7 +229,7 @@ def test_percent_price_rule_forces_pending_even_when_caller_requests_validated()
     assert draft.status == "DRAFT"
 
 
-def test_percent_price_rule_cannot_be_approved_before_dynamic_evaluation_is_ready():
+def test_percent_price_rule_cannot_be_approved_before_dynamic_evaluation_is_ready(isolated_database):
     service = PaperTradingRuleApprovalService()
     draft = _draft(
         service,
@@ -238,7 +251,7 @@ def test_percent_price_rule_cannot_be_approved_before_dynamic_evaluation_is_read
 
 
 
-def test_percent_price_rule_remains_blocked_from_reservation_validation():
+def test_percent_price_rule_remains_blocked_from_reservation_validation(isolated_database):
     draft = _draft(
         symbol=f"PCTRESERVE{uuid4().hex[:8].upper()}USDT",
         percent_price_multiplier_up=Decimal("1.05"),
@@ -254,7 +267,7 @@ def test_percent_price_rule_remains_blocked_from_reservation_validation():
         PaperTradingRuleValidator().validate(order, validated_approved_snapshot)
 
 
-def test_concurrent_rule_approvals_leave_exactly_one_approved_rule():
+def test_concurrent_rule_approvals_leave_exactly_one_approved_rule(isolated_database):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
