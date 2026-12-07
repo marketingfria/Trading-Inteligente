@@ -46,7 +46,9 @@ def upgrade() -> None:
         sa.CheckConstraint("length(normalized_sha256) = 64", name="ck_historical_datasets_normalized_sha256_length"),
         sa.CheckConstraint("length(raw_payload_sha256) = 64", name="ck_historical_datasets_raw_sha256_length"),
         sa.CheckConstraint("length(signature_b64) > 0", name="ck_historical_datasets_signature_present"),
-        sa.CheckConstraint("raw_evidence_size > 0", name="ck_historical_datasets_raw_evidence_size_positive"),
+        sa.CheckConstraint("raw_evidence_size > 0 AND length(raw_evidence) = raw_evidence_size", name="ck_historical_datasets_raw_evidence_size"),
+        sa.CheckConstraint("requested_end > requested_start", name="ck_historical_datasets_requested_range"),
+        sa.CheckConstraint("last_open_time >= first_open_time", name="ck_historical_datasets_bar_range"),
     )
     op.create_index("ix_historical_datasets_symbol", "historical_datasets", ["symbol"])
 
@@ -88,10 +90,50 @@ def upgrade() -> None:
             name="ck_historical_ohlcv_low_valid",
         ),
     )
+
     op.create_index("ix_historical_ohlcv_bars_ingestion_id", "historical_ohlcv_bars", ["ingestion_id"])
+
+    bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        for table in ("historical_datasets", "historical_ohlcv_bars"):
+            op.execute(f"""
+                CREATE TRIGGER trg_{table}_immutable_update
+                BEFORE UPDATE ON {table}
+                BEGIN SELECT RAISE(ABORT, 'historical source records are immutable'); END;
+            """)
+            op.execute(f"""
+                CREATE TRIGGER trg_{table}_immutable_delete
+                BEFORE DELETE ON {table}
+                BEGIN SELECT RAISE(ABORT, 'historical source records are immutable'); END;
+            """)
+    elif bind.dialect.name == "postgresql":
+        op.execute("""
+            CREATE FUNCTION reject_historical_source_mutation()
+            RETURNS trigger AS $fn$
+            BEGIN
+                RAISE EXCEPTION 'historical source records are immutable';
+            END;
+            $fn$ LANGUAGE plpgsql;
+        """)
+        for table in ("historical_datasets", "historical_ohlcv_bars"):
+            op.execute(f"""
+                CREATE TRIGGER trg_{table}_immutable
+                BEFORE UPDATE OR DELETE ON {table}
+                FOR EACH ROW EXECUTE FUNCTION reject_historical_source_mutation();
+            """)
+
 
 
 def downgrade() -> None:
+    bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        for table in ("historical_datasets", "historical_ohlcv_bars"):
+            op.execute(f"DROP TRIGGER IF EXISTS trg_{table}_immutable_update")
+            op.execute(f"DROP TRIGGER IF EXISTS trg_{table}_immutable_delete")
+    elif bind.dialect.name == "postgresql":
+        for table in ("historical_datasets", "historical_ohlcv_bars"):
+            op.execute(f"DROP TRIGGER IF EXISTS trg_{table}_immutable ON {table}")
+        op.execute("DROP FUNCTION IF EXISTS reject_historical_source_mutation()")
     op.drop_index("ix_historical_ohlcv_bars_ingestion_id", table_name="historical_ohlcv_bars")
     op.drop_table("historical_ohlcv_bars")
     op.drop_index("ix_historical_datasets_symbol", table_name="historical_datasets")
