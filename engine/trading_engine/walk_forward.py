@@ -146,28 +146,6 @@ def evaluate_walk_forward_results(
                 "fee_bps_per_side", "spread_bps", "slippage_bps"
             )):
                 raise WalkForwardEvaluationError("Las hipótesis de costes no pueden ser negativas.")
-            # No basta con confiar en result_sha256: reconstruimos el resultado
-            # desde las barras de validación y los fills, y comparamos el objeto
-            # completo. Así se verifican también fill_ids, ledger, curva y digest.
-            try:
-                rebuilt_result = build_backtest_result(
-                    window.validation,
-                    result.fills,
-                    starting_cash=result.manifest.starting_cash,
-                    costs=CostModel(
-                        fee_bps_per_side=result.manifest.fee_bps_per_side,
-                        spread_bps=result.manifest.spread_bps,
-                        slippage_bps=result.manifest.slippage_bps,
-                    ),
-                )
-            except (BacktestError, TypeError, ValueError, AttributeError) as exc:
-                raise WalkForwardEvaluationError(
-                    f"El resultado de la ventana {window.index} no se puede reconstruir: {exc}"
-                ) from exc
-            if rebuilt_result != result:
-                raise WalkForwardEvaluationError(
-                    f"El resultado de la ventana {window.index} no coincide con su reconstrucción íntegra."
-                )
             accounting = (
                 result.manifest.starting_cash,
                 result.manifest.fee_bps_per_side,
@@ -200,6 +178,28 @@ def evaluate_walk_forward_results(
                 curve_drawdown = max(curve_drawdown, (peak - point.equity) / peak)
             if result.max_drawdown != curve_drawdown:
                 raise WalkForwardEvaluationError("max_drawdown no coincide con la curva de equity.")
+            # No basta con confiar en result_sha256: reconstruimos el resultado
+            # desde las barras de validación y los fills, y comparamos el objeto
+            # completo. Así se verifican también fill_ids, ledger, curva y digest.
+            try:
+                rebuilt_result = build_backtest_result(
+                    window.validation,
+                    result.fills,
+                    starting_cash=result.manifest.starting_cash,
+                    costs=CostModel(
+                        fee_bps_per_side=result.manifest.fee_bps_per_side,
+                        spread_bps=result.manifest.spread_bps,
+                        slippage_bps=result.manifest.slippage_bps,
+                    ),
+                )
+            except (BacktestError, TypeError, ValueError, AttributeError) as exc:
+                raise WalkForwardEvaluationError(
+                    f"El resultado de la ventana {window.index} no se puede reconstruir: {exc}"
+                ) from exc
+            if rebuilt_result != result:
+                raise WalkForwardEvaluationError(
+                    f"El resultado de la ventana {window.index} no coincide con su reconstrucción íntegra."
+                )
             metrics = calculate_performance_metrics(
                 result,
                 periods_per_year=periods_per_year,
