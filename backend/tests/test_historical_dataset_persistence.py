@@ -183,7 +183,7 @@ def test_recovery_reconstructs_exact_decimal_lexemes_and_reverifies_signature():
                 HistoricalOHLCVBarModel.ingestion_id == ingestion.manifest.ingestion_id
             )
         )
-        assert stored.open_text == "100.0"
+        assert stored.open == "100.0"
         assert stored.open == ingestion.download.dataset.bars[0].open
     finally:
         session.close()
@@ -205,7 +205,7 @@ def test_recovery_rejects_tampered_normalized_bar():
                 HistoricalOHLCVBarModel.ingestion_id == ingestion.manifest.ingestion_id
             )
         )
-        stored.open_text = "999.0"
+        stored.open = "999.0"
         session.commit()
 
         with pytest.raises(HistoricalDatasetRecoveryError):
