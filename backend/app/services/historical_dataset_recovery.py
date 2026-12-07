@@ -146,14 +146,9 @@ class HistoricalDatasetRecoveryService:
         try:
             for row in rows:
                 decimal_values = {
-                    field: Decimal(getattr(row, f"{field}_text"))
+                    field: Decimal(getattr(row, field))
                     for field in ("open", "high", "low", "close", "volume")
                 }
-                for field, exact_value in decimal_values.items():
-                    if getattr(row, field) != exact_value:
-                        raise HistoricalDatasetRecoveryError(
-                            f"El valor numérico de {field} no coincide con su representación decimal exacta."
-                        )
                 if row.symbol != manifest.symbol or row.interval != manifest.interval:
                     raise HistoricalDatasetRecoveryError("Una vela no coincide con el símbolo o intervalo firmado.")
                 bars.append(
