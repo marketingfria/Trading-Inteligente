@@ -50,10 +50,13 @@ def _payload(symbol="BTCUSDT", **overrides):
 
 def _service(payload=None, *, clock=None, session_factory=None):
     raw = json.dumps(payload or _payload(), separators=(",", ":")).encode()
+    service_kwargs = {}
+    if session_factory is not None:
+        service_kwargs["session_factory"] = session_factory
     return BinanceSpotRuleCaptureService(
-        session_factory=session_factory,
         fetcher=lambda symbol: raw,
         clock=clock or (lambda: datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)),
+        **service_kwargs,
     ), raw
 
 
@@ -123,7 +126,7 @@ def test_capture_is_idempotent_for_same_symbol_and_response(isolated_database):
     assert first.rule.version == second.rule.version == 1
     assert first.created is True
     assert second.created is False
-    with SessionLocal() as session:
+    with isolated_database.session_factory() as session:
         count = session.scalar(
             select(func.count()).select_from(PaperTradingRuleModel).where(
                 PaperTradingRuleModel.symbol == symbol
@@ -221,10 +224,11 @@ def test_capture_normalizes_naive_clock_to_utc(isolated_database):
     assert result.captured_at.utcoffset().total_seconds() == 0
 
 
-def test_capture_does_not_call_exchange_when_fetcher_is_injected():
+def test_capture_does_not_call_exchange_when_fetcher_is_injected(isolated_database):
     calls = []
     raw = json.dumps(_payload()).encode()
     service = BinanceSpotRuleCaptureService(
+        session_factory=isolated_database.session_factory,
         fetcher=lambda symbol: calls.append(symbol) or raw,
         clock=lambda: datetime.now(timezone.utc),
     )
@@ -278,7 +282,7 @@ def test_capture_rejects_malformed_percent_price_parameters(percent_filter):
         service.capture_symbol("BTCUSDT")
 
 
-def test_capture_percent_price_allows_zero_interval_but_keeps_rule_pending():
+def test_capture_percent_price_allows_zero_interval_but_keeps_rule_pending(isolated_database):
     payload = _payload()
     payload["symbols"][0]["filters"].append({
         "filterType": "PERCENT_PRICE",
@@ -286,7 +290,7 @@ def test_capture_percent_price_allows_zero_interval_but_keeps_rule_pending():
         "multiplierDown": "0.8",
         "avgPriceMins": 0,
     })
-    service, _ = _service(payload)
+    service, _ = _service(payload, session_factory=isolated_database.session_factory)
     result = service.capture_symbol("BTCUSDT")
     assert result.rule.percent_price_avg_price_mins == 0
     assert result.rule.validation_status == "PENDING"
