@@ -27,7 +27,7 @@ Recheck provider prices, quotas, and account eligibility before enabling billing
 - Download streams to a new local file and refuses to overwrite an existing destination.
 - The generic uploader then downloads and compares byte count and SHA-256. ETag is not treated as SHA-256.
 - The adapter has no list, delete, retention, decryption, or production wiring functionality.
-- Tests use a fake S3 client; CI does not contact R2 and does not receive credentials.
+- Tests use a fake S3 client for provider error/edge cases and a real installed botocore client with `Stubber` to validate the conditional `PutObject` request model and streaming `GetObject` path without network access. CI does not contact R2 and does not receive credentials.
 
 The socket timeout bounds connection establishment and socket inactivity, not total wall-clock duration. This distinction is intentional and documented; do not describe it as a strict end-to-end deadline.
 
