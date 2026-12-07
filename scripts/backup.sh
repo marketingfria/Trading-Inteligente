@@ -113,7 +113,7 @@ fi
 
 # Encrypt the complete bundle before it is published. The private identity is never needed here.
 tar --create --file=- --directory="$staging" . \
-  | age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" --output "$encrypted_staging"
+  | age --encrypt --recipient "$BACKUP_AGE_RECIPIENT" > "$encrypted_staging"
 test -s "$encrypted_staging"
 chmod 600 "$encrypted_staging"
 rm -rf "$staging"
