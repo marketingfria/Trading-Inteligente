@@ -101,9 +101,6 @@ class HistoricalDatasetPersistenceService:
             raise HistoricalDatasetPersistenceError("La firma, el dataset o la evidencia no superaron la verificación.") from exc
 
         manifest_json = _manifest_json(manifest)
-        manifest_fingerprint = sha256(
-            canonical_manifest_bytes(manifest) + b"\x00" + manifest.signature_b64.encode("ascii")
-        ).hexdigest()
         try:
             with session.begin():
                 existing = session.scalar(
@@ -118,11 +115,7 @@ class HistoricalDatasetPersistenceService:
                         and existing.raw_payload_sha256 == manifest.raw_payload_sha256
                         and existing.raw_evidence == raw_evidence
                         and existing.signature_b64 == manifest.signature_b64
-                        and sha256(
-                            canonical_manifest_bytes(manifest)
-                            + b"\x00"
-                            + manifest.signature_b64.encode("ascii")
-                        ).hexdigest() == manifest_fingerprint
+                        and existing.manifest_json == manifest_json
                     )
                     if not same:
                         raise HistoricalDatasetPersistenceError(
