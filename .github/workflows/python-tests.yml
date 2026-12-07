@@ -49,6 +49,72 @@ jobs:
           POSTGRES_PASSWORD=ci-url-safe-password API_OPERATOR_TOKEN=ci-operator-token-with-at-least-32-characters docker compose config --quiet
       - name: Build backend container image
         run: docker build --tag trading-inteligente:ci .
+      - name: Run Docker Compose runtime smoke tests
+        env:
+          POSTGRES_PASSWORD: ci-compose-postgres-password
+          API_OPERATOR_TOKEN: ci-compose-operator-token-with-at-least-32-characters
+          APP_PORT: "8000"
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker compose down --volumes --remove-orphans
+          }
+          trap cleanup EXIT
+
+          docker compose up --build --detach --wait --wait-timeout 120
+          curl --fail --silent http://127.0.0.1:8000/health
+
+          unauthorized_status="$(curl --silent --output /tmp/unauthorized.json --write-out '%{http_code}' http://127.0.0.1:8000/api/v1/system/status)"
+          test "$unauthorized_status" = "401"
+          authenticated_status="$(curl --silent --output /tmp/system-status.json --write-out '%{http_code}' --header "Authorization: Bearer $API_OPERATOR_TOKEN" http://127.0.0.1:8000/api/v1/system/status)"
+          test "$authenticated_status" = "200"
+
+          for path in docs redoc openapi.json; do
+            docs_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:8000/$path")"
+            test "$docs_status" = "404"
+          done
+
+          curl --fail --silent --show-error --request POST \
+            --header "Authorization: Bearer $API_OPERATOR_TOKEN" \
+            --header "Content-Type: application/json" \
+            --data '{"initial_balance":"1000","currency":"USDT"}' \
+            http://127.0.0.1:8000/api/v1/portfolio > /tmp/portfolio-before-restart.json
+
+          docker compose restart api
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/health >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer $API_OPERATOR_TOKEN" \
+            http://127.0.0.1:8000/api/v1/portfolio > /tmp/portfolio-after-api-restart.json
+
+          docker compose restart db
+          for attempt in $(seq 1 30); do
+            if docker compose exec -T db pg_isready -U trading -d trading_inteligente >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer $API_OPERATOR_TOKEN" \
+            http://127.0.0.1:8000/api/v1/portfolio > /tmp/portfolio-after-db-restart.json
+
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          before = json.loads(Path("/tmp/portfolio-before-restart.json").read_text())
+          after_api = json.loads(Path("/tmp/portfolio-after-api-restart.json").read_text())
+          after_db = json.loads(Path("/tmp/portfolio-after-db-restart.json").read_text())
+          for label, result in (("API restart", after_api), ("PostgreSQL restart", after_db)):
+              assert result["id"] == before["id"], f"Portfolio ID changed after {label}"
+              assert result["ledger_balance"] == before["ledger_balance"], f"Ledger balance changed after {label}"
+              assert len(result["ledger"]) == len(before["ledger"]), f"Ledger entries changed after {label}"
+          print("Compose runtime smoke tests passed: startup, health, auth, docs disabled, API restart and PostgreSQL restart persistence.")
+          PY
       - name: Run tests against PostgreSQL
         env:
           DATABASE_URL: postgresql+psycopg://trading:trading_test_password@localhost:5432/trading_inteligente
