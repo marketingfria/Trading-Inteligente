@@ -726,3 +726,14 @@ Este consolidado describe el estado comprobado del repositorio y CI; no certific
 - Estas pruebas se ejecutan en un runner efímero de GitHub Actions. No son un despliegue en servidor del usuario ni validan disponibilidad 24/7.
 
 **Pendiente antes de producción:** ejecutar el mismo procedimiento en un host real; probar copias de seguridad y restauración de PostgreSQL y del volumen runtime; verificar permisos/rotación de secretos, proxy HTTPS/TLS, firewall, monitorización y recuperación ante fallos. La prueba de persistencia actual verifica la cartera/ledger de PostgreSQL; no certifica por separado recuperación de claves confiables ni del almacén anti-replay SQLite. No hay worker autónomo y no se habilita trading real. La composición sigue siendo una base de despliegue controlado, no una certificación de producción.
+
+## Entrega 20 — validación de recuperación y persistencia (7 de diciembre de 2026)
+
+**CI #595** — [run 47871173629](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47871173629), commit `22dd7bdd3c2cb960a887f265377429ee22e56eeb`: **SUCCESS**. Todos los pasos del job finalizaron correctamente, incluidos build Docker, pruebas runtime Compose y pruebas PostgreSQL.
+
+- **Backup y restauración PostgreSQL:** el smoke test crea una copia `pg_dump --format=custom`, restaura en una base aislada mediante `pg_restore` y compara antes/después el ID de cartera, moneda, balance inicial, número de movimientos y suma de importes del ledger. La base temporal se elimina al terminar.
+- **Almacén de claves confiables SQLite:** la prueba registra una clave pública de prueba mediante la interfaz real del almacén; tras recrear todos los contenedores sin eliminar los volúmenes, recupera la clave y verifica una firma Ed25519 de prueba.
+- **Registro anti-replay SQLite:** la prueba registra un recibo mediante la interfaz real y, después de recrear los contenedores, comprueba que la misma reclamación continúa rechazada como replay.
+- **Persistencia:** se conserva la prueba de cartera/ledger PostgreSQL frente a reinicios y recreación de contenedores.
+
+**Alcance y límites:** son pruebas automatizadas en un runner efímero de GitHub Actions, no una restauración ejecutada en un servidor de producción. Se valida el formato y la restauración lógica de PostgreSQL y la persistencia de ambos registros SQLite dentro del volumen Docker; todavía faltan copias de seguridad programadas y externas, cifrado/retención de backups, restauración completa del volumen runtime, pruebas de desastre en un host independiente y procedimientos operativos documentados. No se ha desplegado la aplicación en un servidor ni se ha habilitado un worker autónomo. El sistema permanece en PAPER, sin órdenes reales. PR #1 sigue abierta, en borrador y sin merge.
