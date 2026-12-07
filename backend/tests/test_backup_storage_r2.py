@@ -110,12 +110,19 @@ def test_r2_rejects_timeout_mismatch_and_non_https_endpoint(tmp_path):
     with pytest.raises(ValueError):
         adapter(client).put_file(make_backup(tmp_path), "production/x.tar.age", timeout_seconds=30.0)
     from app.services.backup_storage_r2 import create_r2_s3_client
-    with pytest.raises(ValueError):
-        create_r2_s3_client(
-            endpoint_url="http://example.com",
-            access_key_id="not-a-real-key",
-            secret_access_key="not-a-real-secret",
-        )
+    invalid_endpoints = [
+        "http://example.com",
+        "https://attacker.example/path/0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com",
+        "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com.attacker.example",
+        "https://user@0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com",
+    ]
+    for endpoint in invalid_endpoints:
+        with pytest.raises(ValueError):
+            create_r2_s3_client(
+                endpoint_url=endpoint,
+                access_key_id="not-a-real-key",
+                secret_access_key="not-a-real-secret",
+            )
 
 
 def test_r2_download_refuses_to_overwrite_local_destination(tmp_path):
