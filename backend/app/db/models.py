@@ -451,6 +451,7 @@ class HistoricalDatasetModel(Base):
         UniqueConstraint("manifest_id", name="uq_historical_datasets_manifest_id"),
         UniqueConstraint("ingestion_id", name="uq_historical_datasets_ingestion_id"),
         CheckConstraint("bar_count > 0", name="ck_historical_datasets_bar_count_positive"),
+        CheckConstraint("page_count > 0", name="ck_historical_datasets_page_count_positive"),
         CheckConstraint("length(normalized_sha256) = 64", name="ck_historical_datasets_normalized_sha256_length"),
         CheckConstraint("length(raw_payload_sha256) = 64", name="ck_historical_datasets_raw_sha256_length"),
         CheckConstraint("length(signature_b64) > 0", name="ck_historical_datasets_signature_present"),
@@ -473,6 +474,7 @@ class HistoricalDatasetModel(Base):
     first_open_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_open_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     bar_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    page_count: Mapped[int] = mapped_column(Integer, nullable=False)
     normalized_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     raw_payload_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     normalizer_version: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -495,6 +497,7 @@ class HistoricalOHLCVBarModel(Base):
         UniqueConstraint("ingestion_id", "open_time", name="uq_historical_ohlcv_ingestion_open_time"),
         CheckConstraint("open > 0 AND high > 0 AND low > 0 AND close > 0", name="ck_historical_ohlcv_prices_positive"),
         CheckConstraint("volume >= 0", name="ck_historical_ohlcv_volume_nonnegative"),
+        CheckConstraint("length(open_text) > 0 AND length(high_text) > 0 AND length(low_text) > 0 AND length(close_text) > 0 AND length(volume_text) > 0", name="ck_historical_ohlcv_decimal_text_present"),
         CheckConstraint("high >= low AND high >= open AND high >= close", name="ck_historical_ohlcv_high_valid"),
         CheckConstraint("low <= open AND low <= close", name="ck_historical_ohlcv_low_valid"),
     )
@@ -507,10 +510,15 @@ class HistoricalOHLCVBarModel(Base):
     interval: Mapped[str] = mapped_column(String(8), nullable=False)
     open_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     close_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    open: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    open: Mapped[Decimal] = mapped_column(Numeric(38, 18), nullable=False)
+    open_text: Mapped[str] = mapped_column(String(64), nullable=False)
     high: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    high_text: Mapped[str] = mapped_column(String(64), nullable=False)
     low: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    low_text: Mapped[str] = mapped_column(String(64), nullable=False)
     close: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    close_text: Mapped[str] = mapped_column(String(64), nullable=False)
     volume: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    volume_text: Mapped[str] = mapped_column(String(64), nullable=False)
     source: Mapped[str] = mapped_column(String(40), nullable=False)
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
