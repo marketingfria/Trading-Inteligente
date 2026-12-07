@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, Numeric, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -440,3 +440,74 @@ class PaperCashReservationModel(Base):
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+
+class HistoricalDatasetModel(Base):
+    """Immutable, signed historical OHLCV dataset and exact raw-page evidence."""
+
+    __tablename__ = "historical_datasets"
+    __table_args__ = (
+        UniqueConstraint("manifest_id", name="uq_historical_datasets_manifest_id"),
+        UniqueConstraint("ingestion_id", name="uq_historical_datasets_ingestion_id"),
+        CheckConstraint("bar_count > 0", name="ck_historical_datasets_bar_count_positive"),
+        CheckConstraint("length(normalized_sha256) = 64", name="ck_historical_datasets_normalized_sha256_length"),
+        CheckConstraint("length(raw_payload_sha256) = 64", name="ck_historical_datasets_raw_sha256_length"),
+        CheckConstraint("length(signature_b64) > 0", name="ck_historical_datasets_signature_present"),
+    )
+
+    ingestion_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    manifest_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    source: Mapped[str] = mapped_column(String(40), nullable=False)
+    market: Mapped[str] = mapped_column(String(16), nullable=False)
+    endpoint: Mapped[str] = mapped_column(String(120), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    interval: Mapped[str] = mapped_column(String(8), nullable=False)
+    requested_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    requested_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    first_open_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_open_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    bar_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    normalized_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    raw_payload_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    normalizer_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    gaps_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    signature_b64: Mapped[str] = mapped_column(String(128), nullable=False)
+    manifest_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    raw_evidence: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    raw_evidence_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class HistoricalOHLCVBarModel(Base):
+    """OHLCV bars scoped to one immutable ingestion; no cross-ingestion overwrites."""
+
+    __tablename__ = "historical_ohlcv_bars"
+    __table_args__ = (
+        UniqueConstraint("ingestion_id", "open_time", name="uq_historical_ohlcv_ingestion_open_time"),
+        CheckConstraint("open > 0 AND high > 0 AND low > 0 AND close > 0", name="ck_historical_ohlcv_prices_positive"),
+        CheckConstraint("volume >= 0", name="ck_historical_ohlcv_volume_nonnegative"),
+        CheckConstraint("high >= low AND high >= open AND high >= close", name="ck_historical_ohlcv_high_valid"),
+        CheckConstraint("low <= open AND low <= close", name="ck_historical_ohlcv_low_valid"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    ingestion_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("historical_datasets.ingestion_id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    interval: Mapped[str] = mapped_column(String(8), nullable=False)
+    open_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    close_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    open: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    high: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    low: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    close: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    volume: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    source: Mapped[str] = mapped_column(String(40), nullable=False)
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
