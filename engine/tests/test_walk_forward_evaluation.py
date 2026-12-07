@@ -212,3 +212,33 @@ def test_standalone_evaluator_rejects_tampered_walk_forward_plan():
             make_results(plan),
             periods_per_year=365,
         )
+
+
+@pytest.mark.parametrize("tamper", ["result_sha256", "fill_ids", "equity_cash"])
+def test_evaluator_rejects_tampered_result_integrity(tamper):
+    from dataclasses import replace
+
+    plan = make_plan()
+    results = make_results(plan)
+    original = results[0]
+    if tamper == "result_sha256":
+        forged_manifest = replace(original.manifest, result_sha256="0" * 64)
+        results[0] = replace(original, manifest=forged_manifest)
+    elif tamper == "fill_ids":
+        forged_manifest = replace(original.manifest, fill_ids=("forged-fill-id",))
+        results[0] = replace(original, manifest=forged_manifest)
+    else:
+        forged_point = replace(original.equity_curve[0], cash=Decimal("999"))
+        results[0] = replace(
+            original,
+            equity_curve=(forged_point, *original.equity_curve[1:]),
+        )
+
+    with pytest.raises(WalkForwardEvaluationError, match="reconstrucción íntegra"):
+        evaluate_walk_forward_results(
+            plan,
+            results,
+            periods_per_year=365,
+            minimum_observations=2,
+            minimum_ratio_observations=2,
+        )
