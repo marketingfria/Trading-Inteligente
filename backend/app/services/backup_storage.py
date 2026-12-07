@@ -6,7 +6,6 @@ A concrete provider adapter must be supplied by a later, separately reviewed cha
 from __future__ import annotations
 
 import hashlib
-import re
 import tempfile
 import time
 from dataclasses import dataclass
