@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
 from app.db.session import SessionLocal
+from sqlalchemy.orm import Session, sessionmaker
 from app.schemas.portfolio import (
     CreatePortfolioRequest,
     LedgerMovementRequest,
@@ -27,9 +28,9 @@ from app.services.portfolio_service import (
     PortfolioLedgerInvariantError,
     PortfolioNotFoundError,
     PortfolioReservationInvariantError,
-    portfolio_service,
+    PortfolioService,
 )
-from app.services.risk_service import PortfolioMissingForRiskError, risk_assessment_service
+from app.services.risk_service import PortfolioMissingForRiskError, RiskAssessmentService
 from app.services.system_service import get_system_status
 from trading_engine.trusted_keys import SQLiteTrustedKeyStore, TrustedKeyStoreError
 from trading_engine.replay_protection import SQLiteReplayProtectionStore
@@ -93,13 +94,16 @@ def create_app(
     *,
     market_data_enabled: bool | None = None,
     market_data_symbols: list[str] | None = None,
-    market_data_session_factory=SessionLocal,
+    session_factory: sessionmaker[Session] = SessionLocal,
+    market_data_session_factory=None,
     market_data_connect_factory=None,
     trusted_source_keys_database_path: str | Path | None = None,
     authenticated_backtest_replay_database_path: str | Path | None = None,
     operator_token: str | None = None,
     api_docs_enabled: bool | None = None,
 ) -> FastAPI:
+    if market_data_session_factory is not None:
+        session_factory = market_data_session_factory
     api_operator_token = _api_operator_token(operator_token)
     trusted_keys_path = _trusted_keys_path(trusted_source_keys_database_path)
     replay_path = _authenticated_replay_path(authenticated_backtest_replay_database_path)
@@ -136,7 +140,7 @@ def create_app(
                 raise ValueError(
                     "MARKET_DATA_ENABLED=true requiere MARKET_DATA_SYMBOLS con al menos un símbolo."
                 )
-            market_data = MarketDataService(session_factory=market_data_session_factory)
+            market_data = MarketDataService(session_factory=session_factory)
             application.state.market_data_service = market_data
             stream = BinanceTickerStream(
                 symbols=symbols,
@@ -171,6 +175,8 @@ def create_app(
         lifespan=lifespan,
         openapi_url="/openapi.json" if docs_enabled else None,
     )
+    application.state.portfolio_service = PortfolioService(session_factory)
+    application.state.risk_assessment_service = RiskAssessmentService(session_factory)
     application.state.market_data_enabled = enabled
     application.state.market_data_symbols = tuple(symbols)
     application.state.market_feed = None
@@ -303,9 +309,9 @@ def create_app(
         status_code=status.HTTP_201_CREATED,
         tags=["Cartera virtual"],
     )
-    def create_portfolio(request: CreatePortfolioRequest) -> PortfolioResponse:
+    def create_portfolio(request: CreatePortfolioRequest, http_request: Request) -> PortfolioResponse:
         try:
-            return portfolio_service.create(request)
+            return http_request.app.state.portfolio_service.create(request)
         except PortfolioAlreadyExistsError:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -313,9 +319,9 @@ def create_app(
             )
 
     @application.get("/api/v1/portfolio", response_model=PortfolioResponse, tags=["Cartera virtual"])
-    def get_portfolio() -> PortfolioResponse:
+    def get_portfolio(http_request: Request) -> PortfolioResponse:
         try:
-            return portfolio_service.get()
+            return http_request.app.state.portfolio_service.get()
         except PortfolioNotFoundError:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -328,9 +334,9 @@ def create_app(
             ) from exc
 
     @application.post("/api/v1/portfolio/deposits", response_model=PortfolioResponse, tags=["Cartera virtual"])
-    def deposit_to_portfolio(request: LedgerMovementRequest) -> PortfolioResponse:
+    def deposit_to_portfolio(request: LedgerMovementRequest, http_request: Request) -> PortfolioResponse:
         try:
-            return portfolio_service.deposit(request)
+            return http_request.app.state.portfolio_service.deposit(request)
         except PortfolioNotFoundError:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
         except IdempotencyConflictError:
@@ -342,9 +348,9 @@ def create_app(
             ) from exc
 
     @application.post("/api/v1/portfolio/withdrawals", response_model=PortfolioResponse, tags=["Cartera virtual"])
-    def withdraw_from_portfolio(request: LedgerMovementRequest) -> PortfolioResponse:
+    def withdraw_from_portfolio(request: LedgerMovementRequest, http_request: Request) -> PortfolioResponse:
         try:
-            return portfolio_service.withdraw(request)
+            return http_request.app.state.portfolio_service.withdraw(request)
         except PortfolioNotFoundError:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
         except InsufficientBalanceError:
@@ -362,9 +368,9 @@ def create_app(
         response_model=ReconciliationResponse,
         tags=["Cartera virtual"],
     )
-    def reconcile_portfolio() -> ReconciliationResponse:
+    def reconcile_portfolio(http_request: Request) -> ReconciliationResponse:
         try:
-            return portfolio_service.reconcile()
+            return http_request.app.state.portfolio_service.reconcile()
         except PortfolioNotFoundError:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -376,9 +382,9 @@ def create_app(
         response_model=RiskCheckResponse,
         tags=["Gestión de riesgo"],
     )
-    def risk_position_size(request: RiskCheckRequest) -> RiskCheckResponse:
+    def risk_position_size(request: RiskCheckRequest, http_request: Request) -> RiskCheckResponse:
         try:
-            return risk_assessment_service.assess(request)
+            return http_request.app.state.risk_assessment_service.assess(request)
         except PortfolioMissingForRiskError:
             raise HTTPException(status_code=404, detail="Primero debes crear la cartera virtual.")
         except Exception as exc:
@@ -389,8 +395,8 @@ def create_app(
         response_model=RiskAssessmentHistoryResponse,
         tags=["Gestión de riesgo"],
     )
-    def risk_assessment_history() -> RiskAssessmentHistoryResponse:
-        return risk_assessment_service.history()
+    def risk_assessment_history(http_request: Request) -> RiskAssessmentHistoryResponse:
+        return http_request.app.state.risk_assessment_service.history()
 
     return application
 

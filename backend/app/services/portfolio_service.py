@@ -503,9 +503,10 @@ class PortfolioService:
     def reset_for_tests(self) -> None:
         """Clear local test data; never exposed as an API operation."""
         from app.db.base import Base
-        from app.db.session import engine
-
-        Base.metadata.create_all(bind=engine)
+        bind = self._session_factory.kw.get("bind")
+        if bind is None:
+            raise RuntimeError("La fábrica de sesiones de pruebas necesita un bind explícito.")
+        Base.metadata.create_all(bind=bind)
         with self._session_factory.begin() as session:
             session.query(PaperOrderEvaluationModel).delete()
             session.query(PaperCashReservationModel).delete()
