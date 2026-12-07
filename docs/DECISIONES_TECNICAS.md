@@ -284,3 +284,18 @@ El almacén contiene solo claves públicas; las claves privadas de firma deben
 permanecer fuera del repositorio, en un gestor de secretos/KMS/HSM. Esta mejora
 no añade un endpoint de ingestión, no prueba la veracidad de datos de Binance y
 no constituye autenticación extremo a extremo.
+
+
+## 17. Autenticación de la API backend
+
+**Estado: implementada en la rama de trabajo; pendiente de validación CI y de configuración segura en cualquier despliegue.**
+
+- La API utiliza un único token Bearer de operador, obtenido de la variable de entorno `API_OPERATOR_TOKEN`. No se guarda ningún secreto en el repositorio ni se incorpora al código móvil.
+- Todas las rutas bajo `/api/` exigen el token. La ruta pública `/health` se limita a una comprobación básica de disponibilidad.
+- Si el token no está configurado, las rutas API responden `503` y no procesan la petición (fail-closed). Si falta o no coincide, responden `401` con el desafío Bearer.
+- Se exige una longitud mínima de 32 caracteres y la comparación del token usa `hmac.compare_digest`.
+- Esta decisión cubre un operador único para la primera fase. No implementa cuentas, registro público, sesiones ni roles multiusuario.
+- El secreto debe generarse fuera del repositorio, configurarse mediante el gestor de secretos del despliegue y transmitirse únicamente sobre HTTPS/TLS. La autenticación no sustituye el cifrado de transporte.
+- Las pruebas cubren ausencia de configuración, credencial ausente/incorrecta, aceptación de token válido, longitud mínima y disponibilidad pública de `/health`.
+- Los tests utilizan un token ficticio exclusivo del proceso de pruebas; nunca debe reutilizarse como secreto de despliegue.
+- La implementación no cambia el modo PAPER, no conecta el motor a órdenes, no habilita endpoints de exchange y no permite trading real.
