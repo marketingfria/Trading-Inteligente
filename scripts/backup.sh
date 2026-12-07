@@ -18,12 +18,16 @@ command -v sha256sum >/dev/null 2>&1 || {
 
 backup_root="${BACKUP_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/trading-inteligente/backups}"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-destination="${backup_root%/}/$timestamp"
 mkdir -p "$backup_root"
 chmod 700 "$backup_root"
 staging="$(mktemp -d "${backup_root%/}/.backup-staging.XXXXXX")"
 chmod 700 "$staging"
-container_tmp="/tmp/trading-inteligente-backup-$timestamp"
+# Derive a unique identifier from mktemp so concurrent runs cannot share
+# a container staging directory or publish into the same timestamp folder.
+staging_id="${staging##*.backup-staging.}"
+backup_id="${timestamp}-${staging_id}"
+destination="${backup_root%/}/$backup_id"
+container_tmp="/tmp/trading-inteligente-backup-$backup_id"
 
 cleanup() {
   if [[ -n "${container_tmp:-}" ]]; then
