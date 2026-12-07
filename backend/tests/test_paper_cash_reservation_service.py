@@ -5,8 +5,7 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, select, func, text, update
-from sqlalchemy.engine import make_url
+from sqlalchemy import create_engine, event, select, func, text, update
 from sqlalchemy.exc import DBAPIError
 
 from app.db.base import Base
@@ -67,13 +66,22 @@ def reservation_context(tmp_path):
         schema = f"test_reservation_{uuid4().hex}"
         with admin_engine.begin() as connection:
             connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-        database_url = make_url(DATABASE_URL).update_query_dict(
-            {"options": f"-csearch_path={schema},public"}
-        ).render_as_string(hide_password=False)
+        database_url = DATABASE_URL
     else:
         database_url = f"sqlite:///{tmp_path / 'paper-cash-reservation-service.sqlite3'}"
 
     runtime = create_database_runtime(database_url)
+    if schema is not None:
+        def _set_test_search_path(dbapi_connection, _connection_record):
+            cursor = dbapi_connection.cursor()
+            try:
+                cursor.execute(f'SET search_path TO "{schema}", public')
+            finally:
+                cursor.close()
+
+        # Apply the isolated schema to every pooled PostgreSQL connection.
+        event.listen(runtime.engine, "connect", _set_test_search_path)
+
     try:
         Base.metadata.create_all(bind=runtime.engine)
         portfolio_id = str(uuid4())
