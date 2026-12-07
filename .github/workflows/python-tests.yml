@@ -44,6 +44,11 @@ jobs:
         env:
           DATABASE_URL: postgresql+psycopg://trading:trading_test_password@localhost:5432/trading_inteligente
         run: alembic upgrade head
+      - name: Validate Docker Compose configuration
+        run: |
+          POSTGRES_PASSWORD=ci-url-safe-password API_OPERATOR_TOKEN=ci-operator-token-with-at-least-32-characters docker compose config --quiet
+      - name: Build backend container image
+        run: docker build --tag trading-inteligente:ci .
       - name: Run tests against PostgreSQL
         env:
           DATABASE_URL: postgresql+psycopg://trading:trading_test_password@localhost:5432/trading_inteligente
