@@ -270,15 +270,64 @@ jobs:
             --data '{"initial_balance":"1000","currency":"USDT"}' \
             http://127.0.0.1:8001/api/v1/portfolio >/dev/null
           docker compose exec -T api python - <<'PY'
+          import base64
           import sqlite3
+          from dataclasses import replace
+          from datetime import datetime, timedelta, timezone
           from pathlib import Path
-          for path in (
-              Path("/var/lib/trading/trusted-source-keys.sqlite3"),
-              Path("/var/lib/trading/authenticated-replay.sqlite3"),
-          ):
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from trading_engine.source_manifest import SourceDatasetManifest, canonical_manifest_bytes
+          from trading_engine.trusted_keys import SQLiteTrustedKeyStore
+          from trading_engine.replay_protection import SQLiteReplayProtectionStore
+
+          trusted_path = Path("/var/lib/trading/trusted-source-keys.sqlite3")
+          replay_path = Path("/var/lib/trading/authenticated-replay.sqlite3")
+          for path in (trusted_path, replay_path):
               with sqlite3.connect(path) as connection:
                   connection.execute("CREATE TABLE IF NOT EXISTS ci_backup_probe (value TEXT)")
                   connection.execute("INSERT INTO ci_backup_probe(value) VALUES ('backup-check')")
+
+          # Seed real security records in the exact stores that the backup script copies.
+          private_key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+          captured = datetime.now(timezone.utc)
+          unsigned = SourceDatasetManifest(
+              manifest_version=1,
+              manifest_id="ci-backup-manifest-001",
+              ingestion_id="ci-backup-ingestion-001",
+              source="BINANCE_SPOT_REST",
+              market="SPOT",
+              endpoint="/api/v3/klines",
+              symbol="BTCUSDT",
+              interval="1m",
+              requested_start=captured - timedelta(minutes=2),
+              requested_end=captured - timedelta(minutes=1),
+              captured_at=captured,
+              issued_at=captured + timedelta(seconds=1),
+              bar_count=1,
+              first_open_time=captured - timedelta(minutes=2),
+              last_open_time=captured - timedelta(minutes=2),
+              gaps=(),
+              normalized_sha256="c" * 64,
+              raw_payload_sha256=None,
+              normalizer_version="1",
+              key_id="ci-backup-key-001",
+              signature_b64="pending",
+          )
+          manifest = replace(
+              unsigned,
+              signature_b64=base64.b64encode(
+                  private_key.sign(canonical_manifest_bytes(unsigned))
+              ).decode("ascii"),
+          )
+          SQLiteTrustedKeyStore(trusted_path).add_key(
+              manifest.key_id,
+              private_key.public_key(),
+              created_at=captured - timedelta(seconds=1),
+          )
+          SQLiteReplayProtectionStore(replay_path).claim(
+              manifest, dataset_sha256="d" * 64
+          )
+          print("Seeded backup probe, trusted Ed25519 key and anti-replay receipt.")
           PY
           BACKUP_DIR=/tmp/trading-inteligente-ci-backups bash scripts/backup.sh
           backup_dir="$(find /tmp/trading-inteligente-ci-backups -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print -quit)"
