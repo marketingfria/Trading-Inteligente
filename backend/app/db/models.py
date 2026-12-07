@@ -454,6 +454,9 @@ class HistoricalDatasetModel(Base):
         CheckConstraint("length(normalized_sha256) = 64", name="ck_historical_datasets_normalized_sha256_length"),
         CheckConstraint("length(raw_payload_sha256) = 64", name="ck_historical_datasets_raw_sha256_length"),
         CheckConstraint("length(signature_b64) > 0", name="ck_historical_datasets_signature_present"),
+        CheckConstraint("raw_evidence_size > 0 AND length(raw_evidence) = raw_evidence_size", name="ck_historical_datasets_raw_evidence_size"),
+        CheckConstraint("requested_end > requested_start", name="ck_historical_datasets_requested_range"),
+        CheckConstraint("last_open_time >= first_open_time", name="ck_historical_datasets_bar_range"),
     )
 
     ingestion_id: Mapped[str] = mapped_column(String(128), primary_key=True)
