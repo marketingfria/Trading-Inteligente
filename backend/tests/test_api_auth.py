@@ -50,6 +50,14 @@ def test_api_accepts_configured_operator_bearer_token():
         assert response.status_code == 200
 
 
+def test_unauthorized_portfolio_write_is_rejected_before_request_validation():
+    app = create_app(operator_token=VALID_TOKEN)
+    with TestClient(app) as client:
+        response = client.post("/api/v1/portfolio/deposits")
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"] == "Bearer"
+
+
 def test_operator_token_must_have_at_least_32_characters():
     with pytest.raises(ValueError, match="al menos 32 caracteres"):
         create_app(operator_token="too-short")
