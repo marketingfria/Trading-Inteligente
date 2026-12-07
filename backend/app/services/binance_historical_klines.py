@@ -31,6 +31,7 @@ _ENDPOINT = "https://data-api.binance.vision/api/v3/klines"
 _SOURCE = "BINANCE_SPOT_REST"
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+_MAX_RAW_EVIDENCE_BYTES = 32 * 1024 * 1024
 _DECIMAL_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
 _INTERVAL_DURATION = {
     "1m": timedelta(minutes=1),
@@ -56,6 +57,7 @@ class BinanceHistoricalDataError(RuntimeError):
 class HistoricalKlineDownload:
     dataset: ValidatedDataset
     raw_payload_sha256: str
+    raw_evidence: bytes
     page_count: int
 
 
@@ -184,6 +186,8 @@ class BinanceHistoricalKlineClient:
             raise BinanceHistoricalDataError("allow_gaps debe ser booleano.")
         bars: list[OHLCVBar] = []
         raw_digest = sha256()
+        raw_evidence_parts: list[bytes] = []
+        raw_evidence_size = 0
         cursor = requested_start
         pages = 0
         while cursor < requested_end:
@@ -202,8 +206,13 @@ class BinanceHistoricalKlineClient:
             raw = self._fetch_page(params)
             # Length-prefix each exact page body so different page boundaries
             # cannot produce the same concatenated byte stream.
-            raw_digest.update(len(raw).to_bytes(8, byteorder="big", signed=False))
+            page_prefix = len(raw).to_bytes(8, byteorder="big", signed=False)
+            raw_evidence_size += len(page_prefix) + len(raw)
+            if raw_evidence_size > _MAX_RAW_EVIDENCE_BYTES:
+                raise BinanceHistoricalDataError("La evidencia bruta supera el máximo acumulado de 32 MiB.")
+            raw_digest.update(page_prefix)
             raw_digest.update(raw)
+            raw_evidence_parts.extend((page_prefix, raw))
             pages += 1
             try:
                 payload = json.loads(raw)
@@ -291,5 +300,6 @@ class BinanceHistoricalKlineClient:
         return HistoricalKlineDownload(
             dataset=dataset,
             raw_payload_sha256=raw_digest.hexdigest(),
+            raw_evidence=b"".join(raw_evidence_parts),
             page_count=pages,
         )
