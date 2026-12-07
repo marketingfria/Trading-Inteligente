@@ -104,6 +104,14 @@ jobs:
             --header "Authorization: Bearer $API_OPERATOR_TOKEN" \
             http://127.0.0.1:8000/api/v1/portfolio > /tmp/portfolio-after-db-restart.json
 
+          # Recreate all containers without deleting named volumes.
+          docker compose down
+          docker compose up --build --detach --wait --wait-timeout 120
+          curl --fail --silent http://127.0.0.1:8000/health
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer $API_OPERATOR_TOKEN" \
+            http://127.0.0.1:8000/api/v1/portfolio > /tmp/portfolio-after-recreate.json
+
           python - <<'PY'
           import json
           from pathlib import Path
@@ -111,11 +119,12 @@ jobs:
           before = json.loads(Path("/tmp/portfolio-before-restart.json").read_text())
           after_api = json.loads(Path("/tmp/portfolio-after-api-restart.json").read_text())
           after_db = json.loads(Path("/tmp/portfolio-after-db-restart.json").read_text())
-          for label, result in (("API restart", after_api), ("PostgreSQL restart", after_db)):
+          after_recreate = json.loads(Path("/tmp/portfolio-after-recreate.json").read_text())
+          for label, result in (("API restart", after_api), ("PostgreSQL restart", after_db), ("container recreation", after_recreate)):
               assert result["id"] == before["id"], f"Portfolio ID changed after {label}"
               assert result["ledger_balance"] == before["ledger_balance"], f"Ledger balance changed after {label}"
               assert len(result["ledger"]) == len(before["ledger"]), f"Ledger entries changed after {label}"
-          print("Compose runtime smoke tests passed: startup, health, auth, docs disabled, API restart and PostgreSQL restart persistence.")
+          print("Compose runtime smoke tests passed: startup, health, auth, docs disabled, API/DB restart and named-volume persistence after container recreation.")
           PY
       - name: Run tests against PostgreSQL
         env:
