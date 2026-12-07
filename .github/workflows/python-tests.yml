@@ -66,6 +66,8 @@ jobs:
 
           unauthorized_status="$(curl --silent --output /tmp/unauthorized.json --write-out '%{http_code}' http://127.0.0.1:8000/api/v1/system/status)"
           test "$unauthorized_status" = "401"
+          invalid_token_status="$(curl --silent --output /tmp/invalid-token.json --write-out '%{http_code}' --header "Authorization: Bearer invalid-ci-token" http://127.0.0.1:8000/api/v1/system/status)"
+          test "$invalid_token_status" = "401"
           authenticated_status="$(curl --silent --output /tmp/system-status.json --write-out '%{http_code}' --header "Authorization: Bearer $API_OPERATOR_TOKEN" http://127.0.0.1:8000/api/v1/system/status)"
           test "$authenticated_status" = "200"
 
