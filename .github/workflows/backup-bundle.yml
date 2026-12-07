@@ -1,0 +1,62 @@
+name: Backup bundle checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  backup-bundle:
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: ci-backup-postgres-password
+      API_OPERATOR_TOKEN: ci-backup-operator-token-with-at-least-32-characters
+      APP_PORT: "8000"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Start the isolated Compose stack
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker compose down --volumes --remove-orphans
+          }
+          trap cleanup EXIT
+          docker compose up --build --detach --wait --wait-timeout 120
+          docker compose exec -T api python - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          for path in (
+              Path("/var/lib/trading/trusted-source-keys.sqlite3"),
+              Path("/var/lib/trading/authenticated-replay.sqlite3"),
+          ):
+              with sqlite3.connect(path) as connection:
+                  connection.execute("CREATE TABLE IF NOT EXISTS ci_backup_probe (value TEXT)")
+                  connection.execute("INSERT INTO ci_backup_probe(value) VALUES ('backup-check')")
+          PY
+          BACKUP_DIR=/tmp/trading-inteligente-ci-backups bash scripts/backup.sh
+          backup_dir="$(find /tmp/trading-inteligente-ci-backups -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print -quit)"
+          test -n "$backup_dir"
+          (
+            cd "$backup_dir"
+            sha256sum --check SHA256SUMS
+          )
+          test -s "$backup_dir/postgres.dump"
+          docker compose exec -T db pg_restore --list < "$backup_dir/postgres.dump" > /tmp/backup-restore-list.txt
+          grep -q "TABLE DATA" /tmp/backup-restore-list.txt
+          python - "$backup_dir" <<'PY'
+          import sqlite3
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          for name in ("trusted-source-keys.sqlite3", "authenticated-replay.sqlite3"):
+              path = root / name
+              assert path.is_file() and path.stat().st_size > 0
+              with sqlite3.connect(path) as connection:
+                  assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+                  assert connection.execute("SELECT value FROM ci_backup_probe").fetchone() == ("backup-check",)
+          print("PostgreSQL dump and both SQLite online backups passed integrity checks.")
+          PY
