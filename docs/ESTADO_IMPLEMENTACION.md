@@ -748,3 +748,22 @@ Este consolidado describe el estado comprobado del repositorio y CI; no certific
 - Se corrigió durante esta iteración una preparación incompleta del dataset de prueba: el manifiesto/recibo esperado por la verificación no coincidía con el sembrado antes del backup. La prueba ahora usa identificadores y datos coherentes y fecha determinista.
 
 **Límites:** CI valida creación e integridad del paquete y recuperación aislada de los almacenes SQLite; la restauración PostgreSQL ya se prueba en una base temporal en CI. Todavía no existe una restauración integral coordinada de PostgreSQL y ambos SQLite en un deployment limpio e independiente. No hay backup remoto, cifrado, retención ni programación automática; el script genera el paquete en el host donde se ejecuta y no lo transfiere fuera. No se ha probado en un servidor real. PAPER permanece activo, sin worker autónomo ni órdenes reales. PR #1 sigue abierta, en borrador y sin merge.
+
+### Verificación documental — CI #596 (7 de diciembre de 2026)
+
+- [CI #596](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47871796901), commit `09d70e619d94b503bcbdcbd4c7e7e12b1f12024c`: **SUCCESS**.
+- Todos los pasos del job finalizaron correctamente: instalación, migraciones SQLite/PostgreSQL, validación Compose, build Docker, smoke tests runtime y suite PostgreSQL.
+- La documentación de Entrega 20 quedó validada por CI.
+
+### Siguiente fase — preparación de backups operativos (no desplegada)
+
+Las pruebas de CI demuestran que los procedimientos de backup/restauración y la persistencia de los almacenes SQLite funcionan dentro de un entorno temporal. No generan copias de seguridad de datos de producción.
+
+Antes de implementar una tarea programada de backup se debe definir el host de despliegue y un destino externo independiente del host. La solución operativa deberá:
+- crear snapshots consistentes de PostgreSQL y usar la API SQLite `backup()` para ambos registros, evitando copiar archivos SQLite activos directamente;
+- cifrar los artefactos antes de transferirlos fuera del servidor y mantener las claves de descifrado fuera del host;
+- aplicar retención, permisos mínimos, verificación de integridad y alertas ante fallos;
+- probar restauración completa en un entorno aislado y medir RPO/RTO;
+- no utilizar GitHub Actions como destino de backups ni almacenar secretos o datos persistentes de producción en el repositorio.
+
+**Decisión técnica:** no añadir aún un cron, un workflow programado ni un destino cloud ficticio. No existe servidor ni proveedor de almacenamiento elegido; automatizar antes de conocer esos límites produciría una falsa garantía de backup. La fase sigue siendo PAPER y no incluye worker de trading.
