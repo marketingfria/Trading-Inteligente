@@ -6,6 +6,9 @@ consulta el registro persistente de claves y consume un recibo anti-replay.
 from __future__ import annotations
 
 from typing import Callable
+from decimal import Decimal
+
+from sqlalchemy.orm import Session
 
 from trading_engine.backtest import CostModel
 from trading_engine.authenticated_walk_forward import (
@@ -52,7 +55,7 @@ class AuthenticatedBacktestService:
         authenticated_plan: AuthenticatedWalkForwardPlan,
         strategy_factory: Callable[[], TrainableStrategy],
         *,
-        starting_cash,
+        starting_cash: Decimal,
         costs: CostModel,
         periods_per_year: int,
         raw_payload: bytes | None = None,
@@ -73,7 +76,7 @@ class AuthenticatedBacktestService:
 
     def run_persisted(
         self,
-        session,
+        session: Session,
         ingestion_id: str,
         strategy_factory: Callable[[], TrainableStrategy],
         *,
@@ -129,7 +132,7 @@ class AuthenticatedBacktestService:
             )
         except AuthenticatedBacktestServiceError:
             raise
-        except (HistoricalDatasetRecoveryError, AuthenticatedWalkForwardError) as exc:
+        except (HistoricalDatasetRecoveryError, AuthenticatedWalkForwardError, ValueError) as exc:
             raise AuthenticatedBacktestServiceError(
                 f"El dataset persistido no pudo autenticarse para backtesting: {exc}"
             ) from exc
