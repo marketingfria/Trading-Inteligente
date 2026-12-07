@@ -29,3 +29,6 @@ Thumbs.db
 *.db
 *.sqlite
 *.sqlite3
+
+# Local operational backups contain sensitive persistent application data
+/backups/
