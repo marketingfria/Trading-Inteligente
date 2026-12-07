@@ -9,7 +9,7 @@ import hashlib
 import tempfile
 import time
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Protocol
 
 
@@ -58,7 +58,7 @@ def _validate_object_key(object_key: str) -> None:
         raise ValueError("La clave de destino debe tener entre 1 y 512 caracteres.")
     if object_key.startswith("/") or "\\" in object_key or any(ord(c) < 32 for c in object_key):
         raise ValueError("La clave de destino contiene una ruta no permitida.")
-    if any(part in {"", ".", ".."} for part in PurePosixPath(object_key).parts):
+    if any(part in {"", ".", ".."} for part in object_key.split("/")):
         raise ValueError("La clave de destino contiene segmentos no permitidos.")
 
 
@@ -99,27 +99,36 @@ def upload_encrypted_backup(
         raise ValueError("El respaldo cifrado está vacío.")
 
     expected_hash = _sha256(path)
+    def verify_remote_object() -> None:
+        # Provider ETags are not assumed to be SHA-256.
+        with tempfile.TemporaryDirectory(prefix="trading-backup-verify-") as temp_dir:
+            downloaded = Path(temp_dir) / "remote.tar.age"
+            adapter.download_file(object_key, downloaded, timeout_seconds=timeout_seconds)
+            if not downloaded.is_file() or downloaded.stat().st_size != size_bytes:
+                raise BackupIntegrityError("El tamaño del objeto remoto no coincide.")
+            if _sha256(downloaded) != expected_hash:
+                raise BackupIntegrityError("El SHA-256 del objeto remoto no coincide.")
+
     attempts = 0
+    verified_existing_object = False
     while True:
         attempts += 1
         try:
             adapter.put_file(path, object_key, timeout_seconds=timeout_seconds)
             break
         except BackupObjectAlreadyExistsError:
-            raise
+            # A timed-out earlier attempt may already have completed remotely.
+            # Accept only an exact match; never overwrite an existing object.
+            verify_remote_object()
+            verified_existing_object = True
+            break
         except BackupStorageTransientError:
             if attempts >= max_attempts:
                 raise
             sleeper(retry_delay_seconds * (2 ** (attempts - 1)))
 
-    # A read-after-write verification avoids treating ETag as a SHA-256.
-    with tempfile.TemporaryDirectory(prefix="trading-backup-verify-") as temp_dir:
-        downloaded = Path(temp_dir) / "remote.tar.age"
-        adapter.download_file(object_key, downloaded, timeout_seconds=timeout_seconds)
-        if not downloaded.is_file() or downloaded.stat().st_size != size_bytes:
-            raise BackupIntegrityError("El tamaño del objeto remoto no coincide.")
-        if _sha256(downloaded) != expected_hash:
-            raise BackupIntegrityError("El SHA-256 del objeto remoto no coincide.")
+    if not verified_existing_object:
+        verify_remote_object()
 
     # Detect accidental mutation of the local file during transfer.
     if path.stat().st_size != size_bytes or _sha256(path) != expected_hash:
