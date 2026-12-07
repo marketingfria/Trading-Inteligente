@@ -4,9 +4,12 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
 
 from app.db.base import Base
-from app.db.models import PaperPositionModel, PaperOrderModel, PaperOrderEventModel
+from app.db.models import (
+    PaperPositionModel, PaperOrderModel, PaperOrderEventModel, PositionAuditModel,
+)
 from app.schemas.positions import ClosePaperPositionRequest, OpenPaperPositionRequest
 from app.schemas.orders import CreatePaperOrderRequest, CancelPaperOrderRequest
 from app.services.paper_order_service import (
@@ -378,3 +381,29 @@ def test_limit_order_requires_limit_price_and_market_order_rejects_it():
 def test_paper_order_service_requires_portfolio():
     with pytest.raises(PortfolioMissingForOrderError):
         PaperOrderService().create(_paper_order_request("paper-order-no-portfolio"))
+
+
+
+def test_position_audit_history_prevents_position_deletion():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    opened = PaperPositionService().open_position(
+        _open_request("audit-preserve-position-key")
+    )
+
+    with SessionLocal() as session:
+        audit_count = session.query(PositionAuditModel).filter_by(
+            position_id=str(opened.position_id)
+        ).count()
+        assert audit_count == 1
+
+    with pytest.raises(IntegrityError):
+        with SessionLocal.begin() as session:
+            session.delete(
+                session.get(PaperPositionModel, str(opened.position_id))
+            )
+
+    with SessionLocal() as session:
+        assert session.get(PaperPositionModel, str(opened.position_id)) is not None
+        assert session.query(PositionAuditModel).filter_by(
+            position_id=str(opened.position_id)
+        ).count() == audit_count
