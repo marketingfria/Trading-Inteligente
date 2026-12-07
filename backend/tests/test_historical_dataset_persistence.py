@@ -217,3 +217,30 @@ def test_recovery_rejects_tampered_normalized_bar():
     finally:
         session.close()
         engine.dispose()
+
+
+
+def test_recovery_rejects_corrupted_raw_page_bundle():
+    ingestion, private_key = _signed_ingestion()
+    engine, session = _session()
+    try:
+        trusted = {"persistence-test-key": private_key.public_key()}
+        HistoricalDatasetPersistenceService().persist(
+            session,
+            ingestion,
+            trusted_public_keys=trusted,
+        )
+        stored = session.get(HistoricalDatasetModel, ingestion.manifest.ingestion_id)
+        stored.raw_evidence = (2).to_bytes(8, "big") + b"{}"
+        stored.raw_evidence_size = len(stored.raw_evidence)
+        session.commit()
+
+        with pytest.raises(HistoricalDatasetRecoveryError, match="lista de klines"):
+            HistoricalDatasetRecoveryService().load_verified(
+                session,
+                ingestion.manifest.ingestion_id,
+                trusted_public_keys=trusted,
+            )
+    finally:
+        session.close()
+        engine.dispose()
