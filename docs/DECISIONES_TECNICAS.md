@@ -139,3 +139,163 @@ La conexión es inyectable y las pruebas usan sockets falsos. El adaptador aún 
 El adaptador Binance Spot se inicia desde el lifespan de FastAPI solo mediante configuración explícita. `MARKET_DATA_ENABLED` tiene valor predeterminado `false`; si se activa, `MARKET_DATA_SYMBOLS` debe contener al menos un símbolo válido. El estado se consulta por `GET /api/v1/market-data/status`. El apagado debe señalar el evento de parada y finalizar la tarea asíncrona.
 
 La conexión sigue siendo de solo lectura. El feed no evalúa órdenes, no reserva exposición, no altera posiciones y no crea fills. Las pruebas deben inyectar un conector falso y nunca depender de Binance externo. La entrega quedó validada en GitHub Actions run #168 (`47467592204`) para el SHA `cffbb3ac79c5bcb1a10d87a489a53644b3e96bc8`, con migraciones SQLite/PostgreSQL 16 y suite PostgreSQL correctas. Las pruebas usan conector falso; no existe verificación de conectividad real.
+
+
+## 13. Evaluación previa de órdenes paper — entrega 16
+
+La rama del PR #1 incorpora una evaluación interna y auditable de intenciones paper. La migración `0007_paper_order_evaluations` crea un registro append-only con clave idempotente única. El servicio lee la orden persistida y una cotización fresca: LONG usa ask y SHORT usa bid; una LIMIT LONG se alcanza con ask <= limit_price y una LIMIT SHORT con bid >= limit_price.
+
+La evaluación produce decisiones de espera, límite no alcanzado, bloqueo de política o cancelación. MARKET y LIMIT alcanzadas permanecen en `BLOCKED_RISK_POLICY`: los parámetros 1%/10% no están aprobados como política definitiva y todavía faltan costes internos versionados y reglas verificadas por símbolo. No se permite emitir elegibilidad ni autorización de ejecución en esta entrega.
+
+La evaluación no modifica la orden original, no crea fills ni posiciones, no reserva exposición, no cambia el libro y no se expone mediante endpoint HTTP. Los marcadores de auditoría mantienen explícitamente la ejecución desautorizada y sin efectos contables. El feed público continúa desactivado por defecto y sin prueba de conectividad real.
+
+GitHub Actions run #195 terminó success para el commit `f78d5fd32a83aeb511728cbe8c0a8ec4d51a421f`, con migraciones SQLite/PostgreSQL 16 y suite PostgreSQL. Referencia: https://github.com/marketingfria/Trading-Inteligente/actions/runs/47471370610.
+
+Antes de diseñar fills deben resolverse, como mínimo, la política aprobada, costes, filtros tick/lot/min-notional, reserva concurrente de exposición y contabilidad de cierre. El servicio actual de cierre de posiciones no calcula precio de salida, P&L ni acredita efectivo.
+
+## 14. Procedencia autenticada de datasets históricos
+
+**Estado: base criptográfica y puerta de verificación para walk-forward implementadas y validadas en CI; confianza operativa y protección anti-replay todavía pendientes.** Las huellas SHA-256 del dataset, de cada barra y del plan walk-forward detectan alteraciones respecto de los valores conservados, pero no autentican por sí solas el origen: quien pueda sustituir los datos también podría recalcular las huellas.
+
+### 14.1 Modelo de confianza
+
+- Introducir un manifiesto de ingestión firmado por un servicio de ingestión controlado por el despliegue. La clave privada Ed25519 debe residir fuera del repositorio, preferentemente en KMS/HSM o un gestor de secretos con control de acceso.
+- El motor de investigación verificará la firma usando un almacén de claves públicas confiables configurado independientemente del manifiesto. Nunca confiará en una clave pública incluida en el mismo documento que se está verificando.
+- La firma demuestra que el servicio identificado emitió ese manifiesto y respalda la declaración de ingestión que contiene. **No demuestra que Binance haya firmado los datos ni que el proveedor no haya entregado datos incorrectos.** Binance Spot público no aporta aquí una firma criptográfica de cada barra.
+- Mantener separadas tres afirmaciones: integridad del contenido (hash), autenticidad del emisor del manifiesto (firma) y exactitud/veracidad del dato de mercado (no garantizada por ninguna de las dos anteriores).
+
+### 14.2 Contenido canónico del manifiesto
+
+La representación canónica versionada debe incluir, como mínimo:
+- manifest_version, manifest_id e ingestion_id únicos.
+- Proveedor, producto/mercado, endpoint o stream, símbolo, intervalo y parámetros/rango solicitados.
+- Número de barras, primer/último open_time, lista de huecos y política de huecos aplicada.
+- SHA-256 del payload bruto recibido cuando esté disponible y SHA-256 del dataset OHLCV normalizado; esquema y versión del normalizador.
+- captured_at, issued_at, versión de software de ingestión y key_id.
+- Campos necesarios para detectar repetición o sustitución de manifiestos, sin incluir secretos ni credenciales.
+
+La implementación inicial usa un formato JSON restringido y versionado: claves ASCII ordenadas, UTF-8, separadores compactos, sin números de coma flotante, timestamps UTC con seis decimales y prefijo de separación de dominio `TRADING-INTELIGENTE-SOURCE-MANIFEST-V1`. La firma cubre todos los campos del manifiesto excepto el propio valor de firma. El hash del dataset normalizado debe coincidir con la representación canónica utilizada por el motor. Si se declara una huella del payload bruto, el verificador exige los bytes originales y recalcula SHA-256; no acepta esa huella como afirmación no comprobada.
+
+### 14.3 Verificación y ciclo de vida de claves
+
+- Rechazar manifiestos con versión desconocida, campos requeridos ausentes, firma inválida, clave desconocida/revocada, hash discordante, fechas incoherentes o identificador repetido cuando la política de ingestión requiera unicidad.
+- El key_id resuelve exclusivamente a una clave pública ya confiada por configuración. La rotación requiere publicar y desplegar la nueva clave confiable antes de firmar con ella; la revocación debe bloquear verificaciones futuras según política explícita y conservar trazabilidad histórica.
+- La verificación debe ser determinista y offline; no debe descargar claves desde URLs indicadas por el manifiesto.
+- La envoltura AuthenticatedWalkForwardPlan conserva el manifiesto firmado y el dataset completo de origen junto con el plan. Su binding SHA-256 enlaza el hash del plan, el hash del dataset y la identidad del manifiesto firmado. La validación re-verifica la firma y compara recuento, timestamps y fingerprints de todas las barras de origen.
+- La ausencia de manifiesto firmado o de una clave confiable implica estado UNVERIFIED y bloquea cualquier evaluación que exija procedencia autenticada. No se degradará silenciosamente a confianza por SHA-256.
+
+### 14.4 Estado real de implementación y pendientes
+
+La base criptográfica está en engine/trading_engine/source_manifest.py: modelo inmutable versionado, serialización determinista con separación de dominio, firma/verificación Ed25519 contra claves públicas confiables suministradas por el llamador, correspondencia exacta con el dataset normalizado y comprobación del payload bruto cuando el manifiesto declara su hash.
+
+La integración walk-forward está en engine/trading_engine/authenticated_walk_forward.py. Construye el plan solo después de verificar el manifiesto y conserva el dataset de origen y la evidencia firmada. La validación vuelve a comprobar la firma, los fingerprints de todas las barras y el binding entre manifiesto, dataset y plan. La entrada run_authenticated_walk_forward_backtest() del ejecutor verifica esa evidencia antes de ajustar estrategias o simular. El runner normal sigue disponible para investigación no autenticada; por tanto, esta puerta se debe usar expresamente en cualquier evaluación que exija procedencia autenticada.
+
+CI #478 terminó success para ee7fe98bcf1c17261f155e2541a2cd897a76f52a; CI #479 terminó success para d529fa0426e0e4671281ff68d4ede7b60eb37595. Ambos validan instalación, migraciones SQLite/PostgreSQL y suite de pruebas. No se infiere una cantidad exacta de tests a partir del estado del job.
+
+Siguen pendientes: almacén de claves confiables gestionado por despliegue, rotación/revocación con política operativa, registro persistente anti-replay para manifest_id/ingestion_id y política que obligue a usar la entrada autenticada en todos los procesos que declaren requerir procedencia. La verificación de una firma acredita al servicio de ingestión configurado, no a Binance ni a la exactitud económica del dato. Hasta cerrar estos puntos, no se debe etiquetar el sistema completo como autenticado de extremo a extremo.
+
+### 14.5 Secuencia de implementación
+
+1. Aprobar este contrato y fijar serialización canónica, campos y política de rotación/revocación.
+2. Añadir modelo inmutable de manifiesto y pruebas de canonicalización, firma válida/inválida, clave desconocida, revocación, replay y discrepancia de hash.
+3. Añadir verificador Ed25519 con claves públicas de prueba exclusivamente en tests; ninguna clave privada real ni secreto en Git.
+4. Integrar el manifiesto verificado en el dataset y en la identidad del plan walk-forward.
+5. Añadir configuración operativa para claves públicas confiables y documentación de despliegue/rotación.
+
+Hasta completar y probar todas las etapas, la procedencia criptográfica seguirá marcada como no disponible. Ningún resultado de backtest debe presentarse como autenticado por proveedor. Esta decisión no habilita trading, órdenes ni uso de dinero real.
+
+
+### Protección anti-replay persistente del motor autenticado
+
+El runner `run_authenticated_walk_forward_backtest()` exige ahora un almacén
+`SQLiteReplayProtectionStore` con una ruta persistente. Tras verificar la firma,
+la confianza de la clave y la correspondencia exacta entre manifiesto y dataset,
+el runner consume atómicamente `manifest_id` e `ingestion_id` antes de ajustar
+estrategias o simular operaciones. Las restricciones UNIQUE de SQLite impiden
+reutilizar cualquiera de los dos identificadores, incluso tras reiniciar el proceso
+o crear otra instancia del almacén. Un fallo del almacén bloquea el backtest.
+
+La protección es de un solo uso: incluso si el backtest falla después de consumir
+el manifiesto, no se permite repetirlo con esos identificadores. Para reintentar
+un experimento debe emitirse una nueva ingestión/manifiesto firmado. El archivo
+SQLite debe residir en almacenamiento duradero, con permisos restringidos y copias
+de seguridad. Esta implementación protege un motor que comparte el mismo archivo
+SQLite; no ofrece coordinación entre múltiples hosts ni sustituye un almacén
+transaccional compartido para despliegues distribuidos. El backend API todavía no
+ingiere manifiestos y no se afirma integración extremo a extremo entre ambos.
+
+
+### Registro persistente de claves públicas Ed25519
+
+Se añade `engine/trading_engine/trusted_keys.py` con `SQLiteTrustedKeyStore`.
+Este registro guarda únicamente claves públicas Ed25519 y su ciclo de vida; nunca
+almacena claves privadas. Los identificadores `key_id` son inmutables: no se
+pueden sobrescribir ni reutilizar después de una revocación. La revocación exige
+una razón, registra instante UTC y hace que la clave deje de aparecer en
+`load_active_public_keys()`. La carga solo devuelve claves activas cuya fecha
+de alta ya haya llegado. El llamador entrega ese mapa al verificador existente
+de manifiestos, que sigue rechazando claves desconocidas.
+
+La rotación se realiza registrando primero un nuevo `key_id`, desplegando el
+registro actualizado en los verificadores y cambiando el firmante; después se
+revoca la clave anterior. La revocación afecta verificaciones futuras: no
+reescribe ni invalida retroactivamente los informes históricos ya aceptados.
+Si una clave se compromete, el operador debe revocarla y decidir explícitamente
+si revalida los resultados históricos afectados.
+
+El almacén requiere un archivo SQLite duradero con permisos de sistema
+restringidos y copias de seguridad protegidas. Comparte decisiones entre
+procesos que abren el mismo archivo, pero no es un servicio distribuido para
+varios hosts. Para producción multi-host se debe migrar a un registro
+transaccional compartido o a un servicio/KMS administrado, con auditoría y
+control de acceso. La clave privada permanece en KMS/HSM o gestor de secretos,
+fuera del repositorio y fuera de este almacén.
+
+La suite nueva cubre persistencia entre instancias, rechazo de identificadores
+duplicados/desconocidos, rotación, revocación efectiva sobre verificación de
+manifiestos y timestamps UTC. La implementación no hace que el sistema completo
+sea autenticado extremo a extremo: el backend todavía debe cargar el registro
+de confianza desde configuración operativa y exigir el runner autenticado en
+cada flujo que requiera procedencia.
+
+
+## 16. Verificación de procedencia mediante almacén de claves confiables
+
+La ruta recomendada para backtests que exigen procedencia autenticada es
+`build_authenticated_walk_forward_plan_from_store()` junto con
+`run_authenticated_walk_forward_backtest_from_store()`. Ambas consultan
+`load_active_public_keys()` en el almacén configurado; el runner vuelve a
+cargar las claves en cada ejecución, verifica la firma y el vínculo con el
+dataset, y solo entonces consume el recibo anti-replay. El llamador no entrega
+un mapa arbitrario de claves a esta ruta.
+
+La ruta anterior que recibe `trusted_public_keys` explícitamente se conserva
+para pruebas y compatibilidad de investigación controlada; no debe utilizarse
+como frontera de confianza de un servicio de producción. La ruta basada en
+almacén aún requiere que el proceso configure el archivo SQLite persistente
+con permisos restrictivos y que todos los procesos relevantes compartan la
+misma ubicación. SQLite local no constituye un servicio multi-host. Para
+despliegue distribuido debe implementarse el mismo contrato contra una base
+transaccional compartida o servicio de gestión de claves.
+
+La revocación se aplica a verificaciones futuras: el runner consulta el estado
+actual del almacén y rechaza claves revocadas antes de consumir el manifiesto.
+El almacén contiene solo claves públicas; las claves privadas de firma deben
+permanecer fuera del repositorio, en un gestor de secretos/KMS/HSM. Esta mejora
+no añade un endpoint de ingestión, no prueba la veracidad de datos de Binance y
+no constituye autenticación extremo a extremo.
+
+
+## 17. Autenticación de la API backend
+
+**Estado: implementada en la rama de trabajo; pendiente de validación CI y de configuración segura en cualquier despliegue.**
+
+- La API utiliza un único token Bearer de operador, obtenido de la variable de entorno `API_OPERATOR_TOKEN`. No se guarda ningún secreto en el repositorio ni se incorpora al código móvil.
+- Todas las rutas bajo `/api/` exigen el token. La ruta pública `/health` se limita a una comprobación básica de disponibilidad.
+- Si el token no está configurado, las rutas API responden `503` y no procesan la petición (fail-closed). Si falta o no coincide, responden `401` con el desafío Bearer.
+- Se exige una longitud mínima de 32 caracteres y la comparación del token usa `hmac.compare_digest`.
+- Esta decisión cubre un operador único para la primera fase. No implementa cuentas, registro público, sesiones ni roles multiusuario.
+- El secreto debe generarse fuera del repositorio, configurarse mediante el gestor de secretos del despliegue y transmitirse únicamente sobre HTTPS/TLS. La autenticación no sustituye el cifrado de transporte.
+- Las pruebas cubren ausencia de configuración, credencial ausente/incorrecta, aceptación de token válido, longitud mínima y disponibilidad pública de `/health`.
+- Los tests utilizan un token ficticio exclusivo del proceso de pruebas; nunca debe reutilizarse como secreto de despliegue.
+- La implementación no cambia el modo PAPER, no conecta el motor a órdenes, no habilita endpoints de exchange y no permite trading real.

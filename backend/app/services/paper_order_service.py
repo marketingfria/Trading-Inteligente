@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.models import PaperOrderEventModel, PaperOrderModel, PortfolioModel
+from app.db.models import PaperCashReservationModel, PaperOrderEventModel, PaperOrderModel, PortfolioModel
 from app.db.session import SessionLocal
 from app.schemas.orders import (
     CancelPaperOrderRequest, CreatePaperOrderRequest, PaperOrderResponse,
@@ -28,8 +28,12 @@ class PaperOrderIdempotencyConflictError(Exception):
     pass
 
 
+class PaperOrderReservationInvariantError(Exception):
+    pass
+
+
 class PaperOrderService:
-    """Stores order intents only; it never evaluates, reserves, fills, or routes orders."""
+    """Manage paper intents and atomically release cash reservations on cancellation."""
 
     def __init__(self, session_factory: sessionmaker[Session] = SessionLocal) -> None:
         self._session_factory = session_factory
@@ -103,13 +107,37 @@ class PaperOrderService:
                 return self._response(order, "ALREADY_CANCELLED")
             if order.status != "AWAITING_PRICE":
                 raise PaperOrderAlreadyCancelledError
+
+            # Lock order -> reservation after the portfolio root lock.
+            reservation = session.scalar(
+                select(PaperCashReservationModel)
+                .where(PaperCashReservationModel.order_id == order.id)
+                .with_for_update()
+            )
+            reservation_release = None
             now = datetime.now(timezone.utc)
+            if reservation is not None:
+                if reservation.status != "ACTIVE":
+                    raise PaperOrderReservationInvariantError(
+                        "La orden pendiente tiene una reserva que no está ACTIVE."
+                    )
+                reservation.status = "RELEASED"
+                reservation.resolved_at = now
+                reservation_release = {
+                    "reservation_id": reservation.id,
+                    "released_amount": str(reservation.amount),
+                    "currency": reservation.currency,
+                }
+
             order.status = "CANCELLED"
             order.cancelled_at = now
             session.add(PaperOrderEventModel(
                 id=str(uuid4()), order_id=order.id, action="CANCELLED",
                 idempotency_key=request.idempotency_key,
-                payload={"cancelled_at": now.isoformat()},
+                payload={
+                    "cancelled_at": now.isoformat(),
+                    "cash_reservation_release": reservation_release,
+                },
                 created_at=now,
             ))
             session.flush()

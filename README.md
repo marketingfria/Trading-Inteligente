@@ -4,13 +4,13 @@ Proyecto de una aplicación Android conectada a un backend y a un motor de anál
 
 ## Estado actual
 
-**Fundamentos iniciales en desarrollo.** El repositorio contiene una API FastAPI, un esqueleto del motor Python, una cartera virtual persistente, un registro inicial de posiciones paper y un cálculo informativo de riesgo que obtiene saldo y exposición desde PostgreSQL/SQLite. GitHub Actions valida migraciones y pruebas contra PostgreSQL 16.
+**Fundamentos de backend y seguridad paper en desarrollo.** La rama `feature/market-data-health-monitoring` contiene las entregas 15–17B: monitorización de salud/frescura del feed; evaluación previa de órdenes; libro contable virtual y conciliación; políticas de costes versionadas; reservas de efectivo paper; captura y validación de reglas Binance Spot; y evaluación/evidencia dinámica para `PERCENT_PRICE`.
 
-Se incorporó un servicio interno transaccional que revalida el riesgo y abre/cierra registros de posiciones paper con auditoría e idempotencia. También existe un registro interno de intenciones MARKET/LIMIT (`AWAITING_PRICE`) con cancelación local e idempotencia. Estas intenciones no están autorizadas, no reservan exposición y no se ejecutan. Ninguno de estos servicios tiene endpoints públicos ni está conectado al motor. El saldo disponible del libro se usa como proxy de equity; no incorpora valoración a mercado ni P&L no realizado. El endpoint de cálculo de riesgo sigue siendo informativo.
+Las reservas son límites contables de efectivo para intenciones LIMIT LONG simuladas. Se crean con snapshots de costes y reglas de mercado, idempotencia, bloqueos transaccionales y evidencia inmutable. Las cancelaciones liberan la reserva y registran la auditoría en una transacción. Los movimientos del ledger y las lecturas que calculan efectivo disponible fallan de forma cerrada ante inconsistencias detectadas. Las pruebas recientes cubren concurrencia, corrupción del ledger, reservas incompatibles y respuestas HTTP `409` sin movimientos contables indebidos.
 
-Se añadió validación/persistencia de cotizaciones Binance Spot y un adaptador WebSocket público. La entrega 14 conecta ese adaptador al ciclo de vida de FastAPI de forma opcional: `MARKET_DATA_ENABLED=false` por defecto y `MARKET_DATA_SYMBOLS` obligatorio si se activa. `GET /api/v1/market-data/status` expone métricas del feed. El feed aún no se ha verificado con conexión real y no está conectado a órdenes, riesgo ni fills. Todavía no existe una aplicación Android funcional ni estrategia operativa. El sistema continúa en modo seguro: no opera con dinero real ni envía órdenes a exchanges.
+**Estado de integración:** estas entregas siguen en el PR [#1](https://github.com/marketingfria/Trading-Inteligente/pull/1), que permanece abierto, en borrador y sin fusionar. GitHub Actions [run #390](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47655798400) terminó `success` para el commit `39360290522c1fac52b339001ce2e3635445cd91`; [run #391](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47657160289) terminó `success` para el SHA más reciente comprobado, `f2a3c0fa43048c494203e4d6640daa0981ed829a`. Ambos validaron instalación, migraciones SQLite y PostgreSQL 16, y la suite completa contra PostgreSQL.
 
-La migración y las pruebas del guard transaccional interno pasaron en GitHub Actions run [#118](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47458331105), contra SQLite y PostgreSQL 16 en CI. La entrega 14 está incorporada en `main` y validada en GitHub Actions run [#168](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47467592204), incluida la suite PostgreSQL 16. Consulta el [estado detallado de implementación](docs/ESTADO_IMPLEMENTACION.md) y el [manual del backend](backend/README.md).
+**Límites funcionales y de seguridad:** la evaluación de órdenes continúa bloqueada por la política de riesgo no aprobada. Las reservas no son fills ni órdenes enviadas a Binance. No existe todavía un motor de matching integrado, P&L completo de posiciones, estrategia operativa validada ni aplicación Android funcional. El feed público está desactivado por defecto y las pruebas automatizadas no certifican conectividad real. El sistema continúa en paper-only: no usa claves privadas, no envía órdenes a exchanges y no opera con dinero real. Consulta el [estado detallado de implementación](docs/ESTADO_IMPLEMENTACION.md), el [informe maestro](docs/INFORME_MAESTRO_TRADING_INTELIGENTE.md) y el [manual del backend](backend/README.md).
 
 ## Decisiones principales
 
@@ -57,10 +57,8 @@ La migración y las pruebas del guard transaccional interno pasaron en GitHub Ac
 
 El informe maestro es la autoridad técnica; el catálogo es la autoridad funcional; el informe de estructura describe el repositorio; y `DECISIONES_TECNICAS.md` registra decisiones transversales. Ninguna característica documentada se considera implementada sin código integrado y pruebas.
 
-
 ### Guard transaccional interno
 
 El servicio interno de posiciones serializa aperturas/cierres mediante bloqueo de la fila de cartera, deriva saldo y exposición desde la base de datos, aplica el cálculo central de riesgo y registra posición más auditoría en la misma transacción. No habilita ejecución de órdenes ni trading real. Consulta `docs/ESTADO_IMPLEMENTACION.md` para el estado de CI y los límites exactos.
 
-
-El registro de órdenes paper es únicamente una capa de intención y auditoría. Sin cotizaciones verificadas, matching, validación de riesgo al fill y reserva transaccional de exposición, el sistema no simula ejecuciones ni crea operaciones desde órdenes.
+El registro de órdenes paper conserva intenciones y evaluaciones previas auditables. La Entrega 16 evalúa precios y registra bloqueos, pero no simula ejecuciones: sin política de riesgo aprobada, reglas de mercado, matching, validación al fill, reserva transaccional y contabilidad completa, no se crean operaciones desde órdenes.

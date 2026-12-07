@@ -5,7 +5,18 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
-from app.db.models import (LedgerEntryModel, PaperPositionModel, PortfolioModel, PositionAuditModel, PaperOrderModel, PaperOrderEventModel)
+from app.db.models import (
+    LedgerEntryModel,
+    PaperCashReservationModel,
+    PaperCostPolicyModel,
+    PaperOrderEventModel,
+    PaperOrderEvaluationModel,
+    PaperOrderModel,
+    PaperPositionModel,
+    PaperTradingRuleModel,
+    PortfolioModel,
+    PositionAuditModel,
+)
 from app.db.session import SessionLocal, persistence_backend
 from app.schemas.reconciliation import ReconciliationIssue, ReconciliationResponse
 from app.schemas.portfolio import (
@@ -32,8 +43,15 @@ class IdempotencyConflictError(Exception):
     pass
 
 
+class PortfolioReservationInvariantError(Exception):
+    pass
+
+class PortfolioLedgerInvariantError(Exception):
+    pass
+
+
 class PortfolioService:
-    """Transactional virtual portfolio ledger backed by SQLAlchemy."""
+    """Transactional virtual portfolio ledger and active cash reservations."""
 
     def __init__(self, session_factory: sessionmaker[Session] = SessionLocal) -> None:
         self._session_factory = session_factory
@@ -77,6 +95,8 @@ class PortfolioService:
     ) -> PortfolioResponse:
         try:
             with self._session_factory.begin() as session:
+                # All cash-changing services must lock the portfolio first.
+                # Reservation creation/cancellation will use this same root lock.
                 portfolio = session.scalar(
                     select(PortfolioModel)
                     .where(PortfolioModel.singleton_key == 1)
@@ -103,13 +123,17 @@ class PortfolioService:
                         raise IdempotencyConflictError
                     return self._response_from_session(session, portfolio)
 
+                self._validate_ledger_invariants(session, portfolio)
+
                 current_balance = session.scalar(
                     select(func.coalesce(func.sum(LedgerEntryModel.amount), 0)).where(
                         LedgerEntryModel.portfolio_id == portfolio.id
                     )
                 )
-                current_balance = Decimal(str(current_balance or 0))
-                if entry_type == "WITHDRAWAL" and request.amount > current_balance:
+                ledger_cash = Decimal(str(current_balance or 0))
+                reserved_cash = self._active_reserved_cash(session, portfolio)
+                available_cash = ledger_cash - reserved_cash
+                if entry_type == "WITHDRAWAL" and request.amount > available_cash:
                     raise InsufficientBalanceError
 
                 session.add(
@@ -129,6 +153,120 @@ class PortfolioService:
             raise IdempotencyConflictError from exc
         return self.get()
 
+    def _validate_ledger_invariants(
+        self, session: Session, portfolio: PortfolioModel
+    ) -> None:
+        entries = session.scalars(
+            select(LedgerEntryModel)
+            .where(LedgerEntryModel.portfolio_id == portfolio.id)
+            .order_by(LedgerEntryModel.created_at, LedgerEntryModel.id)
+        ).all()
+        initial_entries = [
+            entry for entry in entries if entry.entry_type == "INITIAL_DEPOSIT"
+        ]
+        if len(initial_entries) != 1 or initial_entries[0].amount != portfolio.initial_balance:
+            raise PortfolioLedgerInvariantError(
+                "El asiento inicial no coincide con la cartera."
+            )
+
+        running_balance = Decimal("0")
+        for entry in entries:
+            if entry.currency != portfolio.currency:
+                raise PortfolioLedgerInvariantError(
+                    "El libro contiene una moneda incompatible."
+                )
+            if entry.entry_type in {"INITIAL_DEPOSIT", "DEPOSIT"}:
+                valid_sign = entry.amount > 0
+            elif entry.entry_type == "WITHDRAWAL":
+                valid_sign = entry.amount < 0
+            else:
+                valid_sign = False
+            if not valid_sign:
+                raise PortfolioLedgerInvariantError(
+                    "El libro contiene un asiento de tipo o signo inválido."
+                )
+            running_balance += entry.amount
+            if running_balance < 0:
+                raise PortfolioLedgerInvariantError(
+                    "El libro registra saldo negativo."
+                )
+
+        ledger_cash = Decimal(str(
+            session.scalar(
+                select(func.coalesce(func.sum(LedgerEntryModel.amount), 0)).where(
+                    LedgerEntryModel.portfolio_id == portfolio.id
+                )
+            ) or 0
+        ))
+        reserved_cash = self._active_reserved_cash(session, portfolio)
+        if running_balance != ledger_cash or reserved_cash < 0 or reserved_cash > ledger_cash:
+            raise PortfolioLedgerInvariantError(
+                "El saldo contable y las reservas activas no concuerdan."
+            )
+
+    def _active_reserved_cash(
+        self, session: Session, portfolio: PortfolioModel
+    ) -> Decimal:
+        rows = session.execute(
+            select(PaperCashReservationModel, PaperOrderModel, PaperCostPolicyModel, PaperTradingRuleModel)
+            .join(
+                PaperOrderModel,
+                PaperOrderModel.id == PaperCashReservationModel.order_id,
+            )
+            .outerjoin(
+                PaperCostPolicyModel,
+                PaperCostPolicyModel.id == PaperCashReservationModel.cost_policy_id,
+            )
+            .outerjoin(
+                PaperTradingRuleModel,
+                PaperTradingRuleModel.id == PaperCashReservationModel.trading_rule_id,
+            )
+            .where(
+                PaperCashReservationModel.portfolio_id == portfolio.id,
+                PaperCashReservationModel.status == "ACTIVE",
+            )
+        ).all()
+
+        reserved_cash = Decimal("0")
+        for reservation, order, policy, trading_rule in rows:
+            if (
+                reservation.currency != portfolio.currency
+                or order.portfolio_id != portfolio.id
+                or order.side != "LONG"
+                or order.order_type != "LIMIT"
+                or order.status != "AWAITING_PRICE"
+                or policy is None
+                or policy.version != reservation.cost_policy_version
+                or policy.symbol != order.symbol
+                or policy.quote_currency != reservation.currency
+                or policy.status not in {"APPROVED", "RETIRED"}
+                or reservation.notional is None
+                or reservation.fee_allowance is None
+                or reservation.slippage_allowance is None
+                or reservation.amount != reservation.notional + reservation.fee_allowance + reservation.slippage_allowance
+                or trading_rule is None
+                or trading_rule.version != reservation.trading_rule_version
+                or trading_rule.symbol != order.symbol
+                or trading_rule.quote_currency != reservation.currency
+                or trading_rule.status not in {"APPROVED", "RETIRED"}
+                or reservation.tick_size is None
+                or reservation.step_size is None
+                or reservation.min_quantity is None
+                or reservation.max_quantity is None
+                or reservation.min_notional is None
+                or reservation.tick_size != trading_rule.tick_size
+                or reservation.step_size != trading_rule.step_size
+                or reservation.min_quantity != trading_rule.min_quantity
+                or reservation.max_quantity != trading_rule.max_quantity
+                or reservation.min_notional != trading_rule.min_notional
+            ):
+                raise PortfolioReservationInvariantError(
+                    "Existe una reserva activa incompatible con la cartera o su orden; "
+                    "se bloquea el cálculo de efectivo disponible."
+                )
+            reserved_cash += reservation.amount
+        return reserved_cash
+
     def _response_from_session(
         self, session: Session, portfolio: PortfolioModel
     ) -> PortfolioResponse:
@@ -137,7 +275,7 @@ class PortfolioService:
             .where(LedgerEntryModel.portfolio_id == portfolio.id)
             .order_by(LedgerEntryModel.created_at, LedgerEntryModel.id)
         ).all()
-        return self._build_response(portfolio, entries)
+        return self._build_response(session, portfolio, entries)
 
     def get(self) -> PortfolioResponse:
         with self._session_factory() as session:
@@ -145,16 +283,20 @@ class PortfolioService:
                 select(PortfolioModel)
                 .options(selectinload(PortfolioModel.ledger))
                 .where(PortfolioModel.singleton_key == 1)
+                .with_for_update()
             )
             if portfolio is None:
                 raise PortfolioNotFoundError
             entries = sorted(
                 portfolio.ledger, key=lambda item: (item.created_at, item.id)
             )
-            return self._build_response(portfolio, entries)
+            return self._build_response(session, portfolio, entries)
 
     def _build_response(
-        self, portfolio: PortfolioModel, entries: list[LedgerEntryModel]
+        self,
+        session: Session,
+        portfolio: PortfolioModel,
+        entries: list[LedgerEntryModel],
     ) -> PortfolioResponse:
         ledger = tuple(
             LedgerEntry(
@@ -167,22 +309,26 @@ class PortfolioService:
             )
             for entry in entries
         )
-        balance = sum((entry.amount for entry in ledger), Decimal("0"))
+        ledger_balance = sum((entry.amount for entry in ledger), Decimal("0"))
+        reserved_cash = self._active_reserved_cash(session, portfolio)
         return PortfolioResponse(
             id=UUID(portfolio.id),
             currency=portfolio.currency,
             initial_balance=portfolio.initial_balance,
-            available_balance=balance,
+            ledger_balance=ledger_balance,
+            reserved_cash=reserved_cash,
+            available_balance=ledger_balance - reserved_cash,
             ledger=ledger,
             persistence=persistence_backend(),
         )
 
-
     def reconcile(self) -> ReconciliationResponse:
-        """Check ledger invariants without changing portfolio data."""
+        """Check ledger and active-reservation invariants without changing data."""
         with self._session_factory() as session:
             portfolio = session.scalar(
-                select(PortfolioModel).where(PortfolioModel.singleton_key == 1)
+                select(PortfolioModel)
+                .where(PortfolioModel.singleton_key == 1)
+                .with_for_update()
             )
             if portfolio is None:
                 raise PortfolioNotFoundError
@@ -193,44 +339,150 @@ class PortfolioService:
             ).all()
 
             issues: list[ReconciliationIssue] = []
-            initial_entries = [entry for entry in entries if entry.entry_type == "INITIAL_DEPOSIT"]
+            initial_entries = [
+                entry for entry in entries if entry.entry_type == "INITIAL_DEPOSIT"
+            ]
             if len(initial_entries) != 1:
-                issues.append(ReconciliationIssue(
-                    code="INITIAL_DEPOSIT_COUNT",
-                    description="Debe existir exactamente un asiento de capital inicial.",
-                ))
+                issues.append(
+                    ReconciliationIssue(
+                        code="INITIAL_DEPOSIT_COUNT",
+                        description="Debe existir exactamente un asiento de capital inicial.",
+                    )
+                )
             elif initial_entries[0].amount != portfolio.initial_balance:
-                issues.append(ReconciliationIssue(
-                    code="INITIAL_BALANCE_MISMATCH",
-                    description="El asiento inicial no coincide con el capital inicial configurado.",
-                ))
+                issues.append(
+                    ReconciliationIssue(
+                        code="INITIAL_BALANCE_MISMATCH",
+                        description="El asiento inicial no coincide con el capital inicial configurado.",
+                    )
+                )
 
             running_balance = Decimal("0")
             for entry in entries:
                 if entry.currency != portfolio.currency:
-                    issues.append(ReconciliationIssue(
-                        code="CURRENCY_MISMATCH",
-                        description=f"El movimiento {entry.id} tiene una moneda distinta a la cartera.",
-                    ))
-                if entry.entry_type == "INITIAL_DEPOSIT":
-                    valid_sign = entry.amount > 0
-                elif entry.entry_type == "DEPOSIT":
+                    issues.append(
+                        ReconciliationIssue(
+                            code="CURRENCY_MISMATCH",
+                            description=f"El movimiento {entry.id} tiene una moneda distinta a la cartera.",
+                        )
+                    )
+                if entry.entry_type in {"INITIAL_DEPOSIT", "DEPOSIT"}:
                     valid_sign = entry.amount > 0
                 elif entry.entry_type == "WITHDRAWAL":
                     valid_sign = entry.amount < 0
                 else:
                     valid_sign = False
                 if not valid_sign:
-                    issues.append(ReconciliationIssue(
-                        code="INVALID_ENTRY",
-                        description=f"El movimiento {entry.id} tiene tipo o signo inválido.",
-                    ))
+                    issues.append(
+                        ReconciliationIssue(
+                            code="INVALID_ENTRY",
+                            description=f"El movimiento {entry.id} tiene tipo o signo inválido.",
+                        )
+                    )
                 running_balance += entry.amount
                 if running_balance < 0:
-                    issues.append(ReconciliationIssue(
-                        code="NEGATIVE_RUNNING_BALANCE",
-                        description=f"El libro registra saldo negativo tras el movimiento {entry.id}.",
-                    ))
+                    issues.append(
+                        ReconciliationIssue(
+                            code="NEGATIVE_RUNNING_BALANCE",
+                            description=f"El libro registra saldo negativo tras el movimiento {entry.id}.",
+                        )
+                    )
+
+            reservation_rows = session.execute(
+                select(
+                    PaperCashReservationModel,
+                    PaperOrderModel,
+                    PaperCostPolicyModel,
+                    PaperTradingRuleModel,
+                )
+                .join(
+                    PaperOrderModel,
+                    PaperOrderModel.id == PaperCashReservationModel.order_id,
+                )
+                .outerjoin(
+                    PaperCostPolicyModel,
+                    PaperCostPolicyModel.id == PaperCashReservationModel.cost_policy_id,
+                )
+                .outerjoin(
+                    PaperTradingRuleModel,
+                    PaperTradingRuleModel.id == PaperCashReservationModel.trading_rule_id,
+                )
+                .where(
+                    PaperCashReservationModel.portfolio_id == portfolio.id,
+                    PaperCashReservationModel.status == "ACTIVE",
+                )
+            ).all()
+            active_reserved_cash = Decimal("0")
+            for reservation, order, policy, trading_rule in reservation_rows:
+                active_reserved_cash += reservation.amount
+                if reservation.currency != portfolio.currency:
+                    issues.append(
+                        ReconciliationIssue(
+                            code="RESERVATION_CURRENCY_MISMATCH",
+                            description=f"La reserva {reservation.id} usa una moneda distinta a la cartera.",
+                        )
+                    )
+                if (
+                    order.portfolio_id != portfolio.id
+                    or order.side != "LONG"
+                    or order.order_type != "LIMIT"
+                    or order.status != "AWAITING_PRICE"
+                ):
+                    issues.append(
+                        ReconciliationIssue(
+                            code="INVALID_ACTIVE_RESERVATION",
+                            description=f"La reserva {reservation.id} no corresponde a una orden LIMIT LONG pendiente de la cartera.",
+                        )
+                    )
+                if (
+                    policy is None
+                    or policy.version != reservation.cost_policy_version
+                    or policy.symbol != order.symbol
+                    or policy.quote_currency != reservation.currency
+                    or policy.status not in {"APPROVED", "RETIRED"}
+                    or reservation.notional is None
+                    or reservation.fee_allowance is None
+                    or reservation.slippage_allowance is None
+                    or reservation.amount != reservation.notional + reservation.fee_allowance + reservation.slippage_allowance
+                ):
+                    issues.append(
+                        ReconciliationIssue(
+                            code="RESERVATION_POLICY_MISMATCH",
+                            description=f"La reserva {reservation.id} no conserva una referencia coherente a su política de costes.",
+                        )
+                    )
+                if (
+                    trading_rule is None
+                    or trading_rule.version != reservation.trading_rule_version
+                    or trading_rule.symbol != order.symbol
+                    or trading_rule.quote_currency != reservation.currency
+                    or trading_rule.status not in {"APPROVED", "RETIRED"}
+                    or reservation.tick_size is None
+                    or reservation.step_size is None
+                    or reservation.min_quantity is None
+                    or reservation.max_quantity is None
+                    or reservation.min_notional is None
+                    or reservation.tick_size != trading_rule.tick_size
+                    or reservation.step_size != trading_rule.step_size
+                    or reservation.min_quantity != trading_rule.min_quantity
+                    or reservation.max_quantity != trading_rule.max_quantity
+                    or reservation.min_notional != trading_rule.min_notional
+                ):
+                    issues.append(
+                        ReconciliationIssue(
+                            code="RESERVATION_MARKET_RULE_MISMATCH",
+                            description=f"La reserva {reservation.id} no conserva una referencia coherente a su regla de mercado.",
+                        )
+                    )
+
+            available_cash = running_balance - active_reserved_cash
+            if active_reserved_cash > running_balance:
+                issues.append(
+                    ReconciliationIssue(
+                        code="RESERVATIONS_EXCEED_LEDGER_CASH",
+                        description="Las reservas activas superan el efectivo contable disponible.",
+                    )
+                )
 
             return ReconciliationResponse(
                 status="INCONSISTENT" if issues else "CONSISTENT",
@@ -239,6 +491,8 @@ class PortfolioService:
                 ledger_entries=len(entries),
                 initial_balance=portfolio.initial_balance,
                 calculated_balance=running_balance,
+                active_reserved_cash=active_reserved_cash,
+                available_cash=available_cash,
                 issues=tuple(issues),
             )
 
@@ -249,6 +503,8 @@ class PortfolioService:
 
         Base.metadata.create_all(bind=engine)
         with self._session_factory.begin() as session:
+            session.query(PaperOrderEvaluationModel).delete()
+            session.query(PaperCashReservationModel).delete()
             session.query(PaperOrderEventModel).delete()
             session.query(PaperOrderModel).delete()
             session.query(PositionAuditModel).delete()
