@@ -47,15 +47,19 @@ import sqlite3
 import sys
 from pathlib import Path
 
+from trading_engine.trusted_keys import SQLiteTrustedKeyStore
+from trading_engine.replay_protection import SQLiteReplayProtectionStore
+
 destination = Path(sys.argv[1])
 destination.mkdir(mode=0o700, parents=True, exist_ok=False)
 sources = {
     "trusted-source-keys.sqlite3": Path("/var/lib/trading/trusted-source-keys.sqlite3"),
     "authenticated-replay.sqlite3": Path("/var/lib/trading/authenticated-replay.sqlite3"),
 }
+# Initialize empty registries through their real store constructors on a fresh deployment.
+SQLiteTrustedKeyStore(sources["trusted-source-keys.sqlite3"])
+SQLiteReplayProtectionStore(sources["authenticated-replay.sqlite3"])
 for filename, source_path in sources.items():
-    if not source_path.is_file():
-        raise SystemExit(f"Falta el almacén SQLite requerido: {source_path}")
     target_path = destination / filename
     with sqlite3.connect(source_path) as source, sqlite3.connect(target_path) as target:
         source.backup(target)
