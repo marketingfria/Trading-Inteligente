@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 
 from trading_engine.source_manifest import (
     SourceDatasetManifest,
-    canonical_manifest_bytes,
     verify_source_dataset_manifest,
 )
 
