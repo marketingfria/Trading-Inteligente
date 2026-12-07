@@ -140,3 +140,30 @@ def test_concurrent_same_quote_evaluation_is_idempotent_on_postgresql(postgres_o
             select(func.count()).select_from(PaperOrderEvaluationModel)
             .where(PaperOrderEvaluationModel.order_id == str(order_id))
         ) == 1
+
+def test_order_event_without_evaluation_prevents_order_deletion_on_postgresql(
+    postgres_order_context,
+):
+    order_id, _, _, _ = postgres_order_context
+
+    with SessionLocal() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperOrderEvaluationModel)
+            .where(PaperOrderEvaluationModel.order_id == str(order_id))
+        ) == 0
+        event_count = session.scalar(
+            select(func.count()).select_from(PaperOrderEventModel)
+            .where(PaperOrderEventModel.order_id == str(order_id))
+        )
+        assert event_count >= 1
+
+    with pytest.raises(IntegrityError):
+        with SessionLocal.begin() as session:
+            session.delete(session.get(PaperOrderModel, str(order_id)))
+
+    with SessionLocal() as session:
+        assert session.get(PaperOrderModel, str(order_id)) is not None
+        assert session.scalar(
+            select(func.count()).select_from(PaperOrderEventModel)
+            .where(PaperOrderEventModel.order_id == str(order_id))
+        ) == event_count
