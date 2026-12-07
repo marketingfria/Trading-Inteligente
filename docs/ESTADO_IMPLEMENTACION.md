@@ -679,3 +679,18 @@ El selector no aprueba reglas, no evalúa órdenes, no crea fills ni se conecta 
 - CI [run #47731644729](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47731644729), commit `83b091a116e641f0d172db79abbc91e579328737`: **SUCCESS**, migraciones SQLite/PostgreSQL 16 y **518 pruebas aprobadas**, 1 warning. Incluye revalidación defensiva de barras antes de persistir.
 
 **Límites:** no existe endpoint HTTP de ingestión, no se activa descarga automática, no se conecta aún el dataset persistido al backtester y no se habilita trading real. La firma acredita al servicio interno configurado, no a Binance ni a la veracidad económica de los datos.
+
+
+## Actualización — backtest autenticado desde datasets persistidos (7 de diciembre de 2026)
+
+**Entrega 18C.**
+
+- Se amplió AuthenticatedBacktestService con run_persisted(), un flujo interno que recibe una sesión y un ingestion_id, no un dataset arbitrario ni un mapa de claves aportado por el cliente.
+- El servicio recupera el dataset mediante HistoricalDatasetRecoveryService, carga las claves públicas activas del almacén confiable y vuelve a verificar el manifiesto y la evidencia original.
+- Solo acepta la procedencia configurada para Binance Spot REST (SPOT, BINANCE_SPOT_REST, /api/v3/klines). Rechaza datasets con huecos porque el runner causal actual no ejecuta a través de discontinuidades.
+- Construye el plan walk-forward autenticado desde el almacén de claves; el runner vuelve a cargar la confianza y verifica la firma y el payload inmediatamente antes de reclamar el recibo anti-replay.
+- El recibo persistente consume manifest_id e ingestion_id antes de ajustar estrategias. Una repetición se bloquea; si un backtest falla después del claim, se necesita una nueva ingestión firmada.
+- Se añadió una prueba de integración que recorre descarga simulada → firma → persistencia → recuperación → plan autenticado → backtest sin señales → rechazo de replay. No utiliza Binance real, claves privadas del exchange ni endpoints HTTP.
+- CI [run #47731991758](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47731991758), commit 572935326a45aad5eaaf61d0a68d44f512864775: SUCCESS, migraciones SQLite/PostgreSQL 16 y 519 pruebas aprobadas, 1 warning.
+
+**Límites:** esta es una ruta interna de investigación/backtesting autenticado, no una activación de estrategias ni un endpoint público. No se crean órdenes reales, no se conecta a claves privadas de Binance y no se habilita trading real. El claim anti-replay se consume antes del backtest; un fallo posterior requiere una nueva ingestión.
