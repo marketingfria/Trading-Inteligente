@@ -16,7 +16,7 @@ command -v sha256sum >/dev/null 2>&1 || {
   exit 2
 }
 
-backup_root="${BACKUP_DIR:-./backups}"
+backup_root="${BACKUP_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/trading-inteligente/backups}"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 destination="${backup_root%/}/$timestamp"
 mkdir -p "$backup_root"
