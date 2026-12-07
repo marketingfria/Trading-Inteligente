@@ -8,12 +8,19 @@ from sqlalchemy.exc import IntegrityError
 
 from app.db.base import Base
 from app.db.models import PaperCostPolicyModel
-from app.db.session import SessionLocal, engine
+from app.db.session import create_database_runtime
 
 
-@pytest.fixture(autouse=True)
-def create_policy_table():
-    Base.metadata.create_all(bind=engine)
+@pytest.fixture
+def isolated_database(tmp_path):
+    runtime = create_database_runtime(
+        f"sqlite:///{tmp_path / 'paper-cost-policies.sqlite3'}"
+    )
+    Base.metadata.create_all(bind=runtime.engine)
+    try:
+        yield runtime
+    finally:
+        runtime.dispose()
 
 
 def _policy(**overrides):
@@ -32,9 +39,9 @@ def _policy(**overrides):
     return PaperCostPolicyModel(**values)
 
 
-def test_cost_policy_is_versioned_and_draft_by_default():
+def test_cost_policy_is_versioned_and_draft_by_default(isolated_database):
     policy = _policy(status="DRAFT")
-    with SessionLocal.begin() as session:
+    with isolated_database.session_factory.begin() as session:
         session.add(policy)
         session.flush()
         saved = session.scalar(
@@ -59,18 +66,18 @@ def test_cost_policy_is_versioned_and_draft_by_default():
         {"status": "DRAFT", "approved_at": datetime.now(timezone.utc)},
     ],
 )
-def test_cost_policy_rejects_invalid_values(overrides):
+def test_cost_policy_rejects_invalid_values(overrides, isolated_database):
     with pytest.raises(IntegrityError):
-        with SessionLocal.begin() as session:
+        with isolated_database.session_factory.begin() as session:
             session.add(_policy(**overrides))
             session.flush()
 
 
-def test_cost_policy_rejects_duplicate_symbol_version():
+def test_cost_policy_rejects_duplicate_symbol_version(isolated_database):
     symbol = f"DUPE{uuid4().hex[:8].upper()}USDT"
-    with SessionLocal.begin() as session:
+    with isolated_database.session_factory.begin() as session:
         session.add(_policy(symbol=symbol, version=1))
     with pytest.raises(IntegrityError):
-        with SessionLocal.begin() as session:
+        with isolated_database.session_factory.begin() as session:
             session.add(_policy(symbol=symbol, version=1))
             session.flush()
