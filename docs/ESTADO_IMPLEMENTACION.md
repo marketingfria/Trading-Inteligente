@@ -676,7 +676,6 @@ El selector no aprueba reglas, no evalúa órdenes, no crea fills ni se conecta 
 - Triggers SQLite/PostgreSQL bloquean UPDATE y DELETE de manifiestos, evidencia y velas históricas.
 - `HistoricalDatasetRecoveryService` reconstruye el manifiesto y las velas, comprueba metadatos relacionales, representación decimal, tamaño y framing del bundle, número de páginas, JSON original, SHA-256 normalizado y bruto, y vuelve a verificar la firma con la clave confiable antes de devolver el dataset.
 - Pruebas nuevas cubren persistencia, idempotencia, rechazo de claves no confiables, evidencia alterada, recuperación exacta y rechazo de velas o bundles corruptos.
-- CI [run #47731644729](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47731644729), commit de persistencia final previo a revalidación defensiva: **SUCCESS**, migraciones SQLite/PostgreSQL 16 y **518 pruebas aprobadas**, 1 warning.
-- CI adicional para la revalidación defensiva de barras antes de persistir: pendiente de confirmación en el SHA actual.
+- CI [run #47731644729](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47731644729), commit `83b091a116e641f0d172db79abbc91e579328737`: **SUCCESS**, migraciones SQLite/PostgreSQL 16 y **518 pruebas aprobadas**, 1 warning. Incluye revalidación defensiva de barras antes de persistir.
 
 **Límites:** no existe endpoint HTTP de ingestión, no se activa descarga automática, no se conecta aún el dataset persistido al backtester y no se habilita trading real. La firma acredita al servicio interno configurado, no a Binance ni a la veracidad económica de los datos.
