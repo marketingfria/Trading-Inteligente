@@ -62,16 +62,11 @@ def upgrade() -> None:
         sa.Column("interval", sa.String(length=8), nullable=False),
         sa.Column("open_time", sa.DateTime(timezone=True), nullable=False),
         sa.Column("close_time", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("open", sa.Numeric(38, 18), nullable=False),
-        sa.Column("open_text", sa.String(length=64), nullable=False),
-        sa.Column("high", sa.Numeric(38, 18), nullable=False),
-        sa.Column("high_text", sa.String(length=64), nullable=False),
-        sa.Column("low", sa.Numeric(38, 18), nullable=False),
-        sa.Column("low_text", sa.String(length=64), nullable=False),
-        sa.Column("close", sa.Numeric(38, 18), nullable=False),
-        sa.Column("close_text", sa.String(length=64), nullable=False),
-        sa.Column("volume", sa.Numeric(38, 18), nullable=False),
-        sa.Column("volume_text", sa.String(length=64), nullable=False),
+        sa.Column("open", sa.String(length=64), nullable=False),
+        sa.Column("high", sa.String(length=64), nullable=False),
+        sa.Column("low", sa.String(length=64), nullable=False),
+        sa.Column("close", sa.String(length=64), nullable=False),
+        sa.Column("volume", sa.String(length=64), nullable=False),
         sa.Column("source", sa.String(length=40), nullable=False),
         sa.Column("ingested_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(
@@ -84,18 +79,9 @@ def upgrade() -> None:
             name="uq_historical_ohlcv_ingestion_open_time",
         ),
         sa.CheckConstraint(
-            "open > 0 AND high > 0 AND low > 0 AND close > 0",
-            name="ck_historical_ohlcv_prices_positive",
-        ),
-        sa.CheckConstraint("volume >= 0", name="ck_historical_ohlcv_volume_nonnegative"),
-        sa.CheckConstraint("length(open_text) > 0 AND length(high_text) > 0 AND length(low_text) > 0 AND length(close_text) > 0 AND length(volume_text) > 0", name="ck_historical_ohlcv_decimal_text_present"),
-        sa.CheckConstraint(
-            "high >= low AND high >= open AND high >= close",
-            name="ck_historical_ohlcv_high_valid",
-        ),
-        sa.CheckConstraint(
-            "low <= open AND low <= close",
-            name="ck_historical_ohlcv_low_valid",
+            "length(open) > 0 AND length(high) > 0 AND length(low) > 0 "
+            "AND length(close) > 0 AND length(volume) > 0",
+            name="ck_historical_ohlcv_decimal_text_present",
         ),
     )
 
