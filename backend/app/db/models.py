@@ -98,7 +98,7 @@ class PositionAuditModel(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     position_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("paper_positions.id", ondelete="CASCADE"), nullable=False, index=True
+        String(36), ForeignKey("paper_positions.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     action: Mapped[str] = mapped_column(String(16), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
