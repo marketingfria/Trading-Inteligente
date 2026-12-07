@@ -58,6 +58,9 @@ def execution_db():
             idempotency_key="order-create-001",
             created_at=now,
         ))
+        # The models intentionally use explicit foreign keys without ORM
+        # relationships; flush the parent rows before inserting dependent events.
+        session.flush()
         session.add(MarketQuoteModel(
             id=quote_id,
             symbol="BTCUSDT",
@@ -68,6 +71,7 @@ def execution_db():
             source_event_at=now,
             received_at=now,
         ))
+        session.flush()
         session.add(PaperExecutionEventModel(
             id=event_id,
             order_id=order_id,
@@ -178,6 +182,7 @@ def test_fill_cannot_reference_an_event_from_another_order(execution_db):
             idempotency_key="order-create-002",
             created_at=now,
         ))
+        session.flush()
         session.add(PaperExecutionEventModel(
             id=other_event_id,
             order_id=other_order_id,
