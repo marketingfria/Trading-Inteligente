@@ -11,6 +11,10 @@ from app.db.base import Base
 from app.db.models import HistoricalDatasetModel, HistoricalOHLCVBarModel
 from app.services.binance_historical_ingestion import BinanceHistoricalIngestionService
 from app.services.binance_historical_klines import BinanceHistoricalKlineClient
+from app.services.historical_dataset_recovery import (
+    HistoricalDatasetRecoveryError,
+    HistoricalDatasetRecoveryService,
+)
 from app.services.historical_dataset_persistence import (
     HistoricalDatasetPersistenceError,
     HistoricalDatasetPersistenceService,
@@ -149,6 +153,67 @@ def test_rejects_untrusted_signing_key_before_database_write():
         assert session.scalar(
             select(func.count()).select_from(HistoricalDatasetModel)
         ) == 0
+    finally:
+        session.close()
+        engine.dispose()
+
+
+
+def test_recovery_reconstructs_exact_decimal_lexemes_and_reverifies_signature():
+    ingestion, private_key = _signed_ingestion()
+    engine, session = _session()
+    try:
+        trusted = {"persistence-test-key": private_key.public_key()}
+        persistence = HistoricalDatasetPersistenceService()
+        persistence.persist(session, ingestion, trusted_public_keys=trusted)
+
+        recovered = HistoricalDatasetRecoveryService().load_verified(
+            session,
+            ingestion.manifest.ingestion_id,
+            trusted_public_keys=trusted,
+        )
+
+        assert recovered.manifest == ingestion.manifest
+        assert recovered.download.dataset.manifest.content_sha256 == ingestion.download.dataset.manifest.content_sha256
+        assert [str(bar.open) for bar in recovered.download.dataset.bars] == [
+            str(bar.open) for bar in ingestion.download.dataset.bars
+        ]
+        stored = session.scalar(
+            select(HistoricalOHLCVBarModel).where(
+                HistoricalOHLCVBarModel.ingestion_id == ingestion.manifest.ingestion_id
+            )
+        )
+        assert stored.open_text == "100.0"
+        assert stored.open == ingestion.download.dataset.bars[0].open
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def test_recovery_rejects_tampered_normalized_bar():
+    ingestion, private_key = _signed_ingestion()
+    engine, session = _session()
+    try:
+        trusted = {"persistence-test-key": private_key.public_key()}
+        HistoricalDatasetPersistenceService().persist(
+            session,
+            ingestion,
+            trusted_public_keys=trusted,
+        )
+        stored = session.scalar(
+            select(HistoricalOHLCVBarModel).where(
+                HistoricalOHLCVBarModel.ingestion_id == ingestion.manifest.ingestion_id
+            )
+        )
+        stored.open_text = "999.0"
+        session.commit()
+
+        with pytest.raises(HistoricalDatasetRecoveryError):
+            HistoricalDatasetRecoveryService().load_verified(
+                session,
+                ingestion.manifest.ingestion_id,
+                trusted_public_keys=trusted,
+            )
     finally:
         session.close()
         engine.dispose()
