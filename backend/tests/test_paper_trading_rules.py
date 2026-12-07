@@ -39,11 +39,9 @@ def isolated_database(tmp_path):
 
 def _draft(service=None, *, session_factory=None, **overrides):
     if service is None:
-        service = (
-            PaperTradingRuleApprovalService(session_factory)
-            if session_factory is not None
-            else: raise ValueError('session_factory is required for isolated rule tests')
-        )
+        if session_factory is None:
+            raise ValueError("session_factory is required for isolated rule tests")
+        service = PaperTradingRuleApprovalService(session_factory)
     values = {
         "symbol": f"TEST{uuid4().hex[:8].upper()}USDT",
         "quote_currency": "USDT",
@@ -111,7 +109,7 @@ def test_rule_draft_rejects_invalid_or_unverifiable_inputs(overrides, isolated_d
 
 
 def test_rule_approval_fails_closed_when_validation_is_pending(isolated_database):
-    service = PaperTradingRuleApprovalService()
+    service = PaperTradingRuleApprovalService(isolated_database.session_factory)
     draft = _draft(service, validation_status="PENDING")
     with pytest.raises(TradingRuleStateError, match="validación pendiente"):
         service.approve(
@@ -120,7 +118,7 @@ def test_rule_approval_fails_closed_when_validation_is_pending(isolated_database
 
 
 def test_rule_approval_retires_previous_version_without_rewriting_filters(isolated_database):
-    service = PaperTradingRuleApprovalService()
+    service = PaperTradingRuleApprovalService(isolated_database.session_factory)
     symbol = f"APPROVE{uuid4().hex[:8].upper()}USDT"
     first = _draft(service, symbol=symbol)
     approved_first = service.approve(
@@ -148,7 +146,7 @@ def test_rule_approval_retires_previous_version_without_rewriting_filters(isolat
 
 def test_database_rejects_duplicate_approved_market_rule(isolated_database):
     symbol = f"UNIQUE{uuid4().hex[:8].upper()}USDT"
-    service = PaperTradingRuleApprovalService()
+    service = PaperTradingRuleApprovalService(isolated_database.session_factory)
     first = _draft(service, symbol=symbol)
     second = _draft(service, symbol=symbol)
     service.approve(first.id, approved_by="operator", approval_reason="Test approval")
@@ -171,7 +169,7 @@ def test_validator_accepts_exact_decimal_boundaries(isolated_database):
         max_quantity=Decimal("1.000"),
         min_notional=Decimal("10"),
     )
-    approved = PaperTradingRuleApprovalService().approve(
+    approved = PaperTradingRuleApprovalService(isolated_database.session_factory).approve(
         rule.id, approved_by="operator", approval_reason="Fixture only"
     )
     order = _order(approved.symbol, quantity=Decimal("0.100"), price=Decimal("100.00"))
@@ -201,7 +199,7 @@ def test_validator_rejects_market_filter_violations(quantity, price, error, isol
             Decimal("20") if error is TradingRuleMinimumNotionalError else Decimal("5")
         ),
     )
-    approved = PaperTradingRuleApprovalService().approve(
+    approved = PaperTradingRuleApprovalService(isolated_database.session_factory).approve(
         rule.id, approved_by="operator", approval_reason="Fixture only"
     )
     order = _order(approved.symbol, quantity=quantity, price=price)
@@ -213,7 +211,7 @@ def test_validator_rejects_market_filter_violations(quantity, price, error, isol
 
 
 def test_percent_price_rule_forces_pending_even_when_caller_requests_validated(isolated_database):
-    service = PaperTradingRuleApprovalService()
+    service = PaperTradingRuleApprovalService(isolated_database.session_factory)
     draft = _draft(
         service,
         symbol=f"PCTPENDING{uuid4().hex[:8].upper()}USDT",
@@ -231,7 +229,7 @@ def test_percent_price_rule_forces_pending_even_when_caller_requests_validated(i
 
 
 def test_percent_price_rule_cannot_be_approved_before_dynamic_evaluation_is_ready(isolated_database):
-    service = PaperTradingRuleApprovalService()
+    service = PaperTradingRuleApprovalService(isolated_database.session_factory)
     draft = _draft(
         service,
         symbol=f"PCTBLOCK{uuid4().hex[:8].upper()}USDT",
@@ -278,14 +276,14 @@ def test_concurrent_rule_approvals_leave_exactly_one_approved_rule(isolated_data
     )
 
     symbol = f"RACE{uuid4().hex[:8].upper()}USDT"
-    service = PaperTradingRuleApprovalService()
+    service = PaperTradingRuleApprovalService(isolated_database.session_factory)
     first = _draft(service, symbol=symbol)
     second = _draft(service, symbol=symbol)
     barrier = Barrier(2)
 
     def approve(rule_id, reason):
         barrier.wait(timeout=10)
-        return PaperTradingRuleApprovalService().approve(
+        return PaperTradingRuleApprovalService(isolated_database.session_factory).approve(
             rule_id,
             approved_by="concurrency-test",
             approval_reason=reason,
