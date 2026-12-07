@@ -517,3 +517,69 @@ class HistoricalOHLCVBarModel(Base):
     volume: Mapped[str] = mapped_column(String(64), nullable=False)
     source: Mapped[str] = mapped_column(String(40), nullable=False)
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+class PaperExecutionEventModel(Base):
+    """Append-only state-transition and execution audit event for a paper order."""
+
+    __tablename__ = "paper_execution_events"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_paper_execution_events_idempotency_key"),
+        CheckConstraint(
+            "event_type IN ('VALIDATION_PASSED', 'VALIDATION_REJECTED', 'ORDER_OPENED', "
+            "'PARTIALLY_FILLED', 'FILLED', 'CANCELLED', 'EXPIRED', 'EXECUTION_BLOCKED')",
+            name="ck_paper_execution_events_type",
+        ),
+        Index("ix_paper_execution_events_order_created", "order_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    order_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("paper_orders.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    from_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    to_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class PaperFillModel(Base):
+    """Immutable simulated fill; no live exchange order or real-money settlement."""
+
+    __tablename__ = "paper_fills"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_paper_fills_idempotency_key"),
+        UniqueConstraint("order_id", "fill_sequence", name="uq_paper_fills_order_sequence"),
+        CheckConstraint("fill_sequence > 0", name="ck_paper_fills_sequence_positive"),
+        CheckConstraint("quantity > 0", name="ck_paper_fills_quantity_positive"),
+        CheckConstraint("price > 0", name="ck_paper_fills_price_positive"),
+        CheckConstraint("quote_quantity > 0", name="ck_paper_fills_quote_quantity_positive"),
+        CheckConstraint("fee_amount >= 0", name="ck_paper_fills_fee_nonnegative"),
+        Index("ix_paper_fills_order_executed", "order_id", "executed_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    order_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("paper_orders.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    execution_event_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("paper_execution_events.id", ondelete="RESTRICT"), nullable=False
+    )
+    source_quote_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("market_quotes.id", ondelete="RESTRICT"), nullable=True
+    )
+    fill_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    price: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    quote_quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    fee_amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    fee_currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    executed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+
