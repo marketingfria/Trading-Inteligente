@@ -6,7 +6,6 @@ filesystem path or public HTTP endpoint is involved.
 """
 from __future__ import annotations
 
-from contextlib import nullcontext
 from datetime import datetime, timezone
 from hashlib import sha256
 import uuid
