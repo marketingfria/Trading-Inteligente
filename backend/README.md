@@ -31,6 +31,30 @@ Si no se define `DATABASE_URL`, el backend usa SQLite local según su configurac
 
 Documentación interactiva: `/docs` cuando la API está en ejecución.
 
+## Autenticación de la API
+
+La API usa un único token de operador para esta fase inicial. Configúralo en el
+entorno del proceso; no lo guardes en Git, en el APK, en archivos compartidos ni
+en logs:
+
+```bash
+export API_OPERATOR_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+uvicorn app.main:app --app-dir backend
+```
+
+Todas las rutas bajo `/api/` requieren
+`Authorization: Bearer <token>`. La ruta `/health` permanece pública para
+comprobaciones básicas de disponibilidad. Si el token no está configurado, las
+rutas API responden `503` y no procesan solicitudes; si falta o no coincide,
+responden `401`. El token debe tener al menos 32 caracteres. La comparación
+se realiza con una función de tiempo constante.
+
+En despliegues, configura el secreto directamente en el gestor de secretos o
+en las variables protegidas del entorno y sirve la API únicamente mediante
+HTTPS/TLS. No incluyas el token en URLs, parámetros, cuerpos de petición,
+capturas ni mensajes de diagnóstico. Esta autenticación es un control de
+operador único, no un sistema multiusuario ni una sustitución de TLS.
+
 ## Superficie HTTP
 
 Rutas de salud y estado:
