@@ -965,7 +965,7 @@ def test_cancel_releases_reservation_even_when_portfolio_ledger_is_corrupt(
     )
 
     with reservation_context.session_factory.begin() as session:
-        portfolio = session.get(PortfolioModel, reservation_context[0])
+        portfolio = session.get(PortfolioModel, reservation_context.portfolio_id)
         portfolio.initial_balance = Decimal("1200")
 
     response = PaperOrderService(reservation_context.session_factory).cancel(
