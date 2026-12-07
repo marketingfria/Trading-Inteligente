@@ -45,6 +45,8 @@ def execution_db():
             initial_balance=Decimal("1000"),
             created_at=now,
         ))
+        # Persist the portfolio before its dependent paper order (no ORM relationship).
+        session.flush()
         session.add(PaperOrderModel(
             id=order_id,
             portfolio_id=portfolio_id,
