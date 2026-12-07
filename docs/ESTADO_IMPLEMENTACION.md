@@ -1,13 +1,13 @@
 # Estado de implementación — Trading Inteligente
 
-**Actualizado:** 6 de diciembre de 2026  
+**Actualizado:** 7 de diciembre de 2026  
 **Rama:** feature/market-data-health-monitoring (PR #1; pendiente de integración en main)  
 **Plataforma objetivo inicial:** Android + backend Python  
 **Modo permitido en esta fase:** PAPER (simulación), sin dinero real.
 
 ## Resumen ejecutivo
 
-El repositorio contiene una base inicial de backend y motor Python. La API ofrece estado del sistema, cartera virtual persistente, depósitos/retiros virtuales, conciliación contable, cálculo informativo de riesgo y estado de un feed Binance Spot opcional de solo lectura. El adaptador está conectado al ciclo de vida de FastAPI, pero no se ha verificado conectividad real, no consume órdenes y no ejecuta operaciones. No hay bot operativo ni aplicación Android.
+El repositorio contiene una API FastAPI, persistencia SQLAlchemy/Alembic validada en CI con SQLite y PostgreSQL 16, servicios de cartera/riesgo/reservas PAPER y un motor Python que permanece detenido. Las entregas 18A–18C incorporan descarga histórica OHLCV Binance Spot de solo lectura, firma Ed25519, persistencia/recuperación verificable y backtesting walk-forward autenticado desde datos persistidos. Estas capacidades son internas y no exponen endpoints de ingestión/backtest ni activan un bot autónomo. El feed en vivo sigue desactivado por defecto; no se ha verificado conectividad real con Binance, no hay matching/fills ni órdenes reales. No existe todavía una aplicación Android ni un despliegue permanente.
 
 ## Componentes y estado real
 
@@ -694,3 +694,17 @@ El selector no aprueba reglas, no evalúa órdenes, no crea fills ni se conecta 
 - CI [run #47731991758](https://github.com/marketingfria/Trading-Inteligente/actions/runs/47731991758), commit 572935326a45aad5eaaf61d0a68d44f512864775: SUCCESS, migraciones SQLite/PostgreSQL 16 y 519 pruebas aprobadas, 1 warning.
 
 **Límites:** esta es una ruta interna de investigación/backtesting autenticado, no una activación de estrategias ni un endpoint público. No se crean órdenes reales, no se conecta a claves privadas de Binance y no se habilita trading real. El claim anti-replay se consume antes del backtest; un fallo posterior requiere una nueva ingestión.
+
+
+## Estado operativo consolidado — 7 de diciembre de 2026
+
+- **Código revisado:** rama `feature/market-data-health-monitoring`, commit revisado `4acee53e8751e356e3861cac4e7f4a942bd28e33` antes de esta actualización documental.
+- **Entregas de datos:** 18A descarga/firma OHLCV; 18B persistencia atómica y recuperación con verificación; 18C backtest autenticado desde `ingestion_id` persistido y protección anti-replay.
+- **CI del commit revisado:** workflow #579, run `47804964393`, SUCCESS. El job `tests` completó instalación, migración SQLite, migración PostgreSQL 16 y pruebas contra PostgreSQL.
+- **PR #1:** abierta, en borrador y sin fusionar. Esta documentación no autoriza ni realiza el merge.
+- **Despliegue:** todavía no preparado. En la rama revisada no se encontraron `Dockerfile` ni `compose.yaml` en la raíz. No se debe asumir que existe una configuración Docker lista para producción.
+- **Runtime:** PAPER/STOPPED; feed público desactivado por defecto; no se ha probado conectividad real con Binance ni ejecución autónoma continua.
+- **Seguridad:** sin credenciales privadas de Binance, sin endpoints de órdenes, sin matching/fills, sin custodia y sin trading real. La autenticación de operador protege las rutas `/api/`; el secreto debe suministrarse desde un gestor de secretos/entorno protegido y la API debe exponerse únicamente mediante HTTPS/TLS.
+- **Siguiente etapa:** preparar un despliegue reproducible con PostgreSQL persistente, separación API/worker, migraciones explícitas, healthchecks, política de reinicio, almacenamiento persistente de los dos registros SQLite de confianza/anti-replay o su migración planificada, protección de documentación OpenAPI y pruebas de recuperación tras reinicio. Mantener PAPER y no activar el worker de trading hasta validar cada control.
+
+Este consolidado describe el estado comprobado del repositorio y CI; no certifica un entorno de producción ni una disponibilidad 24/7.
