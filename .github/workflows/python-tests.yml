@@ -297,3 +297,72 @@ jobs:
                   assert connection.execute("SELECT value FROM ci_backup_probe").fetchone() == ("backup-check",)
           print("Backup bundle hashes, PostgreSQL dump listing and both SQLite databases validated.")
           PY
+          # Restore the SQLite snapshots into fresh files and verify the actual security-store APIs.
+          python - "$backup_dir" <<'PY'
+          import base64
+          import shutil
+          import sys
+          import tempfile
+          from dataclasses import replace
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          from trading_engine.source_manifest import SourceDatasetManifest, canonical_manifest_bytes
+          from trading_engine.trusted_keys import SQLiteTrustedKeyStore
+          from trading_engine.replay_protection import SQLiteReplayProtectionStore, ReplayProtectionError
+
+          root = Path(sys.argv[1])
+          with tempfile.TemporaryDirectory(prefix="trading-backup-restore-") as temporary:
+              restored = Path(temporary)
+              shutil.copy2(root / "trusted-source-keys.sqlite3", restored / "trusted-source-keys.sqlite3")
+              shutil.copy2(root / "authenticated-replay.sqlite3", restored / "authenticated-replay.sqlite3")
+
+              private_key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+              captured = datetime(2026, 1, 1, tzinfo=timezone.utc)
+              unsigned = SourceDatasetManifest(
+                  manifest_version=1,
+                  manifest_id="ci-runtime-manifest-001",
+                  ingestion_id="ci-runtime-ingestion-001",
+                  source="BINANCE_SPOT_REST",
+                  market="SPOT",
+                  endpoint="/api/v3/klines",
+                  symbol="BTCUSDT",
+                  interval="1m",
+                  requested_start=captured - timedelta(minutes=2),
+                  requested_end=captured - timedelta(minutes=1),
+                  captured_at=captured,
+                  issued_at=captured + timedelta(seconds=1),
+                  bar_count=1,
+                  first_open_time=captured - timedelta(minutes=2),
+                  last_open_time=captured - timedelta(minutes=2),
+                  gaps=(),
+                  normalized_sha256="a" * 64,
+                  raw_payload_sha256=None,
+                  normalizer_version="1",
+                  key_id="ci-runtime-key-001",
+                  signature_b64="pending",
+              )
+              manifest = replace(
+                  unsigned,
+                  signature_b64=base64.b64encode(
+                      private_key.sign(canonical_manifest_bytes(unsigned))
+                  ).decode("ascii"),
+              )
+
+              trusted = SQLiteTrustedKeyStore(restored / "trusted-source-keys.sqlite3")
+              keys = trusted.load_active_public_keys()
+              assert set(keys) == {manifest.key_id}, "Restored trusted key missing"
+              keys[manifest.key_id].verify(
+                  base64.b64decode(manifest.signature_b64), canonical_manifest_bytes(unsigned)
+              )
+
+              replay = SQLiteReplayProtectionStore(restored / "authenticated-replay.sqlite3")
+              try:
+                  replay.claim(manifest, dataset_sha256="b" * 64)
+              except ReplayProtectionError:
+                  pass
+              else:
+                  raise AssertionError("Restored anti-replay registry accepted a duplicate receipt")
+          print("SQLite backup restore passed: restored public key verifies and duplicate replay remains blocked.")
+          PY
