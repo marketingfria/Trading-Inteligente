@@ -5,8 +5,10 @@ variables, persists credentials, logs request details, decrypts, or deletes.
 """
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 from app.services.backup_storage import (
@@ -38,8 +40,23 @@ def create_r2_s3_client(
     Supply credentials from a secret manager/environment at runtime. The
     timeout bounds connection setup and socket inactivity, not total wall time.
     """
-    if not endpoint_url.startswith("https://") or not endpoint_url.endswith(".r2.cloudflarestorage.com"):
-        raise ValueError("El endpoint R2 debe ser HTTPS y pertenecer al dominio oficial.")
+    try:
+        parsed_endpoint = urlsplit(endpoint_url)
+        hostname = parsed_endpoint.hostname or ""
+        valid_endpoint = (
+            parsed_endpoint.scheme == "https"
+            and parsed_endpoint.username is None
+            and parsed_endpoint.password is None
+            and parsed_endpoint.port is None
+            and parsed_endpoint.path in {"", "/"}
+            and not parsed_endpoint.query
+            and not parsed_endpoint.fragment
+            and re.fullmatch(r"[0-9a-f]{32}\\.r2\\.cloudflarestorage\\.com", hostname) is not None
+        )
+    except ValueError:
+        valid_endpoint = False
+    if not valid_endpoint:
+        raise ValueError("El endpoint R2 debe usar el host oficial HTTPS de una cuenta Cloudflare.")
     if not access_key_id or not secret_access_key:
         raise ValueError("Faltan credenciales R2.")
     if timeout_seconds <= 0:
