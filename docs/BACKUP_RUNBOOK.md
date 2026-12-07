@@ -31,7 +31,7 @@ Para inspeccionar que PostgreSQL puede leer el archivo custom-format:
 docker compose exec -T db pg_restore --list < postgres.dump
 ```
 
-Esta inspección no sustituye una restauración completa. La restauración PostgreSQL en una base aislada está cubierta por el smoke test de CI. El workflow principal `Python checks` genera un paquete real con Compose y valida hashes, integridad SQLite y legibilidad del dump PostgreSQL. También incluye una prueba de restauración de ambos SQLite en archivos nuevos: comprueba que la clave pública restaurada verifica la firma y que el registro anti-replay restaurado sigue rechazando el recibo duplicado.
+Esta inspección no sustituye una restauración completa. El workflow principal `Python checks` genera un paquete real mediante `scripts/backup.sh`, valida sus hashes, la integridad SQLite y la legibilidad del dump PostgreSQL, y restaura el `postgres.dump` de ese mismo paquete en una base PostgreSQL aislada. Compara cartera y ledger entre la base de origen y la restaurada. En el mismo job restaura ambas bases SQLite en archivos nuevos: comprueba que la clave pública restaurada verifica la firma y que el registro anti-replay restaurado sigue rechazando el recibo duplicado. Todas las restauraciones de CI se realizan en entornos temporales; no modifican datos de producción.
 
 ## Protección fuera del servidor
 
