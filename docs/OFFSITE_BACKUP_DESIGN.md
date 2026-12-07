@@ -53,6 +53,21 @@ El generador de backups y el uploader deben permanecer desacoplados: un fallo de
 - Salida: código cero solo cuando el objeto remoto está confirmado y su integridad está verificada.
 - No debe: descifrar, modificar el bundle, aceptar rutas arbitrarias de archivos sin validación, borrar backups locales, borrar objetos remotos ni operar sobre bases de datos.
 
+## Estado de implementación del contrato (fase B inicial)
+
+Se añadió `backend/app/services/backup_storage.py` con un contrato neutral respecto al proveedor y sin SDK concreto. Su función `upload_encrypted_backup()`:
+
+- Acepta únicamente archivos regulares no vacíos con extensión `.tar.age`; rechaza enlaces simbólicos y claves de objeto con rutas no permitidas.
+- Calcula SHA-256 local, solicita al adaptador una subida create-only (sin sobrescritura) y exige timeout en las operaciones del adaptador.
+- Reintenta únicamente fallos que el adaptador clasifique explícitamente como transitorios, con un máximo acotado de intentos.
+- Descarga el objeto tras subirlo y compara tamaño y SHA-256; no interpreta ETag como SHA-256.
+- Detecta si el archivo local cambió durante la transferencia.
+- Nunca descifra, modifica ni elimina el archivo local o un objeto remoto.
+
+Se añadieron pruebas unitarias con almacenamiento simulado para éxito, reintentos, límite de intentos, objeto existente, checksum incorrecto, nombres/extensiones no admitidos, archivo vacío y enlaces simbólicos. La ejecución CI del commit que incorpora estas pruebas debe terminar correctamente antes de considerar validada esta fase.
+
+**Límite deliberado:** todavía no existe adaptador de proveedor, cliente de red, CLI ejecutable, credenciales ni transferencia real. El contrato no se conecta al script de backup ni cambia el funcionamiento de producción. La selección del proveedor y la revisión de sus garantías create-only siguen pendientes.
+
 ## Fases de implementación y aceptación
 
 ### Fase A — proveedor y límites de cuenta
