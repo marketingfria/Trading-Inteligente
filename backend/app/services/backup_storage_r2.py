@@ -140,15 +140,21 @@ class CloudflareR2BackupStorageAdapter:
     def download_file(self, object_key: str, destination: Path, *, timeout_seconds: float) -> None:
         self._check_timeout(timeout_seconds)
         target = Path(destination)
+        created_target = False
         try:
             response = self._client.get_object(Bucket=self._bucket, Key=object_key)
             body = response["Body"]
             try:
                 with target.open("xb") as output:
+                    created_target = True
                     shutil.copyfileobj(body, output, length=1024 * 1024)
             finally:
                 body.close()
         except (BackupObjectAlreadyExistsError, BackupStorageTransientError, BackupStorageError):
+            if created_target:
+                target.unlink(missing_ok=True)
             raise
         except Exception as exc:
+            if created_target:
+                target.unlink(missing_ok=True)
             _translate_provider_error(exc)
