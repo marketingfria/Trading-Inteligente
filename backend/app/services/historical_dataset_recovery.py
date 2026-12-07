@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from decimal import Decimal
 from hashlib import sha256
 from typing import Mapping
@@ -18,6 +19,7 @@ from trading_engine.source_manifest import (
 )
 
 from app.db.models import HistoricalDatasetModel, HistoricalOHLCVBarModel
+from app.services.historical_dataset_persistence import _manifest_json
 from app.services.binance_historical_ingestion import (
     SignedHistoricalIngestion,
 )
@@ -103,7 +105,34 @@ def _manifest_from_record(record: HistoricalDatasetModel) -> SourceDatasetManife
     )
     if not all(expected_metadata):
         raise HistoricalDatasetRecoveryError("Los metadatos relacionales no coinciden con el manifiesto firmado.")
+    if data != _manifest_json(manifest):
+        raise HistoricalDatasetRecoveryError("El JSON del manifiesto contiene campos alterados o no reconocidos.")
     return manifest
+
+
+def _validate_raw_bundle(raw_evidence: bytes, expected_pages: int) -> None:
+    if len(raw_evidence) > 32 * 1024 * 1024:
+        raise HistoricalDatasetRecoveryError("La evidencia bruta supera el máximo de 32 MiB.")
+    offset = 0
+    pages = 0
+    while offset < len(raw_evidence):
+        if len(raw_evidence) - offset < 8:
+            raise HistoricalDatasetRecoveryError("El bundle de evidencia tiene un prefijo truncado.")
+        page_size = int.from_bytes(raw_evidence[offset:offset + 8], "big", signed=False)
+        offset += 8
+        if page_size < 1 or page_size > 2 * 1024 * 1024 or offset + page_size > len(raw_evidence):
+            raise HistoricalDatasetRecoveryError("El bundle de evidencia contiene una página truncada o fuera de límite.")
+        page = raw_evidence[offset:offset + page_size]
+        try:
+            parsed = json.loads(page)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise HistoricalDatasetRecoveryError("Una página original del bundle no contiene JSON válido.") from exc
+        if not isinstance(parsed, list):
+            raise HistoricalDatasetRecoveryError("Una página original no es una lista de klines.")
+        pages += 1
+        offset += page_size
+    if pages != expected_pages:
+        raise HistoricalDatasetRecoveryError("page_count no coincide con el bundle de evidencia.")
 
 
 class HistoricalDatasetRecoveryService:
@@ -128,6 +157,7 @@ class HistoricalDatasetRecoveryService:
         raw_evidence = record.raw_evidence
         if not isinstance(raw_evidence, bytes) or len(raw_evidence) != record.raw_evidence_size:
             raise HistoricalDatasetRecoveryError("La evidencia bruta está ausente o su tamaño no coincide.")
+        _validate_raw_bundle(raw_evidence, record.page_count)
         raw_digest = sha256(raw_evidence).hexdigest()
         if raw_digest != record.raw_payload_sha256 or raw_digest != manifest.raw_payload_sha256:
             raise HistoricalDatasetRecoveryError("La evidencia bruta no coincide con la huella SHA-256 firmada.")
