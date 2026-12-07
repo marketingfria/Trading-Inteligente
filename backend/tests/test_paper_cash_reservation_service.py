@@ -5,7 +5,8 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select, func, update
+from sqlalchemy import create_engine, select, func, text, update
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
 from app.db.base import Base
@@ -17,7 +18,7 @@ from app.db.models import (
     PaperTradingRuleModel,
     PortfolioModel,
 )
-from app.db.session import SessionLocal, engine
+from app.db.session import DATABASE_URL, create_database_runtime
 from app.schemas.orders import CancelPaperOrderRequest
 from app.services.paper_cash_estimate_service import (
     CostPolicyNotApprovedError,
@@ -41,84 +42,102 @@ from app.services.paper_order_service import (
     PaperOrderService,
 )
 from app.services.paper_trading_rule_approval_service import PaperTradingRuleApprovalService
-from app.services.portfolio_service import portfolio_service
+from app.services.portfolio_service import PortfolioService
+
+
+class _ReservationContext:
+    def __init__(self, portfolio_id, order_id, symbol, policy_id, rule_id, session_factory):
+        self.portfolio_id = portfolio_id
+        self.order_id = order_id
+        self.symbol = symbol
+        self.policy_id = policy_id
+        self.rule_id = rule_id
+        self.session_factory = session_factory
+
+    def __iter__(self):
+        return iter((self.portfolio_id, self.order_id, self.symbol, self.policy_id, self.rule_id))
 
 
 @pytest.fixture
-def reservation_context():
-    Base.metadata.create_all(bind=engine)
-    portfolio_service.reset_for_tests()
-    portfolio_id = str(uuid4())
-    now = datetime.now(timezone.utc)
-    symbol = f"BTC{uuid4().hex[:8].upper()}USDT"
-    with SessionLocal.begin() as session:
-        portfolio = PortfolioModel(
-            id=portfolio_id,
-            singleton_key=1,
-            currency="USDT",
-            initial_balance=Decimal("1000"),
-            created_at=now,
-        )
-        session.add(portfolio)
-        session.flush()
-        session.add(
-            LedgerEntryModel(
-                id=str(uuid4()),
-                portfolio_id=portfolio_id,
-                entry_type="INITIAL_DEPOSIT",
-                amount=Decimal("1000"),
-                currency="USDT",
-                description="Initial test capital",
-                idempotency_key=f"reservation-test-initial-{uuid4()}",
+def reservation_context(tmp_path):
+    admin_engine = None
+    schema = None
+    if DATABASE_URL.startswith("postgresql"):
+        admin_engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+        schema = f"test_reservation_{uuid4().hex}"
+        with admin_engine.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        database_url = make_url(DATABASE_URL).update_query_dict(
+            {"options": f"-csearch_path={schema},public"}
+        ).render_as_string(hide_password=False)
+    else:
+        database_url = f"sqlite:///{tmp_path / 'paper-cash-reservation-service.sqlite3'}"
+
+    runtime = create_database_runtime(database_url)
+    try:
+        Base.metadata.create_all(bind=runtime.engine)
+        portfolio_id = str(uuid4())
+        now = datetime.now(timezone.utc)
+        symbol = f"BTC{uuid4().hex[:8].upper()}USDT"
+        with runtime.session_factory.begin() as session:
+            portfolio = PortfolioModel(
+                id=portfolio_id, singleton_key=1, currency="USDT",
+                initial_balance=Decimal("1000"), created_at=now,
+            )
+            session.add(portfolio)
+            session.flush()
+            session.add(LedgerEntryModel(
+                id=str(uuid4()), portfolio_id=portfolio_id,
+                entry_type="INITIAL_DEPOSIT", amount=Decimal("1000"),
+                currency="USDT", description="Initial test capital",
+                idempotency_key=f"reservation-test-initial-{uuid4()}", created_at=now,
+            ))
+            order = PaperOrderModel(
+                id=str(uuid4()), portfolio_id=portfolio_id, symbol=symbol,
+                side="LONG", order_type="LIMIT", quantity=Decimal("0.1"),
+                limit_price=Decimal("100"), stop_price=Decimal("95"),
+                status="AWAITING_PRICE", idempotency_key=f"reservation-order-{uuid4()}",
                 created_at=now,
             )
-        )
-        order = PaperOrderModel(
-            id=str(uuid4()),
-            portfolio_id=portfolio_id,
-            symbol=symbol,
-            side="LONG",
-            order_type="LIMIT",
-            quantity=Decimal("0.1"),
-            limit_price=Decimal("100"),
-            stop_price=Decimal("95"),
-            status="AWAITING_PRICE",
-            idempotency_key=f"reservation-order-{uuid4()}",
-            created_at=now,
-        )
-        session.add(order)
-        session.flush()
-        order_id = order.id
+            session.add(order)
+            session.flush()
+            order_id = order.id
 
-    policy_service = PaperCostPolicyApprovalService()
-    draft = policy_service.create_draft(
-        symbol=symbol,
-        quote_currency="USDT",
-        fee_rate=Decimal("0.001"),
-        slippage_buffer_rate=Decimal("0.002"),
-    )
-    approved = policy_service.approve(
-        draft.id,
-        approved_by="reservation-test-operator",
-        approval_reason="Test-only policy to validate reservation accounting.",
-    )
-    rule_service = PaperTradingRuleApprovalService()
-    rule_draft = rule_service.create_draft(
-        symbol=symbol, quote_currency="USDT", provider="TEST_FIXTURE",
-        source_reference="https://example.invalid/market-rule-fixture",
-        captured_at=now, tick_size=Decimal("0.01"), step_size=Decimal("0.001"),
-        min_quantity=Decimal("0.001"), max_quantity=Decimal("100"),
-        min_notional=Decimal("5"), validation_status="VALIDATED",
-    )
-    approved_rule = rule_service.approve(
-        rule_draft.id, approved_by="reservation-test-operator",
-        approval_reason="Synthetic test-only market filters.",
-    )
-    yield portfolio_id, order_id, symbol, approved.id, approved_rule.id
-    portfolio_service.reset_for_tests()
+        policy_service = PaperCostPolicyApprovalService(runtime.session_factory)
+        draft = policy_service.create_draft(
+            symbol=symbol, quote_currency="USDT", fee_rate=Decimal("0.001"),
+            slippage_buffer_rate=Decimal("0.002"),
+        )
+        approved = policy_service.approve(
+            draft.id, approved_by="reservation-test-operator",
+            approval_reason="Test-only policy to validate reservation accounting.",
+        )
+        rule_service = PaperTradingRuleApprovalService(runtime.session_factory)
+        rule_draft = rule_service.create_draft(
+            symbol=symbol, quote_currency="USDT", provider="TEST_FIXTURE",
+            source_reference="https://example.invalid/market-rule-fixture",
+            captured_at=now, tick_size=Decimal("0.01"), step_size=Decimal("0.001"),
+            min_quantity=Decimal("0.001"), max_quantity=Decimal("100"),
+            min_notional=Decimal("5"), validation_status="VALIDATED",
+        )
+        approved_rule = rule_service.approve(
+            rule_draft.id, approved_by="reservation-test-operator",
+            approval_reason="Synthetic test-only market filters.",
+        )
+        yield _ReservationContext(
+            portfolio_id, order_id, symbol, approved.id, approved_rule.id,
+            runtime.session_factory,
+        )
+    finally:
+        runtime.dispose()
+        if admin_engine is not None and schema is not None:
+            with admin_engine.begin() as connection:
+                connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+            admin_engine.dispose()
 
 
 def _add_order(
+    session_factory,
     portfolio_id: str,
     symbol: str,
     *,
@@ -129,7 +148,7 @@ def _add_order(
     status: str = "AWAITING_PRICE",
 ) -> str:
     order_id = str(uuid4())
-    with SessionLocal.begin() as session:
+    with session_factory.begin() as session:
         session.add(
             PaperOrderModel(
                 id=order_id,
@@ -150,7 +169,7 @@ def _add_order(
 
 def test_reserve_uses_approved_policy_and_persists_exact_cost_snapshot(reservation_context):
     _, order_id, _, policy_id, rule_id = reservation_context
-    service = PaperCashReservationService()
+    service = PaperCashReservationService(reservation_context.session_factory, )
     reservation = service.reserve(order_id, idempotency_key="reserve-cash-0001")
 
     assert reservation.status == "ACTIVE"
@@ -168,7 +187,7 @@ def test_reserve_uses_approved_policy_and_persists_exact_cost_snapshot(reservati
     assert reservation.max_quantity == Decimal("100.00000000")
     assert reservation.min_notional == Decimal("5.00000000")
 
-    portfolio = portfolio_service.get()
+    portfolio = PortfolioService(reservation_context.session_factory).get()
     assert portfolio.ledger_balance == Decimal("1000.00000000")
     assert portfolio.reserved_cash == Decimal("10.03000000")
     assert portfolio.available_balance == Decimal("989.97000000")
@@ -176,19 +195,19 @@ def test_reserve_uses_approved_policy_and_persists_exact_cost_snapshot(reservati
 
 def test_reservation_is_idempotent_and_does_not_duplicate_rows(reservation_context):
     _, order_id, _, _, _ = reservation_context
-    service = PaperCashReservationService()
+    service = PaperCashReservationService(reservation_context.session_factory, )
     first = service.reserve(order_id, idempotency_key="reserve-cash-idempotent")
     second = service.reserve(order_id, idempotency_key="reserve-cash-idempotent")
 
     assert first.id == second.id
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         assert session.scalar(select(func.count()).select_from(PaperCashReservationModel)) == 1
 
 
 def test_reservation_rejects_reusing_key_for_another_order(reservation_context):
     portfolio_id, order_id, symbol, _, _ = reservation_context
-    another_order = _add_order(portfolio_id, symbol)
-    service = PaperCashReservationService()
+    another_order = _add_order(reservation_context.session_factory, portfolio_id, symbol)
+    service = PaperCashReservationService(reservation_context.session_factory, )
     service.reserve(order_id, idempotency_key="reserve-shared-key-01")
 
     with pytest.raises(CashReservationIdempotencyConflictError):
@@ -197,7 +216,7 @@ def test_reservation_rejects_reusing_key_for_another_order(reservation_context):
 
 def test_reservation_rejects_second_reservation_for_same_order(reservation_context):
     _, order_id, _, _, _ = reservation_context
-    service = PaperCashReservationService()
+    service = PaperCashReservationService(reservation_context.session_factory, )
     service.reserve(order_id, idempotency_key="reserve-first-key-0001")
 
     with pytest.raises(CashReservationAlreadyExistsError):
@@ -207,10 +226,10 @@ def test_reservation_rejects_second_reservation_for_same_order(reservation_conte
 def test_reservation_fails_closed_without_approved_cost_policy(reservation_context):
     portfolio_id, _, _, _, _ = reservation_context
     symbol_without_policy = f"ETH{uuid4().hex[:8].upper()}USDT"
-    order_id = _add_order(portfolio_id, symbol_without_policy)
+    order_id = _add_order(reservation_context.session_factory, portfolio_id, symbol_without_policy)
 
     with pytest.raises(CostPolicyNotApprovedError):
-        PaperCashReservationService().reserve(
+        PaperCashReservationService(reservation_context.session_factory, ).reserve(
             order_id, idempotency_key="reserve-no-policy-0001"
         )
 
@@ -236,10 +255,10 @@ def test_reservation_rejects_unsupported_or_cancelled_order(
     reservation_context, order_values, expected_error
 ):
     portfolio_id, _, symbol, _, _ = reservation_context
-    order_id = _add_order(portfolio_id, symbol, **order_values)
+    order_id = _add_order(reservation_context.session_factory, portfolio_id, symbol, **order_values)
 
     with pytest.raises(expected_error):
-        PaperCashReservationService().reserve(
+        PaperCashReservationService(reservation_context.session_factory, ).reserve(
             order_id, idempotency_key=f"reserve-invalid-{uuid4().hex[:12]}"
         )
 
@@ -247,8 +266,8 @@ def test_reservation_rejects_unsupported_or_cancelled_order(
 def test_reservation_fails_closed_without_approved_market_rule(reservation_context):
     portfolio_id, _, _, _, _ = reservation_context
     symbol = f"NORULE{uuid4().hex[:8].upper()}USDT"
-    order_id = _add_order(portfolio_id, symbol)
-    policy_service = PaperCostPolicyApprovalService()
+    order_id = _add_order(reservation_context.session_factory, portfolio_id, symbol)
+    policy_service = PaperCostPolicyApprovalService(reservation_context.session_factory)
     policy_draft = policy_service.create_draft(
         symbol=symbol, quote_currency="USDT",
         fee_rate=Decimal("0"), slippage_buffer_rate=Decimal("0"),
@@ -257,8 +276,8 @@ def test_reservation_fails_closed_without_approved_market_rule(reservation_conte
         policy_draft.id, approved_by="test-operator", approval_reason="Cost fixture only"
     )
     with pytest.raises(CashReservationTradingRuleNotApprovedError):
-        PaperCashReservationService().reserve(order_id, idempotency_key="reserve-no-market-rule")
-    with SessionLocal() as session:
+        PaperCashReservationService(reservation_context.session_factory, ).reserve(order_id, idempotency_key="reserve-no-market-rule")
+    with reservation_context.session_factory() as session:
         assert session.scalar(
             select(func.count()).select_from(PaperCashReservationModel).where(
                 PaperCashReservationModel.order_id == order_id
@@ -280,12 +299,12 @@ def test_reservation_rejects_market_rule_violations_without_creating_hold(
     reservation_context, quantity, price
 ):
     portfolio_id, _, symbol, _, _ = reservation_context
-    order_id = _add_order(portfolio_id, symbol, quantity=quantity, limit_price=price)
+    order_id = _add_order(reservation_context.session_factory, portfolio_id, symbol, quantity=quantity, limit_price=price)
     with pytest.raises(CashReservationTradingRuleValidationError):
-        PaperCashReservationService().reserve(
+        PaperCashReservationService(reservation_context.session_factory, ).reserve(
             order_id, idempotency_key=f"reserve-invalid-market-{uuid4().hex[:8]}"
         )
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         assert session.scalar(
             select(func.count()).select_from(PaperCashReservationModel).where(
                 PaperCashReservationModel.order_id == order_id
@@ -295,14 +314,14 @@ def test_reservation_rejects_market_rule_violations_without_creating_hold(
 
 def test_reservation_rejects_stale_approved_market_rule(reservation_context):
     _, order_id, _, _, _ = reservation_context
-    service = PaperCashReservationService(max_rule_age=timedelta(microseconds=1))
+    service = PaperCashReservationService(reservation_context.session_factory, max_rule_age=timedelta(microseconds=1))
     with pytest.raises(CashReservationTradingRuleStaleError):
         service.reserve(order_id, idempotency_key="reserve-stale-market-rule")
 
 
 def test_reservation_rejects_insufficient_available_cash(reservation_context):
     portfolio_id, _, symbol, _, _ = reservation_context
-    expensive_order = _add_order(
+    expensive_order = _add_order(reservation_context.session_factory, 
         portfolio_id,
         symbol,
         quantity=Decimal("20"),
@@ -310,24 +329,24 @@ def test_reservation_rejects_insufficient_available_cash(reservation_context):
     )
 
     with pytest.raises(CashReservationInsufficientCashError):
-        PaperCashReservationService().reserve(
+        PaperCashReservationService(reservation_context.session_factory, ).reserve(
             expensive_order, idempotency_key="reserve-too-expensive-01"
         )
 
 
 def test_cancel_releases_reservation_and_audits_in_same_transaction(reservation_context):
     _, order_id, _, _, _ = reservation_context
-    reservation = PaperCashReservationService().reserve(
+    reservation = PaperCashReservationService(reservation_context.session_factory, ).reserve(
         order_id, idempotency_key="reserve-before-cancel-01"
     )
 
-    response = PaperOrderService().cancel(
+    response = PaperOrderService(reservation_context.session_factory).cancel(
         order_id,
         CancelPaperOrderRequest(idempotency_key="cancel-reserved-order-01"),
     )
     assert response.status == "CANCELLED"
 
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         saved = session.get(PaperCashReservationModel, str(reservation.id))
         order = session.get(PaperOrderModel, str(order_id))
         event = session.scalar(
@@ -340,14 +359,14 @@ def test_cancel_releases_reservation_and_audits_in_same_transaction(reservation_
         assert order.status == "CANCELLED"
         assert event.payload["cash_reservation_release"]["reservation_id"] == str(reservation.id)
 
-    portfolio = portfolio_service.get()
+    portfolio = PortfolioService(reservation_context.session_factory).get()
     assert portfolio.reserved_cash == Decimal("0E-8")
     assert portfolio.available_balance == Decimal("1000.00000000")
 
 
 def test_cancel_releases_reservation_without_changing_market_rule_snapshot(reservation_context):
     _, order_id, _, _, rule_id = reservation_context
-    reservation = PaperCashReservationService().reserve(
+    reservation = PaperCashReservationService(reservation_context.session_factory, ).reserve(
         order_id, idempotency_key="reserve-market-snapshot-release"
     )
     before = (
@@ -355,10 +374,10 @@ def test_cancel_releases_reservation_without_changing_market_rule_snapshot(reser
         reservation.tick_size, reservation.step_size,
         reservation.min_quantity, reservation.max_quantity, reservation.min_notional,
     )
-    PaperOrderService().cancel(
+    PaperOrderService(reservation_context.session_factory).cancel(
         order_id, CancelPaperOrderRequest(idempotency_key="cancel-market-snapshot-release")
     )
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         saved = session.get(PaperCashReservationModel, str(reservation.id))
         after = (
             saved.trading_rule_id, saved.trading_rule_version, saved.tick_size,
@@ -373,11 +392,11 @@ def test_database_rejects_reservation_snapshot_that_differs_from_approved_rule(
     reservation_context,
 ):
     portfolio_id, _, symbol, policy_id, rule_id = reservation_context
-    order_id = _add_order(portfolio_id, symbol)
-    with SessionLocal() as session:
+    order_id = _add_order(reservation_context.session_factory, portfolio_id, symbol)
+    with reservation_context.session_factory() as session:
         rule = session.get(PaperTradingRuleModel, str(rule_id))
     with pytest.raises(DBAPIError):
-        with SessionLocal.begin() as write_session:
+        with reservation_context.session_factory.begin() as write_session:
             write_session.add(
                 PaperCashReservationModel(
                     id=str(uuid4()), portfolio_id=portfolio_id, order_id=order_id,
@@ -397,11 +416,11 @@ def test_database_rejects_reservation_snapshot_that_differs_from_approved_rule(
 
 def test_reservation_market_rule_snapshot_cannot_be_modified(reservation_context):
     _, order_id, _, _, _ = reservation_context
-    reservation = PaperCashReservationService().reserve(
+    reservation = PaperCashReservationService(reservation_context.session_factory, ).reserve(
         order_id, idempotency_key="reserve-market-snapshot-immutable"
     )
     with pytest.raises(DBAPIError):
-        with SessionLocal.begin() as session:
+        with reservation_context.session_factory.begin() as session:
             session.execute(
                 update(PaperCashReservationModel)
                 .where(PaperCashReservationModel.id == str(reservation.id))
@@ -411,27 +430,27 @@ def test_reservation_market_rule_snapshot_cannot_be_modified(reservation_context
 
 def test_cancel_without_reservation_still_works(reservation_context):
     _, order_id, _, _, _ = reservation_context
-    response = PaperOrderService().cancel(
+    response = PaperOrderService(reservation_context.session_factory).cancel(
         order_id,
         CancelPaperOrderRequest(idempotency_key="cancel-unreserved-order-01"),
     )
     assert response.status == "CANCELLED"
-    assert portfolio_service.get().reserved_cash == Decimal("0")
+    assert PortfolioService(reservation_context.session_factory).get().reserved_cash == Decimal("0")
 
 
 def test_concurrent_orders_cannot_overreserve_portfolio_cash(reservation_context):
     portfolio_id, _, symbol, _, _ = reservation_context
-    first_order = _add_order(
+    first_order = _add_order(reservation_context.session_factory, 
         portfolio_id, symbol, quantity=Decimal("0.6"), limit_price=Decimal("1000")
     )
-    second_order = _add_order(
+    second_order = _add_order(reservation_context.session_factory, 
         portfolio_id, symbol, quantity=Decimal("0.6"), limit_price=Decimal("1000")
     )
     barrier = Barrier(2)
 
     def reserve(order_id: str, key: str):
         barrier.wait(timeout=10)
-        return PaperCashReservationService().reserve(order_id, idempotency_key=key)
+        return PaperCashReservationService(reservation_context.session_factory, ).reserve(order_id, idempotency_key=key)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [
@@ -449,7 +468,7 @@ def test_concurrent_orders_cannot_overreserve_portfolio_cash(reservation_context
 
     assert outcomes.count("SUCCESS") == 1
     assert outcomes.count("INSUFFICIENT_CASH") == 1
-    portfolio = portfolio_service.get()
+    portfolio = PortfolioService(reservation_context.session_factory).get()
     assert portfolio.reserved_cash == Decimal("601.80000000")
     assert portfolio.available_balance == Decimal("398.20000000")
 
@@ -457,12 +476,12 @@ def test_concurrent_orders_cannot_overreserve_portfolio_cash(reservation_context
 
 def test_reservation_cost_snapshot_cannot_be_modified(reservation_context):
     _, order_id, _, _, _ = reservation_context
-    reservation = PaperCashReservationService().reserve(
+    reservation = PaperCashReservationService(reservation_context.session_factory, ).reserve(
         order_id, idempotency_key="reserve-immutable-snapshot-01"
     )
 
     with pytest.raises(DBAPIError):
-        with SessionLocal.begin() as session:
+        with reservation_context.session_factory.begin() as session:
             session.execute(
                 update(PaperCashReservationModel)
                 .where(PaperCashReservationModel.id == str(reservation.id))
@@ -472,7 +491,7 @@ def test_reservation_cost_snapshot_cannot_be_modified(reservation_context):
                 )
             )
 
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         saved = session.get(PaperCashReservationModel, str(reservation.id))
         assert saved.amount == Decimal("10.03000000")
         assert saved.status == "ACTIVE"
@@ -497,9 +516,9 @@ class _ReservationPercentPriceSelector:
         return self.reference
 
 
-def _enable_percent_price_rule(symbol, rule_id):
+def _enable_percent_price_rule(session_factory, symbol, rule_id):
     now = datetime.now(timezone.utc)
-    with SessionLocal.begin() as session:
+    with session_factory.begin() as session:
         previous = session.scalar(
             select(PaperTradingRuleModel).where(
                 PaperTradingRuleModel.symbol == symbol,
@@ -531,7 +550,7 @@ def _enable_percent_price_rule(symbol, rule_id):
             approved_by="reservation-test-operator",
             approval_reason="Test-only approved PERCENT_PRICE rule",
         ))
-    with SessionLocal() as session:
+    with session_factory() as session:
         return session.scalar(
             select(PaperTradingRuleModel).where(
                 PaperTradingRuleModel.symbol == symbol,
@@ -558,13 +577,13 @@ def _reservation_reference(symbol, *, price="100", age=timedelta(0)):
 
 def test_reservation_accepts_and_persists_percent_price_evidence(reservation_context):
     _, order_id, symbol, _, _ = reservation_context
-    rule = _enable_percent_price_rule(symbol, str(uuid4()))
+    rule = _enable_percent_price_rule(reservation_context.session_factory, symbol, str(uuid4()))
     selector = _ReservationPercentPriceSelector(_reservation_reference(symbol))
-    service = PaperCashReservationService(percent_price_selector=selector)
+    service = PaperCashReservationService(reservation_context.session_factory, percent_price_selector=selector)
 
     reservation = service.reserve(order_id, idempotency_key="reserve-pct-accepted-01")
 
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         saved = session.get(PaperCashReservationModel, str(reservation.id))
         evidence = saved.percent_price_evidence
         assert evidence["applicable"] is True
@@ -582,9 +601,9 @@ def test_percent_price_reservation_retry_is_idempotent_when_provider_is_unavaila
     reservation_context,
 ):
     _, order_id, symbol, _, _ = reservation_context
-    _enable_percent_price_rule(symbol, str(uuid4()))
+    _enable_percent_price_rule(reservation_context.session_factory, symbol, str(uuid4()))
     selector = _ReservationPercentPriceSelector(_reservation_reference(symbol))
-    service = PaperCashReservationService(percent_price_selector=selector)
+    service = PaperCashReservationService(reservation_context.session_factory, percent_price_selector=selector)
 
     first = service.reserve(order_id, idempotency_key="reserve-pct-provider-retry-01")
     selector.error = RuntimeError("provider unavailable on retry")
@@ -593,7 +612,7 @@ def test_percent_price_reservation_retry_is_idempotent_when_provider_is_unavaila
 
     assert second.id == first.id
     assert selector.calls == [(symbol, 0)]
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         assert session.scalar(
             select(func.count()).select_from(PaperCashReservationModel).where(
                 PaperCashReservationModel.order_id == order_id
@@ -602,14 +621,14 @@ def test_percent_price_reservation_retry_is_idempotent_when_provider_is_unavaila
 
 def test_reservation_rejects_percent_price_outside_bounds_without_hold(reservation_context):
     _, order_id, symbol, _, _ = reservation_context
-    _enable_percent_price_rule(symbol, str(uuid4()))
+    _enable_percent_price_rule(reservation_context.session_factory, symbol, str(uuid4()))
     selector = _ReservationPercentPriceSelector(_reservation_reference(symbol, price="120"))
-    service = PaperCashReservationService(percent_price_selector=selector)
+    service = PaperCashReservationService(reservation_context.session_factory, percent_price_selector=selector)
 
     with pytest.raises(CashReservationPercentPriceError):
         service.reserve(order_id, idempotency_key="reserve-pct-outside-01")
 
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         assert session.scalar(
             select(func.count()).select_from(PaperCashReservationModel).where(
                 PaperCashReservationModel.order_id == order_id
@@ -619,23 +638,23 @@ def test_reservation_rejects_percent_price_outside_bounds_without_hold(reservati
 
 def test_reservation_fails_closed_when_percent_price_reference_unavailable(reservation_context):
     _, order_id, symbol, _, _ = reservation_context
-    _enable_percent_price_rule(symbol, str(uuid4()))
+    _enable_percent_price_rule(reservation_context.session_factory, symbol, str(uuid4()))
     selector = _ReservationPercentPriceSelector(error=RuntimeError("provider unavailable"))
-    service = PaperCashReservationService(percent_price_selector=selector)
+    service = PaperCashReservationService(reservation_context.session_factory, percent_price_selector=selector)
 
     with pytest.raises(CashReservationPercentPriceError):
         service.reserve(order_id, idempotency_key="reserve-pct-unavailable-01")
 
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         assert session.scalar(
             select(func.count()).select_from(PaperCashReservationModel).where(
                 PaperCashReservationModel.order_id == order_id
             )
         ) == 0
 
-def _replace_approved_percent_price_rule(symbol):
+def _replace_approved_percent_price_rule(session_factory, symbol):
     now = datetime.now(timezone.utc)
-    with SessionLocal.begin() as session:
+    with session_factory.begin() as session:
         previous = session.scalar(
             select(PaperTradingRuleModel).where(
                 PaperTradingRuleModel.symbol == symbol,
@@ -664,17 +683,17 @@ def _replace_approved_percent_price_rule(symbol):
 
 def test_reservation_rejects_rule_change_during_reference_lookup(reservation_context):
     _, order_id, symbol, _, _ = reservation_context
-    _enable_percent_price_rule(symbol, str(uuid4()))
+    _enable_percent_price_rule(reservation_context.session_factory, symbol, str(uuid4()))
     selector = _ReservationPercentPriceSelector(
         _reservation_reference(symbol),
         callback=_replace_approved_percent_price_rule,
     )
-    service = PaperCashReservationService(percent_price_selector=selector)
+    service = PaperCashReservationService(reservation_context.session_factory, percent_price_selector=selector)
 
     with pytest.raises(CashReservationPercentPriceError):
         service.reserve(order_id, idempotency_key="reserve-pct-rule-race-01")
 
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         assert session.scalar(
             select(func.count()).select_from(PaperCashReservationModel).where(
                 PaperCashReservationModel.order_id == order_id
@@ -685,10 +704,10 @@ def test_reservation_rejects_rule_change_during_reference_lookup(reservation_con
 
 def test_cancellation_during_percent_price_lookup_prevents_reservation(reservation_context):
     _, order_id, symbol, _, _ = reservation_context
-    _enable_percent_price_rule(symbol, str(uuid4()))
+    _enable_percent_price_rule(reservation_context.session_factory, symbol, str(uuid4()))
 
     def cancel_while_reference_is_requested(_symbol):
-        PaperOrderService().cancel(
+        PaperOrderService(reservation_context.session_factory).cancel(
             order_id,
             CancelPaperOrderRequest(idempotency_key="cancel-during-reference-lookup"),
         )
@@ -697,12 +716,12 @@ def test_cancellation_during_percent_price_lookup_prevents_reservation(reservati
         _reservation_reference(symbol),
         callback=cancel_while_reference_is_requested,
     )
-    service = PaperCashReservationService(percent_price_selector=selector)
+    service = PaperCashReservationService(reservation_context.session_factory, percent_price_selector=selector)
 
     with pytest.raises(CashReservationOrderStateError):
         service.reserve(order_id, idempotency_key="reserve-after-concurrent-cancel")
 
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         order = session.get(PaperOrderModel, str(order_id))
         assert order.status == "CANCELLED"
         assert session.scalar(
@@ -713,15 +732,15 @@ def test_cancellation_during_percent_price_lookup_prevents_reservation(reservati
 
 def test_percent_price_reservation_evidence_is_immutable(reservation_context):
     _, order_id, symbol, _, _ = reservation_context
-    _enable_percent_price_rule(symbol, str(uuid4()))
+    _enable_percent_price_rule(reservation_context.session_factory, symbol, str(uuid4()))
     selector = _ReservationPercentPriceSelector(_reservation_reference(symbol))
-    reservation = PaperCashReservationService(
+    reservation = PaperCashReservationService(reservation_context.session_factory, 
         percent_price_selector=selector
     ).reserve(order_id, idempotency_key="reserve-pct-immutable-01")
 
     assert reservation.percent_price_evidence["accepted"] is True
     with pytest.raises(DBAPIError):
-        with SessionLocal.begin() as session:
+        with reservation_context.session_factory.begin() as session:
             session.execute(
                 update(PaperCashReservationModel)
                 .where(PaperCashReservationModel.id == str(reservation.id))
@@ -731,7 +750,7 @@ def test_percent_price_reservation_evidence_is_immutable(reservation_context):
 
 def test_concurrent_reservations_for_same_order_create_only_one_hold(reservation_context):
     _, order_id, symbol, _, _ = reservation_context
-    _enable_percent_price_rule(symbol, str(uuid4()))
+    _enable_percent_price_rule(reservation_context.session_factory, symbol, str(uuid4()))
     reference_barrier = Barrier(2)
     selector = _ReservationPercentPriceSelector(
         _reservation_reference(symbol),
@@ -739,7 +758,7 @@ def test_concurrent_reservations_for_same_order_create_only_one_hold(reservation
     )
 
     def reserve(key):
-        return PaperCashReservationService(
+        return PaperCashReservationService(reservation_context.session_factory, 
             percent_price_selector=selector
         ).reserve(order_id, idempotency_key=key)
 
@@ -757,7 +776,7 @@ def test_concurrent_reservations_for_same_order_create_only_one_hold(reservation
 
     assert [kind for kind, _ in outcomes].count("SUCCESS") == 1
     assert [kind for kind, _ in outcomes].count("CONFLICT") == 1
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         reservations = session.scalars(
             select(PaperCashReservationModel).where(
                 PaperCashReservationModel.order_id == str(order_id)
@@ -769,35 +788,35 @@ def test_concurrent_reservations_for_same_order_create_only_one_hold(reservation
 
 def test_cancel_releases_percent_price_reservation_without_changing_evidence(reservation_context):
     _, order_id, symbol, _, _ = reservation_context
-    _enable_percent_price_rule(symbol, str(uuid4()))
+    _enable_percent_price_rule(reservation_context.session_factory, symbol, str(uuid4()))
     selector = _ReservationPercentPriceSelector(_reservation_reference(symbol))
-    reservation = PaperCashReservationService(
+    reservation = PaperCashReservationService(reservation_context.session_factory, 
         percent_price_selector=selector
     ).reserve(order_id, idempotency_key="reserve-pct-cancel-evidence-01")
     original_evidence = reservation.percent_price_evidence.copy()
 
-    response = PaperOrderService().cancel(
+    response = PaperOrderService(reservation_context.session_factory).cancel(
         order_id,
         CancelPaperOrderRequest(idempotency_key="cancel-pct-evidence-01"),
     )
 
     assert response.status == "CANCELLED"
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         saved = session.get(PaperCashReservationModel, str(reservation.id))
         assert saved.status == "RELEASED"
         assert saved.resolved_at is not None
         assert saved.percent_price_evidence == original_evidence
         assert saved.percent_price_evidence["accepted"] is True
 
-    assert portfolio_service.get().reserved_cash == Decimal("0")
+    assert PortfolioService(reservation_context.session_factory).get().reserved_cash == Decimal("0")
 
 
 def test_reservation_fails_closed_when_approval_replaces_rule_during_reference_lookup(
     reservation_context,
 ):
     _, order_id, symbol, _, _ = reservation_context
-    previous = _enable_percent_price_rule(symbol, str(uuid4()))
-    rule_service = PaperTradingRuleApprovalService()
+    previous = _enable_percent_price_rule(reservation_context.session_factory, symbol, str(uuid4()))
+    rule_service = PaperTradingRuleApprovalService(reservation_context.session_factory)
     replacement_draft = rule_service.create_draft(
         symbol=symbol,
         quote_currency="USDT",
@@ -823,7 +842,7 @@ def test_reservation_fails_closed_when_approval_replaces_rule_during_reference_l
         _reservation_reference(symbol),
         callback=approve_replacement,
     )
-    service = PaperCashReservationService(percent_price_selector=selector)
+    service = PaperCashReservationService(reservation_context.session_factory, percent_price_selector=selector)
 
     with pytest.raises(CashReservationPercentPriceError):
         service.reserve(
@@ -831,7 +850,7 @@ def test_reservation_fails_closed_when_approval_replaces_rule_during_reference_l
             idempotency_key="reserve-rule-approval-race-01",
         )
 
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         saved_previous = session.get(PaperTradingRuleModel, str(previous.id))
         saved_replacement = session.get(
             PaperTradingRuleModel, str(replacement_draft.id)
@@ -847,7 +866,7 @@ def test_reservation_fails_closed_when_approval_replaces_rule_during_reference_l
 
 def test_concurrent_cancel_requests_release_reservation_once(reservation_context):
     _, order_id, _, _, _ = reservation_context
-    reservation = PaperCashReservationService().reserve(
+    reservation = PaperCashReservationService(reservation_context.session_factory, ).reserve(
         order_id, idempotency_key="reserve-before-concurrent-cancel"
     )
     start = Barrier(2)
@@ -855,7 +874,7 @@ def test_concurrent_cancel_requests_release_reservation_once(reservation_context
 
     def cancel():
         start.wait(timeout=10)
-        return PaperOrderService().cancel(order_id, request)
+        return PaperOrderService(reservation_context.session_factory).cancel(order_id, request)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [executor.submit(cancel) for _ in range(2)]
@@ -864,7 +883,7 @@ def test_concurrent_cancel_requests_release_reservation_once(reservation_context
     assert {response.decision for response in responses} == {
         "CANCELLED", "ALREADY_CANCELLED"
     }
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         saved = session.get(PaperCashReservationModel, str(reservation.id))
         assert saved.status == "RELEASED"
         assert saved.resolved_at is not None
@@ -877,16 +896,16 @@ def test_concurrent_cancel_requests_release_reservation_once(reservation_context
         assert len(events) == 1
         assert events[0].idempotency_key == "concurrent-cancel-same-key"
 
-    portfolio = portfolio_service.get()
+    portfolio = PortfolioService(reservation_context.session_factory).get()
     assert portfolio.reserved_cash == Decimal("0")
     assert portfolio.available_balance == Decimal("1000.00000000")
 
 
 def test_cancel_idempotency_key_cannot_cancel_another_order(reservation_context):
     portfolio_id, first_order_id, symbol, _, _ = reservation_context
-    second_order_id = _add_order(portfolio_id, symbol)
+    second_order_id = _add_order(reservation_context.session_factory, portfolio_id, symbol)
     request = CancelPaperOrderRequest(idempotency_key="cancel-key-bound-to-first-order")
-    service = PaperOrderService()
+    service = PaperOrderService(reservation_context.session_factory)
 
     first = service.cancel(first_order_id, request)
     assert first.decision == "CANCELLED"
@@ -894,7 +913,7 @@ def test_cancel_idempotency_key_cannot_cancel_another_order(reservation_context)
     with pytest.raises(PaperOrderIdempotencyConflictError):
         service.cancel(second_order_id, request)
 
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         second_order = session.get(PaperOrderModel, str(second_order_id))
         assert second_order.status == "AWAITING_PRICE"
         assert session.scalar(
@@ -908,16 +927,16 @@ def test_new_reservation_fails_closed_when_initial_ledger_snapshot_is_inconsiste
     reservation_context,
 ):
     _, order_id, _, _, _ = reservation_context
-    with SessionLocal.begin() as session:
+    with reservation_context.session_factory.begin() as session:
         portfolio = session.query(PortfolioModel).one()
         portfolio.initial_balance = Decimal("1200")
 
     with pytest.raises(CashReservationLedgerInvariantError):
-        PaperCashReservationService().reserve(
+        PaperCashReservationService(reservation_context.session_factory, ).reserve(
             order_id, idempotency_key="reserve-ledger-mismatch-0001"
         )
 
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         assert session.query(PaperCashReservationModel).count() == 0
 
 
@@ -925,10 +944,10 @@ def test_idempotent_reservation_retry_returns_existing_snapshot_before_ledger_gu
     reservation_context,
 ):
     _, order_id, _, _, _ = reservation_context
-    service = PaperCashReservationService()
+    service = PaperCashReservationService(reservation_context.session_factory, )
     first = service.reserve(order_id, idempotency_key="reserve-ledger-retry-0001")
 
-    with SessionLocal.begin() as session:
+    with reservation_context.session_factory.begin() as session:
         portfolio = session.query(PortfolioModel).one()
         portfolio.initial_balance = Decimal("1200")
 
@@ -941,15 +960,15 @@ def test_cancel_releases_reservation_even_when_portfolio_ledger_is_corrupt(
     reservation_context,
 ):
     _, order_id, _, _, _ = reservation_context
-    reservation = PaperCashReservationService().reserve(
+    reservation = PaperCashReservationService(reservation_context.session_factory, ).reserve(
         order_id, idempotency_key="reserve-before-corrupt-ledger-cancel"
     )
 
-    with SessionLocal.begin() as session:
+    with reservation_context.session_factory.begin() as session:
         portfolio = session.get(PortfolioModel, reservation_context[0])
         portfolio.initial_balance = Decimal("1200")
 
-    response = PaperOrderService().cancel(
+    response = PaperOrderService(reservation_context.session_factory).cancel(
         order_id,
         CancelPaperOrderRequest(
             idempotency_key="cancel-with-corrupt-ledger-must-release"
@@ -959,7 +978,7 @@ def test_cancel_releases_reservation_even_when_portfolio_ledger_is_corrupt(
 
     # A retry with the same key must remain idempotent even while the ledger
     # is inconsistent; it must not recreate the release or audit event.
-    retry = PaperOrderService().cancel(
+    retry = PaperOrderService(reservation_context.session_factory).cancel(
         order_id,
         CancelPaperOrderRequest(
             idempotency_key="cancel-with-corrupt-ledger-must-release"
@@ -967,7 +986,7 @@ def test_cancel_releases_reservation_even_when_portfolio_ledger_is_corrupt(
     )
     assert retry.decision == "ALREADY_CANCELLED"
 
-    with SessionLocal() as session:
+    with reservation_context.session_factory() as session:
         saved_reservation = session.get(
             PaperCashReservationModel, str(reservation.id)
         )
@@ -983,7 +1002,7 @@ def test_cancel_releases_reservation_even_when_portfolio_ledger_is_corrupt(
         assert saved_order.status == "CANCELLED"
         assert len(events) == 1
 
-    reconciliation = portfolio_service.reconcile()
+    reconciliation = PortfolioService(reservation_context.session_factory).reconcile()
     assert reconciliation.status == "INCONSISTENT"
     assert reconciliation.active_reserved_cash == Decimal("0")
     assert reconciliation.available_cash == Decimal("1000.00000000")
