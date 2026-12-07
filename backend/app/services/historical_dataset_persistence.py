@@ -28,8 +28,6 @@ from app.services.binance_historical_ingestion import SignedHistoricalIngestion
 
 
 _MAX_EVIDENCE_BYTES = 32 * 1024 * 1024
-_MAX_NUMERIC_SCALE = 18
-_MAX_NUMERIC_INTEGER_DIGITS = 20
 
 
 class HistoricalDatasetPersistenceError(RuntimeError):
@@ -43,10 +41,8 @@ def _iso(value: datetime) -> str:
 def _validate_decimal_storage(value: Decimal, field: str) -> None:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise HistoricalDatasetPersistenceError(f"{field} debe ser Decimal finito.")
-    if value.as_tuple().exponent < -_MAX_NUMERIC_SCALE:
-        raise HistoricalDatasetPersistenceError(f"{field} supera 18 decimales y no se puede persistir sin pérdida.")
-    if value != 0 and value.adjusted() >= _MAX_NUMERIC_INTEGER_DIGITS:
-        raise HistoricalDatasetPersistenceError(f"{field} supera la precisión entera permitida.")
+    if len(str(value)) > 64:
+        raise HistoricalDatasetPersistenceError(f"{field} supera el máximo de 64 caracteres persistibles.")
 
 
 def _manifest_json(manifest: SourceDatasetManifest) -> dict:
@@ -177,16 +173,11 @@ class HistoricalDatasetPersistenceService:
                             interval=bar.interval,
                             open_time=bar.open_time,
                             close_time=bar.close_time,
-                            open=bar.open,
-                            open_text=str(bar.open),
-                            high=bar.high,
-                            high_text=str(bar.high),
-                            low=bar.low,
-                            low_text=str(bar.low),
-                            close=bar.close,
-                            close_text=str(bar.close),
-                            volume=bar.volume,
-                            volume_text=str(bar.volume),
+                            open=str(bar.open),
+                            high=str(bar.high),
+                            low=str(bar.low),
+                            close=str(bar.close),
+                            volume=str(bar.volume),
                             source=bar.source,
                             ingested_at=bar.ingested_at,
                         )
