@@ -184,7 +184,7 @@ def test_recovery_reconstructs_exact_decimal_lexemes_and_reverifies_signature():
             )
         )
         assert stored.open == "100.0"
-        assert stored.open == ingestion.download.dataset.bars[0].open
+        assert stored.open == str(ingestion.download.dataset.bars[0].open)
     finally:
         session.close()
         engine.dispose()
