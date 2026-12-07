@@ -17,7 +17,7 @@ from app.db.models import (
     PortfolioModel,
     PositionAuditModel,
 )
-from app.db.session import SessionLocal, persistence_backend
+from app.db.session import SessionLocal
 from app.schemas.reconciliation import ReconciliationIssue, ReconciliationResponse
 from app.schemas.portfolio import (
     CreatePortfolioRequest,
@@ -319,7 +319,11 @@ class PortfolioService:
             reserved_cash=reserved_cash,
             available_balance=ledger_balance - reserved_cash,
             ledger=ledger,
-            persistence=persistence_backend(),
+            persistence=(
+                "POSTGRESQL"
+                if session.get_bind().dialect.name == "postgresql"
+                else "SQLITE_LOCAL"
+            ),
         )
 
     def reconcile(self) -> ReconciliationResponse:
