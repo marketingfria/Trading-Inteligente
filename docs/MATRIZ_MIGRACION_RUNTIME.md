@@ -58,3 +58,36 @@ Este inventario es parcial y deliberadamente conservador. Registra dependencias 
 - No habilitar órdenes reales: PAPER-only y Binance pública de solo lectura.
 - No crear APK, VPS, credenciales o servicios de pago todavía.
 - No fusionar PRs sin autorización expresa.
+
+## Consumidores heredados confirmados en pruebas
+
+La revisión de los tests confirma que la compatibilidad global no está limitada a producción. Los siguientes tests todavía usan directamente el runtime global, la aplicación global o el singleton de cartera:
+
+| Test | Dependencia observada | Consecuencia para la migración |
+|---|---|---|
+| `backend/tests/test_portfolio_api.py` | Importa `SessionLocal`, `engine`, `app` y `portfolio_service`; usa `reset_for_tests()`. | Debe pasar a una aplicación y una fábrica de sesiones propias por fixture antes de retirar los globales. |
+| `backend/tests/test_risk_api.py` | Importa `SessionLocal`, `engine`, `app` y `portfolio_service`; crea y consulta datos con la sesión global. | Migrar cartera, riesgo y posiciones al runtime de la aplicación de prueba. |
+| `backend/tests/test_paper_cash_reservations.py` | Usa `SessionLocal` y `portfolio_service.reset_for_tests()`. | Aislar datos y estado del singleton por test. |
+| `backend/tests/test_paper_cash_reservation_service.py` | Usa `SessionLocal` y el singleton de cartera además de servicios PAPER. | Inyectar una misma fábrica y los servicios del runtime en los escenarios. |
+| `backend/tests/test_paper_cash_estimate_service.py` | Usa `SessionLocal` y el singleton de cartera. | Migrar fixtures y preparación de cartera. |
+| `backend/tests/test_paper_cost_policy_approval_service.py` | Usa `SessionLocal` y el singleton de cartera. | Migrar fixtures y preparación de cartera. |
+| `backend/tests/test_paper_trading_rules.py` | Usa `SessionLocal` y `engine`. | Preparar esquema y sesiones desde una fábrica de test aislada. |
+| `backend/tests/test_paper_cost_policies.py` | Usa `SessionLocal` y `engine`. | Preparar esquema y sesiones desde una fábrica de test aislada. |
+| `backend/tests/test_binance_spot_rule_capture_service.py` | Usa `SessionLocal` y `engine`. | Inyectar persistencia aislada al capturador y al servicio de aprobación. |
+| `backend/tests/test_system_api.py` | Importa la aplicación global `app`. | Cambiar a una aplicación creada explícitamente por fixture. |
+| `backend/tests/test_app_scoped_database_runtime.py` | Ya crea una aplicación con fábrica de sesiones explícita. | Sirve como patrón para migrar los tests API restantes. |
+| `backend/tests/test_application_runtime.py` | Ya crea dos runtimes y dos bases SQLite separadas. | Sirve como patrón de aislamiento de servicios. |
+
+Otros tests importan servicios por clase y no muestran en las líneas inspeccionadas uso directo de los singletons. Deben revisarse sus fixtures y efectos indirectos antes de considerar completa la migración.
+
+## Secuencia revisada para retirar compatibilidad global
+
+1. Introducir fixtures reutilizables que creen `DatabaseRuntime`, creen el esquema y lo cierren al finalizar.
+2. Cambiar los tests de API para usar `create_app(session_factory=...)` y los servicios de `application.state.runtime`; dejar de importar la aplicación global.
+3. Cambiar los tests de servicios PAPER para construir `create_paper_service_runtime(session_factory)` y compartir la misma fábrica en cada escenario.
+4. Retirar el uso de `portfolio_service.reset_for_tests()`; el estado de test debe quedar aislado por base y runtime, no limpiarse mediante singletons globales.
+5. Solo cuando todos los consumidores estén migrados, hacer obligatoria la inyección de `session_factory` y retirar los singletons/defaults de servicio.
+6. Finalmente, desacoplar la creación del runtime de base de datos y de la aplicación FastAPI del momento de importación.
+
+**Nueva puerta de salida:** todos los tests de API y PAPER deben pasar usando runtimes aislados, sin importar `SessionLocal`, `engine`, `app` global ni singletons de servicio desde sus fixtures.
+
