@@ -42,7 +42,7 @@ def _draft(service=None, *, session_factory=None, **overrides):
         service = (
             PaperTradingRuleApprovalService(session_factory)
             if session_factory is not None
-            else PaperTradingRuleApprovalService(isolated_database.session_factory)
+            else: raise ValueError('session_factory is required for isolated rule tests')
         )
     values = {
         "symbol": f"TEST{uuid4().hex[:8].upper()}USDT",
@@ -78,7 +78,7 @@ def _order(symbol, *, quantity=Decimal("0.100"), price=Decimal("100.00")):
 
 
 def test_rule_draft_is_not_approved_and_versions_are_incremented(isolated_database):
-    service = PaperTradingRuleApprovalService()
+    service = PaperTradingRuleApprovalService(isolated_database.session_factory)
     symbol = f"VERSION{uuid4().hex[:8].upper()}USDT"
     first = _draft(service, symbol=symbol)
     second = _draft(service, symbol=symbol)
@@ -193,6 +193,7 @@ def test_validator_accepts_exact_decimal_boundaries(isolated_database):
 )
 def test_validator_rejects_market_filter_violations(quantity, price, error, isolated_database):
     rule = _draft(
+        session_factory=isolated_database.session_factory,
         symbol=f"FILTER{uuid4().hex[:8].upper()}USDT",
         min_quantity=Decimal("0.100"),
         max_quantity=Decimal("1.000"),
@@ -253,6 +254,7 @@ def test_percent_price_rule_cannot_be_approved_before_dynamic_evaluation_is_read
 
 def test_percent_price_rule_remains_blocked_from_reservation_validation(isolated_database):
     draft = _draft(
+        session_factory=isolated_database.session_factory,
         symbol=f"PCTRESERVE{uuid4().hex[:8].upper()}USDT",
         percent_price_multiplier_up=Decimal("1.05"),
         percent_price_multiplier_down=Decimal("0.95"),
@@ -303,7 +305,7 @@ def test_concurrent_rule_approvals_leave_exactly_one_approved_rule(isolated_data
 
     assert [kind for kind, _ in outcomes].count("APPROVED") == 1
     assert [kind for kind, _ in outcomes].count("CONFLICT") == 1
-    with SessionLocal() as session:
+    with isolated_database.session_factory() as session:
         approved = session.scalars(
             select(PaperTradingRuleModel).where(
                 PaperTradingRuleModel.symbol == symbol,
