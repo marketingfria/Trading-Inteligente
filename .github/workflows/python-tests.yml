@@ -82,6 +82,22 @@ jobs:
             --data '{"initial_balance":"1000","currency":"USDT"}' \
             http://127.0.0.1:8000/api/v1/portfolio > /tmp/portfolio-before-restart.json
 
+          # Verify a real PostgreSQL custom-format backup and restore into an isolated database.
+          docker compose exec -T db psql -U trading -d trading_inteligente -At -F '|' \
+            -c "SELECT p.id, p.currency, p.initial_balance::text, count(l.id), COALESCE(sum(l.amount), 0)::text FROM portfolios p LEFT JOIN ledger_entries l ON l.portfolio_id = p.id GROUP BY p.id, p.currency, p.initial_balance ORDER BY p.id" \
+            > /tmp/postgres-before-restore.txt
+          docker compose exec -T db pg_dump -U trading -d trading_inteligente --format=custom \
+            > /tmp/trading-inteligente-backup.dump
+          test -s /tmp/trading-inteligente-backup.dump
+          docker compose exec -T db createdb -U trading trading_restore_test
+          docker compose exec -T db pg_restore --no-owner --no-privileges -U trading -d trading_restore_test \
+            < /tmp/trading-inteligente-backup.dump
+          docker compose exec -T db psql -U trading -d trading_restore_test -At -F '|' \
+            -c "SELECT p.id, p.currency, p.initial_balance::text, count(l.id), COALESCE(sum(l.amount), 0)::text FROM portfolios p LEFT JOIN ledger_entries l ON l.portfolio_id = p.id GROUP BY p.id, p.currency, p.initial_balance ORDER BY p.id" \
+            > /tmp/postgres-after-restore.txt
+          diff -u /tmp/postgres-before-restore.txt /tmp/postgres-after-restore.txt
+          docker compose exec -T db dropdb -U trading trading_restore_test
+
           docker compose restart api
           for attempt in $(seq 1 30); do
             if curl --fail --silent http://127.0.0.1:8000/health >/dev/null; then
