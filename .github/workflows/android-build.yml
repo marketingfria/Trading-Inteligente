@@ -2,7 +2,7 @@ name: Android prototype checks
 
 on:
   push:
-    branches: [feature/shared-python-persistence-runtime]
+    branches: [feature/shared-python-persistence-runtime, fix/android-persistence-fingerprint]
     paths:
       - "android/**"
       - "engine/**"
