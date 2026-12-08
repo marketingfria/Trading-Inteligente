@@ -12,7 +12,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import PaperCostPolicyModel
-from app.db.session import SessionLocal
 
 
 class CostPolicyNotFoundError(Exception):
@@ -49,7 +48,9 @@ class CostPolicySnapshot:
 class PaperCostPolicyApprovalService:
     """Create drafts and atomically approve one immutable policy per market."""
 
-    def __init__(self, session_factory: sessionmaker[Session] = SessionLocal) -> None:
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        if session_factory is None:
+            raise ValueError("Se requiere una fábrica de sesiones para las políticas PAPER.")
         self._session_factory = session_factory
 
     def create_draft(
@@ -209,5 +210,3 @@ class PaperCostPolicyApprovalService:
             return value.replace(tzinfo=timezone.utc)
         return value.astimezone(timezone.utc)
 
-
-paper_cost_policy_approval_service = PaperCostPolicyApprovalService()
