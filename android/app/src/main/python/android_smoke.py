@@ -10,7 +10,11 @@ import uuid
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from trading_engine.android_persistence import (\n    PENDING_RESTART,\n    PERSISTENCE_PASS,\n    check_android_persistence,\n)\nfrom trading_engine.replay_protection import (
+from trading_engine.android_persistence import (
+    PERSISTENCE_PASS,
+    check_android_persistence,
+)
+from trading_engine.replay_protection import (
     ReplayProtectionError,
     SQLiteReplayProtectionStore,
 )
@@ -20,6 +24,10 @@ from trading_engine.source_manifest import (
     canonical_manifest_bytes,
 )
 from trading_engine.trusted_keys import SQLiteTrustedKeyStore
+
+
+# Changes whenever Android starts a new app process / Python interpreter.
+_PROCESS_ID = uuid.uuid4().hex
 
 
 def run_probe(private_data_dir: str) -> str:
@@ -32,6 +40,7 @@ def run_probe(private_data_dir: str) -> str:
         "ed25519": "NOT_TESTED",
         "trusted_keys": "NOT_TESTED",
         "replay_protection": "NOT_TESTED",
+        "persistence": "NOT_TESTED",
         "message": "",
     }
 
@@ -99,10 +108,17 @@ def run_probe(private_data_dir: str) -> str:
         else:
             raise RuntimeError("El registro anti-repetición permitió reutilizar el manifiesto.")
 
+        persistence = check_android_persistence(private_data_dir, process_id=_PROCESS_ID)
+        result["persistence"] = persistence
         result["ok"] = True
-        result["message"] = (
-            "Prueba local completada. No se conectó a Binance ni se generaron órdenes."
-        )
+        if persistence == PERSISTENCE_PASS:
+            result["message"] = (
+                "Prueba local y persistencia entre procesos superadas. No se conectó a Binance ni se generaron órdenes."
+            )
+        else:
+            result["message"] = (
+                "Prueba local superada. Fuerza la detención de la app y vuelve a abrirla para verificar persistencia. No se conectó a Binance ni se generaron órdenes."
+            )
     except Exception as exc:
         result["message"] = f"{type(exc).__name__}: {exc}"
 
