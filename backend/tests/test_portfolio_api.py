@@ -17,7 +17,6 @@ from app.services.portfolio_service import (
     InsufficientBalanceError,
     PortfolioLedgerInvariantError,
     PortfolioService,
-    portfolio_service,
 )
 
 
@@ -27,9 +26,9 @@ client = TestClient(app)
 @pytest.fixture(autouse=True)
 def reset_portfolio():
     Base.metadata.create_all(bind=engine)
-    portfolio_service.reset_for_tests()
+    PortfolioService(SessionLocal).reset_for_tests()
     yield
-    portfolio_service.reset_for_tests()
+    PortfolioService(SessionLocal).reset_for_tests()
 
 
 def test_create_portfolio_uses_configurable_default_of_1000_usdt():
@@ -61,7 +60,7 @@ def test_get_portfolio_before_creation_returns_404():
 
 def test_portfolio_survives_service_recreation():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1250"}).status_code == 201
-    restarted_service = PortfolioService()
+    restarted_service = PortfolioService(SessionLocal)
     restored = restarted_service.get()
     assert restored.available_balance == Decimal("1250")
     assert len(restored.ledger) == 1
@@ -181,7 +180,7 @@ def test_concurrent_withdrawals_cannot_overdraw_postgresql():
 
     def withdraw(key: str):
         barrier.wait(timeout=10)
-        return PortfolioService().withdraw(
+        return PortfolioService(SessionLocal).withdraw(
             LedgerMovementRequest(
                 amount=Decimal("1000"),
                 idempotency_key=key,
@@ -205,7 +204,7 @@ def test_concurrent_withdrawals_cannot_overdraw_postgresql():
 
     assert outcomes.count("SUCCESS") == 1
     assert outcomes.count("INSUFFICIENT_BALANCE") == 1
-    portfolio = PortfolioService().get()
+    portfolio = PortfolioService(SessionLocal).get()
     assert portfolio.available_balance == Decimal("0.00")
     assert len(portfolio.ledger) == 2
 
@@ -222,14 +221,14 @@ def test_concurrent_duplicate_deposits_are_recorded_once_postgresql():
 
     def deposit():
         barrier.wait(timeout=10)
-        return PortfolioService().deposit(request)
+        return PortfolioService(SessionLocal).deposit(request)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [executor.submit(deposit), executor.submit(deposit)]
         results = [future.result(timeout=20) for future in futures]
 
     assert all(result.available_balance == Decimal("1125.00") for result in results)
-    portfolio = PortfolioService().get()
+    portfolio = PortfolioService(SessionLocal).get()
     assert portfolio.available_balance == Decimal("1125.00")
     assert len(portfolio.ledger) == 2
 
@@ -343,7 +342,7 @@ def test_concurrent_withdrawals_cannot_consume_active_reservations_postgresql():
 
     def withdraw(key: str):
         barrier.wait(timeout=10)
-        return PortfolioService().withdraw(
+        return PortfolioService(SessionLocal).withdraw(
             LedgerMovementRequest(
                 amount=Decimal("300"),
                 idempotency_key=key,
@@ -367,7 +366,7 @@ def test_concurrent_withdrawals_cannot_consume_active_reservations_postgresql():
 
     assert outcomes.count("SUCCESS") == 1
     assert outcomes.count("INSUFFICIENT_BALANCE") == 1
-    portfolio = PortfolioService().get()
+    portfolio = PortfolioService(SessionLocal).get()
     assert portfolio.ledger_balance == Decimal("700.00000000")
     assert portfolio.reserved_cash == Decimal("500.00000000")
     assert portfolio.available_balance == Decimal("200.00000000")
@@ -433,7 +432,7 @@ def test_cash_movements_fail_closed_when_ledger_initial_snapshot_is_corrupt(
         idempotency_key=f"corrupt-ledger-{movement_type}-0001",
         description="Must not change an inconsistent ledger",
     )
-    service = PortfolioService()
+    service = PortfolioService(SessionLocal)
     operation = service.deposit if movement_type == "deposit" else service.withdraw
 
     with pytest.raises(PortfolioLedgerInvariantError):
