@@ -8,7 +8,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import MarketQuoteModel
-from app.db.session import SessionLocal
 
 
 _SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]{5,20}$")
@@ -46,7 +45,7 @@ class MarketDataService:
 
     def __init__(
         self,
-        session_factory: sessionmaker[Session] = SessionLocal,
+        session_factory: sessionmaker[Session],
         max_age: timedelta = timedelta(seconds=5),
         future_tolerance: timedelta = timedelta(seconds=2),
     ) -> None:
@@ -170,5 +169,3 @@ class MarketDataService:
             return value.replace(tzinfo=timezone.utc)
         return value.astimezone(timezone.utc)
 
-
-market_data_service = MarketDataService()
