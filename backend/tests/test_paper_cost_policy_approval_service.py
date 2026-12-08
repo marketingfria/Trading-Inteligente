@@ -2,10 +2,11 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import select, update
 from sqlalchemy.exc import DBAPIError
 
-from app.db.base import Base
 from app.db.models import PaperCostPolicyModel
 from app.db.session import create_database_runtime
 from app.services.paper_cost_policy_approval_service import (
@@ -20,7 +21,10 @@ def approval_state(tmp_path):
     runtime = create_database_runtime(
         f"sqlite:///{tmp_path / 'paper-cost-policy-approval.sqlite3'}"
     )
-    Base.metadata.create_all(bind=runtime.engine)
+    alembic_config = Config(str(__import__('pathlib').Path(__file__).resolve().parents[1] / 'alembic.ini'))
+    with runtime.engine.begin() as connection:
+        alembic_config.attributes['connection'] = connection
+        command.upgrade(alembic_config, 'head')
     try:
         yield runtime.session_factory
     finally:
