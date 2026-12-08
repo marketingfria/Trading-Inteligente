@@ -108,3 +108,46 @@ runtime.dispose()
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_alembic_uses_host_connection_without_loading_server_database(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    script = """
+import sys
+from pathlib import Path
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine
+
+backend_dir = Path.cwd()
+config = Config(str(backend_dir / "alembic.ini"))
+config.set_main_option("script_location", str(backend_dir / "alembic"))
+engine = create_engine("sqlite://")
+try:
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
+    assert "app.db.session" not in sys.modules
+finally:
+    engine.dispose()
+"""
+    environment = os.environ.copy()
+    # A host-provided connection must be sufficient; this invalid URL must
+    # never trigger creation of the server's default database runtime.
+    environment["DATABASE_URL"] = "this-is-not-a-database-url"
+
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=backend_dir,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
