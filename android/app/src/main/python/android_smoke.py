@@ -10,6 +10,7 @@ import sys
 import uuid
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from sqlalchemy import create_engine, text
 
 from trading_engine.android_persistence import PERSISTENCE_PASS, check_android_persistence
 from trading_engine.replay_protection import ReplayProtectionError, SQLiteReplayProtectionStore
@@ -51,6 +52,7 @@ def run_probe(private_data_dir: str) -> str:
     root.mkdir(parents=True, exist_ok=True)
     result = {
         "ok": False, "python": sys.version.split()[0], "ed25519": "NOT_TESTED",
+        "sqlalchemy_sqlite": "NOT_TESTED",
         "trusted_keys": "NOT_TESTED", "replay_protection": "NOT_TESTED",
         "persistence": "NOT_TESTED", "message": "",
     }
@@ -68,6 +70,34 @@ def run_probe(private_data_dir: str) -> str:
         signature = private_key.sign(canonical_manifest_bytes(manifest))
         public_key.verify(signature, canonical_manifest_bytes(manifest))
         result["ed25519"] = "PASS"
+
+        # Validate the SQLAlchemy + SQLite stack used by backend services.
+        orm_db = root / "orm-runtime.sqlite3"
+        orm_url = f"sqlite:///{orm_db}"
+        orm_engine = create_engine(orm_url)
+        try:
+            with orm_engine.begin() as connection:
+                connection.execute(text(
+                    "CREATE TABLE IF NOT EXISTS android_runtime_probe "
+                    "(probe_id INTEGER PRIMARY KEY, marker TEXT NOT NULL)"
+                ))
+                connection.execute(
+                    text("INSERT INTO android_runtime_probe (marker) VALUES (:marker)"),
+                    {"marker": "persisted"},
+                )
+        finally:
+            orm_engine.dispose()
+        reopened_engine = create_engine(orm_url)
+        try:
+            with reopened_engine.connect() as connection:
+                orm_count = connection.execute(text(
+                    "SELECT COUNT(*) FROM android_runtime_probe WHERE marker='persisted'"
+                )).scalar_one()
+            if orm_count < 1:
+                raise RuntimeError("SQLAlchemy no pudo recuperar el registro SQLite.")
+        finally:
+            reopened_engine.dispose()
+        result["sqlalchemy_sqlite"] = "PASS"
 
         key_db, replay_db = root / "trusted-keys.sqlite3", root / "replay.sqlite3"
         key_store = SQLiteTrustedKeyStore(key_db)
