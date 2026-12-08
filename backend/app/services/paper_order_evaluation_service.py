@@ -17,7 +17,6 @@ from app.db.models import (
     PaperTradingRuleModel,
     PortfolioModel,
 )
-from app.db.session import SessionLocal
 from app.services.market_data_service import MarketDataService, MarketQuoteError
 from app.services.paper_trading_rule_approval_service import (
     PaperTradingRuleApprovalService,
@@ -42,12 +41,14 @@ class PaperOrderEvaluationService:
     def __init__(
         self,
         market_data: MarketDataService,
-        session_factory: sessionmaker[Session] = SessionLocal,
+        session_factory: sessionmaker[Session],
         feed_message_max_age: timedelta = timedelta(seconds=10),
         feed_message_future_tolerance: timedelta = timedelta(seconds=2),
         percent_price_selector: PercentPriceReferenceSelector | None = None,
         percent_price_evaluator: PercentPriceEvaluator | None = None,
     ) -> None:
+        if session_factory is None:
+            raise ValueError("Se requiere una fábrica de sesiones para evaluar órdenes PAPER.")
         if feed_message_max_age <= timedelta(0) or feed_message_future_tolerance < timedelta(0):
             raise ValueError("Las ventanas temporales del feed deben ser válidas.")
         self._market_data = market_data
