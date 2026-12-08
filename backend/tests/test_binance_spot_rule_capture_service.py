@@ -161,7 +161,7 @@ def test_capture_rejects_missing_duplicate_invalid_or_overprecision_filters(filt
         service.capture_symbol("BTCUSDT")
 
 
-def test_capture_rejects_unknown_or_unmodelled_price_or_position_filter(, isolated_database):
+def test_capture_rejects_unknown_or_unmodelled_price_or_position_filter(isolated_database):
     # These filters can constrain a plain Spot LIMIT BUY. Until the paper
     # validator models them, capture must fail closed rather than discard them.
     for filter_type in (
@@ -170,12 +170,12 @@ def test_capture_rejects_unknown_or_unmodelled_price_or_position_filter(, isolat
     ):
         payload = _payload()
         payload["symbols"][0]["filters"].append({"filterType": filter_type})
-        service, _ = _service(payload)
+        service, _ = _service(payload, session_factory=isolated_database.session_factory)
         with pytest.raises(BinanceRuleUnsupportedFilterError):
             service.capture_symbol("BTCUSDT")
 
 
-def test_capture_rejects_notional_maximum_that_model_cannot_enforce(, isolated_database):
+def test_capture_rejects_notional_maximum_that_model_cannot_enforce(isolated_database):
     payload = _payload()
     payload["symbols"][0]["filters"] = [
         row for row in payload["symbols"][0]["filters"]
@@ -184,7 +184,7 @@ def test_capture_rejects_notional_maximum_that_model_cannot_enforce(, isolated_d
     payload["symbols"][0]["filters"].append({
         "filterType": "NOTIONAL", "minNotional": "5", "maxNotional": "100000",
     })
-    service, _ = _service(payload)
+    service, _ = _service(payload, session_factory=isolated_database.session_factory)
     with pytest.raises(BinanceRuleUnsupportedFilterError):
         service.capture_symbol("BTCUSDT")
 
@@ -204,7 +204,7 @@ def test_capture_rejects_non_trading_or_non_spot_symbols(overrides, isolated_dat
         service.capture_symbol("BTCUSDT")
 
 
-def test_capture_rejects_duplicate_symbol_rows_and_invalid_json(, isolated_database):
+def test_capture_rejects_duplicate_symbol_rows_and_invalid_json(isolated_database):
     service, _ = _service({"symbols": [_payload()["symbols"][0], _payload()["symbols"][0]]}, session_factory=isolated_database.session_factory)
     with pytest.raises(BinanceRuleSymbolUnavailableError):
         service.capture_symbol("BTCUSDT")
@@ -277,7 +277,7 @@ def test_capture_percent_price_persists_parameters_but_keeps_rule_pending(isolat
 def test_capture_rejects_malformed_percent_price_parameters(percent_filter, isolated_database):
     payload = _payload()
     payload["symbols"][0]["filters"].append(percent_filter)
-    service, _ = _service(payload)
+    service, _ = _service(payload, session_factory=isolated_database.session_factory)
     with pytest.raises(BinanceRuleSourceError):
         service.capture_symbol("BTCUSDT")
 
