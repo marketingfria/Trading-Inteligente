@@ -1,15 +1,18 @@
 from dataclasses import replace
+from pathlib import Path
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.db.base import Base
 from app.db.models import PaperTradingRuleModel, PaperOrderModel
-from app.db.session import create_database_runtime
+from app.db.session import DATABASE_URL, create_database_runtime
 from app.services.paper_trading_rule_approval_service import (
     PaperTradingRuleApprovalService,
     TradingRuleInputError,
@@ -35,6 +38,43 @@ def isolated_database(tmp_path):
         yield runtime
     finally:
         runtime.dispose()
+
+
+@pytest.fixture
+def postgres_concurrency_database():
+    if not DATABASE_URL.startswith("postgresql"):
+        pytest.skip("La concurrencia con bloqueos de fila requiere PostgreSQL.")
+    admin_engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    schema = f"test_rule_race_{uuid4().hex}"
+    with admin_engine.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    runtime = create_database_runtime(DATABASE_URL)
+
+    def _set_test_search_path(dbapi_connection, *_connection_info):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute(f'SET search_path TO "{schema}"')
+        finally:
+            cursor.close()
+
+    event.listen(runtime.engine, "connect", _set_test_search_path)
+    event.listen(runtime.engine, "checkout", _set_test_search_path)
+    try:
+        config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        config.set_main_option(
+            "script_location",
+            str(Path(__file__).resolve().parents[1] / "alembic"),
+        )
+        with runtime.engine.begin() as connection:
+            config.attributes["connection"] = connection
+            config.attributes["version_table_schema"] = schema
+            command.upgrade(config, "head")
+        yield runtime
+    finally:
+        runtime.dispose()
+        with admin_engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        admin_engine.dispose()
 
 
 def _draft(service=None, *, session_factory=None, **overrides):
@@ -267,7 +307,7 @@ def test_percent_price_rule_remains_blocked_from_reservation_validation(isolated
         PaperTradingRuleValidator().validate(order, validated_approved_snapshot)
 
 
-def test_concurrent_rule_approvals_leave_exactly_one_approved_rule(isolated_database):
+def test_concurrent_rule_approvals_leave_exactly_one_approved_rule(postgres_concurrency_database):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
@@ -276,14 +316,14 @@ def test_concurrent_rule_approvals_leave_exactly_one_approved_rule(isolated_data
     )
 
     symbol = f"RACE{uuid4().hex[:8].upper()}USDT"
-    service = PaperTradingRuleApprovalService(isolated_database.session_factory)
+    service = PaperTradingRuleApprovalService(postgres_concurrency_database.session_factory)
     first = _draft(service, symbol=symbol)
     second = _draft(service, symbol=symbol)
     barrier = Barrier(2)
 
     def approve(rule_id, reason):
         barrier.wait(timeout=10)
-        return PaperTradingRuleApprovalService(isolated_database.session_factory).approve(
+        return PaperTradingRuleApprovalService(postgres_concurrency_database.session_factory).approve(
             rule_id,
             approved_by="concurrency-test",
             approval_reason=reason,
@@ -303,7 +343,7 @@ def test_concurrent_rule_approvals_leave_exactly_one_approved_rule(isolated_data
 
     assert [kind for kind, _ in outcomes].count("APPROVED") == 1
     assert [kind for kind, _ in outcomes].count("CONFLICT") == 1
-    with isolated_database.session_factory() as session:
+    with postgres_concurrency_database.session_factory() as session:
         approved = session.scalars(
             select(PaperTradingRuleModel).where(
                 PaperTradingRuleModel.symbol == symbol,
