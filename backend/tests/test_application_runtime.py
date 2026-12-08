@@ -1,7 +1,7 @@
 import pytest
 
 from app.db.base import Base
-from app.db.session import create_database_runtime
+from app.db.runtime import create_database_runtime
 from app.services.application_runtime import create_application_runtime
 from app.services.paper_position_service import PaperPositionService
 
