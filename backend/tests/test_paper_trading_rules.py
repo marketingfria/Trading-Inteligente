@@ -115,6 +115,10 @@ def _order(symbol, *, quantity=Decimal("0.100"), price=Decimal("100.00")):
     )
 
 
+def test_rule_service_requires_explicit_session_factory():
+    with pytest.raises(ValueError, match="fábrica de sesiones"):
+        PaperTradingRuleApprovalService(None)
+
 def test_rule_draft_is_not_approved_and_versions_are_incremented(isolated_database):
     service = PaperTradingRuleApprovalService(isolated_database.session_factory)
     symbol = f"VERSION{uuid4().hex[:8].upper()}USDT"
