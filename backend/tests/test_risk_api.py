@@ -160,14 +160,14 @@ def test_internal_guard_rejects_short_position_before_writing_anything():
         entry_price="100", stop_price="105", idempotency_key="short-blocked-key-001",
     )
     with pytest.raises(UnsupportedPaperPositionSideError):
-        PaperPositionService().open_position(request)
+        PaperPositionService(SessionLocal).open_position(request)
     with SessionLocal() as session:
         assert session.query(PaperPositionModel).count() == 0
 
 
 def test_internal_guard_opens_position_and_exposure_is_used_by_risk_endpoint():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
-    service = PaperPositionService()
+    service = PaperPositionService(SessionLocal)
     opened = service.open_position(_open_request("open-position-key-1"))
     assert opened.decision == "OPENED"
     assert opened.status == "OPEN"
@@ -182,7 +182,7 @@ def test_internal_guard_opens_position_and_exposure_is_used_by_risk_endpoint():
 
 def test_internal_guard_rejects_quantity_above_risk_limit():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
-    service = PaperPositionService()
+    service = PaperPositionService(SessionLocal)
     with pytest.raises(PositionRiskRejectedError) as error:
         service.open_position(_open_request("too-large-position-key", "1.1"))
     assert error.value.suggested_quantity == Decimal("1.00000000")
@@ -190,7 +190,7 @@ def test_internal_guard_rejects_quantity_above_risk_limit():
 
 def test_open_position_is_idempotent_and_conflicting_reuse_is_rejected():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
-    service = PaperPositionService()
+    service = PaperPositionService(SessionLocal)
     first = service.open_position(_open_request("same-open-key-0001", "0.5"))
     second = service.open_position(_open_request("same-open-key-0001", "0.5"))
     assert first.position_id == second.position_id
@@ -201,7 +201,7 @@ def test_open_position_is_idempotent_and_conflicting_reuse_is_rejected():
 
 def test_close_position_removes_exposure_and_is_idempotent():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
-    service = PaperPositionService()
+    service = PaperPositionService(SessionLocal)
     opened = service.open_position(_open_request("open-to-close-key-001", "0.5"))
     close_request = ClosePaperPositionRequest(idempotency_key="close-position-key-01")
     closed = service.close_position(opened.position_id, close_request)
@@ -216,7 +216,7 @@ def test_close_position_removes_exposure_and_is_idempotent():
 
 def test_close_rejects_a_different_key_after_position_is_closed():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
-    service = PaperPositionService()
+    service = PaperPositionService(SessionLocal)
     opened = service.open_position(_open_request("open-close-state-key-01", "0.5"))
     service.close_position(opened.position_id, ClosePaperPositionRequest(
         idempotency_key="first-close-position-key"
@@ -235,7 +235,7 @@ def test_concurrent_position_opens_serialize_risk_capacity():
     barrier = Barrier(2)
 
     def attempt(key: str):
-        service = PaperPositionService()
+        service = PaperPositionService(SessionLocal)
         barrier.wait()
         try:
             return service.open_position(_open_request(key, "0.6"))
@@ -256,7 +256,7 @@ def test_open_idempotency_compares_cost_assumptions_and_closed_replay_stays_clos
     from app.services.paper_position_service import PositionIdempotencyConflictError
 
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
-    service = PaperPositionService()
+    service = PaperPositionService(SessionLocal)
     original = _open_request("same-costs-idempotency-key")
     opened = service.open_position(original)
     with pytest.raises(PositionIdempotencyConflictError):
@@ -277,7 +277,7 @@ def test_internal_guard_requires_portfolio():
     from app.services.paper_position_service import PortfolioMissingForPositionError
 
     with pytest.raises(PortfolioMissingForPositionError):
-        PaperPositionService().open_position(_open_request("requires-portfolio-key"))
+        PaperPositionService(SessionLocal).open_position(_open_request("requires-portfolio-key"))
 
 
 
@@ -391,7 +391,7 @@ def test_position_audit_history_prevents_position_deletion():
     assert audit_foreign_key.ondelete == "RESTRICT"
 
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
-    opened = PaperPositionService().open_position(
+    opened = PaperPositionService(SessionLocal).open_position(
         _open_request("audit-preserve-position-key")
     )
 
