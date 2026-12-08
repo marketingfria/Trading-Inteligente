@@ -48,15 +48,12 @@ def _payload(symbol="BTCUSDT", **overrides):
     return {"timezone": "UTC", "symbols": [row]}
 
 
-def _service(payload=None, *, clock=None, session_factory=None):
+def _service(payload=None, *, session_factory, clock=None):
     raw = json.dumps(payload or _payload(), separators=(",", ":")).encode()
-    service_kwargs = {}
-    if session_factory is not None:
-        service_kwargs["session_factory"] = session_factory
     return BinanceSpotRuleCaptureService(
+        session_factory=session_factory,
         fetcher=lambda symbol: raw,
         clock=clock or (lambda: datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)),
-        **service_kwargs,
     ), raw
 
 
@@ -157,14 +154,14 @@ def test_capture_is_idempotent_for_same_symbol_and_response(isolated_database):
         ],
     ],
 )
-def test_capture_rejects_missing_duplicate_invalid_or_overprecision_filters(filters):
+def test_capture_rejects_missing_duplicate_invalid_or_overprecision_filters(filters, isolated_database):
     payload = _payload(filters=filters)
-    service, _ = _service(payload)
+    service, _ = _service(payload, session_factory=isolated_database.session_factory)
     with pytest.raises(BinanceRuleSourceError):
         service.capture_symbol("BTCUSDT")
 
 
-def test_capture_rejects_unknown_or_unmodelled_price_or_position_filter():
+def test_capture_rejects_unknown_or_unmodelled_price_or_position_filter(, isolated_database):
     # These filters can constrain a plain Spot LIMIT BUY. Until the paper
     # validator models them, capture must fail closed rather than discard them.
     for filter_type in (
@@ -178,7 +175,7 @@ def test_capture_rejects_unknown_or_unmodelled_price_or_position_filter():
             service.capture_symbol("BTCUSDT")
 
 
-def test_capture_rejects_notional_maximum_that_model_cannot_enforce():
+def test_capture_rejects_notional_maximum_that_model_cannot_enforce(, isolated_database):
     payload = _payload()
     payload["symbols"][0]["filters"] = [
         row for row in payload["symbols"][0]["filters"]
@@ -201,18 +198,21 @@ def test_capture_rejects_notional_maximum_that_model_cannot_enforce():
         {"permissions": ["MARGIN"]},
     ],
 )
-def test_capture_rejects_non_trading_or_non_spot_symbols(overrides):
-    service, _ = _service(_payload(**overrides))
+def test_capture_rejects_non_trading_or_non_spot_symbols(overrides, isolated_database):
+    service, _ = _service(_payload(**overrides), session_factory=isolated_database.session_factory)
     with pytest.raises(BinanceRuleSymbolUnavailableError):
         service.capture_symbol("BTCUSDT")
 
 
-def test_capture_rejects_duplicate_symbol_rows_and_invalid_json():
-    service, _ = _service({"symbols": [_payload()["symbols"][0], _payload()["symbols"][0]]})
+def test_capture_rejects_duplicate_symbol_rows_and_invalid_json(, isolated_database):
+    service, _ = _service({"symbols": [_payload()["symbols"][0], _payload()["symbols"][0]]}, session_factory=isolated_database.session_factory)
     with pytest.raises(BinanceRuleSymbolUnavailableError):
         service.capture_symbol("BTCUSDT")
 
-    invalid = BinanceSpotRuleCaptureService(fetcher=lambda symbol: b"{not-json")
+    invalid = BinanceSpotRuleCaptureService(
+        session_factory=isolated_database.session_factory,
+        fetcher=lambda symbol: b"{not-json",
+    )
     with pytest.raises(BinanceRuleSourceError):
         invalid.capture_symbol("BTCUSDT")
 
@@ -274,7 +274,7 @@ def test_capture_percent_price_persists_parameters_but_keeps_rule_pending(isolat
         {"filterType": "PERCENT_PRICE", "multiplierUp": "1.2", "multiplierDown": "0.8", "avgPriceMins": True},
     ],
 )
-def test_capture_rejects_malformed_percent_price_parameters(percent_filter):
+def test_capture_rejects_malformed_percent_price_parameters(percent_filter, isolated_database):
     payload = _payload()
     payload["symbols"][0]["filters"].append(percent_filter)
     service, _ = _service(payload)
@@ -294,3 +294,8 @@ def test_capture_percent_price_allows_zero_interval_but_keeps_rule_pending(isola
     result = service.capture_symbol("BTCUSDT")
     assert result.rule.percent_price_avg_price_mins == 0
     assert result.rule.validation_status == "PENDING"
+
+
+def test_capture_requires_explicit_session_factory():
+    with pytest.raises(ValueError, match="fábrica de sesiones"):
+        BinanceSpotRuleCaptureService(session_factory=None)
