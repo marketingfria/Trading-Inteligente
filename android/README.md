@@ -39,6 +39,7 @@ installed. Open **Trading Inteligente - Prueba** and press
 **Comprobar motor Python**. The probe checks:
 
 - import of the existing `trading_engine` package;
+- SQLAlchemy ORM with app-private SQLite create/write/close/reopen/read;
 - safe initial engine state;
 - Ed25519 sign/verify;
 - persistence and reload of a public trusted key in app-private SQLite;
@@ -49,7 +50,7 @@ If the screen reports persistence as pending, force-stop the test app, reopen it
 and run the check again. A persistence PASS requires a new process to observe
 the same trusted-key and anti-replay records.
 
-The signing key is generated ephemerally for the probe and is not stored.
+The signing key is generated ephemerally for the probe and is not stored. The SQLAlchemy probe uses a separate local database and does not migrate or modify the original app's records.
 No Binance connection, API credentials, network permission, order placement,
 or trading cycle is included.
 
