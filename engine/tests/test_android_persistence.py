@@ -1,82 +1,61 @@
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
-import base64
+import sqlite3
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import pytest
 
 from trading_engine.android_persistence import (
-    PENDING_RESTART,
-    PERSISTENCE_PASS,
-    check_android_persistence,
+    PENDING_RESTART, PERSISTENCE_PASS, check_android_persistence,
 )
-from trading_engine.replay_protection import SQLiteReplayProtectionStore
-from trading_engine.source_manifest import SourceDatasetManifest, canonical_manifest_bytes
-from trading_engine.trusted_keys import SQLiteTrustedKeyStore
 
 
 def _seed_security_stores(root: Path) -> None:
-    private_key = Ed25519PrivateKey.generate()
-    now = datetime.now(timezone.utc).replace(microsecond=0)
-    key_id = "android-persistence-test-key"
-    unsigned = SourceDatasetManifest(
-        manifest_version=1,
-        manifest_id="android-persistence-test-manifest",
-        ingestion_id="android-persistence-test-ingestion",
-        source="ANDROID_PERSISTENCE_TEST",
-        market="SPOT",
-        endpoint="LOCAL_TEST",
-        symbol="BTCUSDT",
-        interval="1m",
-        requested_start=now - timedelta(minutes=2),
-        requested_end=now - timedelta(minutes=1),
-        captured_at=now,
-        issued_at=now + timedelta(seconds=1),
-        bar_count=1,
-        first_open_time=now - timedelta(minutes=2),
-        last_open_time=now - timedelta(minutes=2),
-        gaps=(),
-        normalized_sha256="a" * 64,
-        raw_payload_sha256=None,
-        normalizer_version="test-1",
-        key_id=key_id,
-        signature_b64="pending",
-    )
-    signature = private_key.sign(canonical_manifest_bytes(unsigned))
-    manifest = SourceDatasetManifest(
-        **{
-            field: getattr(unsigned, field)
-            for field in unsigned.__dataclass_fields__
-            if field != "signature_b64"
-        },
-        signature_b64=base64.b64encode(signature).decode("ascii"),
-    )
-    SQLiteTrustedKeyStore(root / "trusted-keys.sqlite3").add_key(
-        key_id, private_key.public_key(), created_at=now
-    )
-    SQLiteReplayProtectionStore(root / "replay.sqlite3").claim(
-        manifest, dataset_sha256="b" * 64
-    )
+    with sqlite3.connect(root / "trusted-keys.sqlite3") as connection:
+        connection.execute("""CREATE TABLE trusted_ed25519_keys (
+            key_id TEXT PRIMARY KEY, public_key_b64 TEXT NOT NULL, status TEXT NOT NULL,
+            created_at TEXT NOT NULL, revoked_at TEXT, revocation_reason TEXT)""")
+        connection.execute(
+            "INSERT INTO trusted_ed25519_keys VALUES (?, ?, 'active', ?, NULL, NULL)",
+            ("stable-key", "cHVibGljLWtleQ==", "2026-01-01T00:00:00+00:00"),
+        )
+    with sqlite3.connect(root / "replay.sqlite3") as connection:
+        connection.execute("""CREATE TABLE authenticated_source_receipts (
+            manifest_id TEXT NOT NULL UNIQUE, ingestion_id TEXT NOT NULL UNIQUE,
+            manifest_sha256 TEXT NOT NULL, dataset_sha256 TEXT NOT NULL,
+            key_id TEXT NOT NULL, accepted_at TEXT NOT NULL)""")
+        connection.execute(
+            "INSERT INTO authenticated_source_receipts VALUES (?, ?, ?, ?, ?, ?)",
+            ("stable-manifest", "stable-ingestion", "a" * 64, "b" * 64,
+             "stable-key", "2026-01-01T00:00:00+00:00"),
+        )
 
 
-def test_android_persistence_requires_a_new_process_and_retains_security_records(tmp_path: Path) -> None:
+def test_android_persistence_requires_new_process_and_same_records(tmp_path: Path) -> None:
     data_dir = tmp_path / "app-files"
-    compatibility_dir = data_dir / "trading-inteligente" / "compatibility"
-    compatibility_dir.mkdir(parents=True)
-    _seed_security_stores(compatibility_dir)
+    root = data_dir / "trading-inteligente" / "compatibility"
+    root.mkdir(parents=True)
+    _seed_security_stores(root)
+    assert check_android_persistence(data_dir, process_id="one") == PENDING_RESTART
+    assert check_android_persistence(data_dir, process_id="one") == PENDING_RESTART
+    assert check_android_persistence(data_dir, process_id="two") == PERSISTENCE_PASS
 
-    assert check_android_persistence(data_dir, process_id="process-one") == PENDING_RESTART
-    assert check_android_persistence(data_dir, process_id="process-one") == PENDING_RESTART
-    assert check_android_persistence(data_dir, process_id="process-two") == PERSISTENCE_PASS
+
+def test_android_persistence_rejects_changed_security_records(tmp_path: Path) -> None:
+    data_dir = tmp_path / "app-files"
+    root = data_dir / "trading-inteligente" / "compatibility"
+    root.mkdir(parents=True)
+    _seed_security_stores(root)
+    assert check_android_persistence(data_dir, process_id="one") == PENDING_RESTART
+    with sqlite3.connect(root / "trusted-keys.sqlite3") as connection:
+        connection.execute("UPDATE trusted_ed25519_keys SET public_key_b64='Y2hhbmdlZA=='")
+    with pytest.raises(RuntimeError, match="cambiaron"):
+        check_android_persistence(data_dir, process_id="two")
 
 
 def test_android_persistence_fails_closed_when_security_store_is_missing(tmp_path: Path) -> None:
     data_dir = tmp_path / "app-files"
-    compatibility_dir = data_dir / "trading-inteligente" / "compatibility"
-    compatibility_dir.mkdir(parents=True)
-    (compatibility_dir / "trusted-keys.sqlite3").touch()
-    (compatibility_dir / "replay.sqlite3").touch()
-
-    import pytest
-
-    with pytest.raises(RuntimeError, match="registros persistidos"):
-        check_android_persistence(data_dir, process_id="process-one")
+    root = data_dir / "trading-inteligente" / "compatibility"
+    root.mkdir(parents=True)
+    (root / "trusted-keys.sqlite3").touch()
+    (root / "replay.sqlite3").touch()
+    with pytest.raises(RuntimeError, match="tabla persistida"):
+        check_android_persistence(data_dir, process_id="one")
