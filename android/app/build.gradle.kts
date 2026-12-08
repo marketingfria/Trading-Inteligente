@@ -17,10 +17,10 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
-        // Initial target: modern ARM64 Android phones. Add other ABIs only
-        // after their Python wheels and device behavior are validated.
+        // Python 3.11 supports both ARM ABIs. Include both so the APK can
+        // install on 64-bit and 32-bit Android userspace devices.
         ndk {
-            abiFilters += setOf("arm64-v8a")
+            abiFilters += setOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
