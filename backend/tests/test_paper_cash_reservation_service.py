@@ -1,10 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from threading import Barrier
 from uuid import uuid4
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import create_engine, event, select, func, text, update
 from sqlalchemy.exc import DBAPIError
 
@@ -79,11 +82,27 @@ def reservation_context(tmp_path):
             finally:
                 cursor.close()
 
-        # Apply the isolated schema to every pooled PostgreSQL connection.
+        # Set the isolated schema whenever a pooled connection is checked out;
+        # this also covers connections opened by worker threads in race tests.
         event.listen(runtime.engine, "connect", _set_test_search_path)
+        event.listen(runtime.engine, "checkout", _set_test_search_path)
 
     try:
-        Base.metadata.create_all(bind=runtime.engine)
+        if schema is not None:
+            # Run the real migration chain so PostgreSQL functions and triggers
+            # are present exactly as they are in the deployed database.
+            config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+            config.set_main_option(
+                "script_location",
+                str(Path(__file__).resolve().parents[1] / "alembic"),
+            )
+            with runtime.engine.begin() as connection:
+                config.attributes["connection"] = connection
+                config.attributes["version_table_schema"] = schema
+                command.upgrade(config, "head")
+        else:
+            Base.metadata.create_all(bind=runtime.engine)
+
         portfolio_id = str(uuid4())
         now = datetime.now(timezone.utc)
         symbol = f"BTC{uuid4().hex[:8].upper()}USDT"
