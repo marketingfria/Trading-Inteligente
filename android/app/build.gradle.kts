@@ -17,10 +17,18 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
-        // Python 3.11 supports both ARM ABIs. Include both so the APK can
-        // install on 64-bit and 32-bit Android userspace devices.
+        // Python 3.11 supports both ARM ABIs.
         ndk {
             abiFilters += setOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    // Install this diagnostic build beside the original app. Its separate
+    // package name prevents updates/uninstalls from touching original data.
+    buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
         }
     }
 
@@ -28,7 +36,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-
 }
 
 kotlin {
