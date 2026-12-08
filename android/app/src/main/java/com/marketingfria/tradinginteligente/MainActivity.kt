@@ -42,7 +42,7 @@ class MainActivity : Activity() {
 
     private fun runCompatibilityProbe() {
         testButton.isEnabled = false
-        statusText.text = "Comprobando Python, Ed25519 y SQLite…"
+        statusText.text = "Comprobando Python, Ed25519, SQLAlchemy y SQLite…"
 
         probeExecutor.execute {
             val output = try {
@@ -57,6 +57,8 @@ class MainActivity : Activity() {
                     append("Python: ").append(result.optString("python"))
                     append("\n")
                     append("Ed25519: ").append(result.optString("ed25519"))
+                    append("\n")
+                    append("SQLAlchemy SQLite: ").append(result.optString("sqlalchemy_sqlite", "NO_REPORTADO"))
                     append("\n")
                     append("Claves SQLite: ").append(result.optString("trusted_keys"))
                     append("\n")
