@@ -6,7 +6,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import PaperCashReservationModel, PaperOrderEventModel, PaperOrderModel, PortfolioModel
-from app.db.session import SessionLocal
 from app.schemas.orders import (
     CancelPaperOrderRequest, CreatePaperOrderRequest, PaperOrderResponse,
 )
@@ -35,7 +34,9 @@ class PaperOrderReservationInvariantError(Exception):
 class PaperOrderService:
     """Manage paper intents and atomically release cash reservations on cancellation."""
 
-    def __init__(self, session_factory: sessionmaker[Session] = SessionLocal) -> None:
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        if session_factory is None:
+            raise ValueError("Se requiere una fábrica de sesiones para las órdenes PAPER.")
         self._session_factory = session_factory
 
     def create(self, request: CreatePaperOrderRequest) -> PaperOrderResponse:
@@ -162,5 +163,3 @@ class PaperOrderService:
             decision=decision,
         )
 
-
-paper_order_service = PaperOrderService()
