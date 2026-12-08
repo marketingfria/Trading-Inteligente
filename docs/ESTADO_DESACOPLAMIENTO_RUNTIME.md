@@ -41,6 +41,25 @@ El core aún no está desacoplado de la persistencia global ni preparado para An
 6. Añadir pruebas de importación sin FastAPI ni creación de DB global, aislamiento de dos SQLite, cierre independiente y persistencia tras reapertura.
 7. Ejecutar toda la CI. Solo después iniciar una prueba mínima de compatibilidad Python/SQLite en Android (Chaquopy u otra alternativa).
 
+## Inventario parcial confirmado (auditoría de imports)
+
+Además de `PortfolioService` y `RiskAssessmentService`, la búsqueda directa de módulos Python bajo `backend/app/services/` encontró defaults de `SessionLocal` en:
+
+- `binance_spot_rule_capture_service.py`
+- `market_data_service.py` (también crea el singleton `market_data_service`)
+- `paper_cash_estimate_service.py`
+- `paper_cash_reservation_service.py`
+- `paper_cost_policy_approval_service.py`
+- `paper_order_evaluation_service.py`
+- `paper_order_service.py`
+- `paper_position_service.py`
+- `paper_trading_rule_approval_service.py`
+- `percent_price_rule_validation_service.py`
+- `portfolio_service.py` (también crea `portfolio_service`)
+- `risk_service.py` (también crea `risk_assessment_service`)
+
+`paper_runtime.py` sí compone el grafo PAPER pasando la fábrica explícita, pero importa servicios cuyos módulos conservan compatibilidad global. La auditoría de consumidores en rutas, scripts y pruebas todavía está pendiente; por eso no se han eliminado defaults ni singletons. El siguiente cambio de código debe esperar a cerrar ese inventario y adaptar los consumidores de forma coordinada.
+
 ## Límites que no cambian
 
 - PAPER solamente; Binance pública en solo lectura.
