@@ -11,7 +11,7 @@ intentionally a compatibility prototype, not a trading application.
 - Chaquopy 17.2.0
 - Embedded CPython 3.11
 - Android minSdk 24, targetSdk 35, compileSdk 36
-- Initial ABI: `arm64-v8a`
+- ABIs: `arm64-v8a` and `armeabi-v7a`
 
 The versions are selected from the current compatibility tables:
 Chaquopy 17.2 supports AGP 7.3–9.5 and requires API 24 or newer. Kotlin 2.3.0
@@ -26,18 +26,28 @@ gradle :app:assembleDebug
 ```
 
 The GitHub Actions workflow uses Android SDK setup v4.0.2, builds the debug APK and publishes it as an
-artifact. A successful cloud build is not proof of on-device compatibility.
+artifact. Debug builds use the separate application ID
+`com.marketingfria.tradinginteligente.test` and label
+`Trading Inteligente - Prueba`, so they can be installed alongside the original
+application without replacing its package or app-private data. A successful
+cloud build is not proof of on-device compatibility.
 
 ## On-device check
 
-Install the debug APK on an ARM64 Android device. Open the app and press
+Install the debug APK on a supported ARM Android device. Keep the original app
+installed. Open **Trading Inteligente - Prueba** and press
 **Comprobar motor Python**. The probe checks:
 
 - import of the existing `trading_engine` package;
 - safe initial engine state;
 - Ed25519 sign/verify;
 - persistence and reload of a public trusted key in app-private SQLite;
-- anti-replay rejection using a second store instance.
+- anti-replay rejection using a second store instance;
+- unchanged security-store fingerprints after an app-process restart.
+
+If the screen reports persistence as pending, force-stop the test app, reopen it,
+and run the check again. A persistence PASS requires a new process to observe
+the same trusted-key and anti-replay records.
 
 The signing key is generated ephemerally for the probe and is not stored.
 No Binance connection, API credentials, network permission, order placement,
