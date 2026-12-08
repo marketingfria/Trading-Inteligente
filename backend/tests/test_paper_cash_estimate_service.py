@@ -126,7 +126,7 @@ def test_estimate_rejects_non_long_limit_usdt_orders(cash_estimate_state, change
 
 
 def test_estimate_is_read_only_and_creates_no_reservation_or_ledger_entry(cash_estimate_state):
-    _, order_id, symbol = cash_estimate_state
+    _, order_id, symbol, session_factory = cash_estimate_state
     with session_factory.begin() as session:
         session.add(_policy(symbol))
 
