@@ -14,21 +14,29 @@ android {
         applicationId = "com.marketingfria.tradinginteligente"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
-
-        // Python 3.11 supports both ARM ABIs.
+        versionCode = 2
+        versionName = "0.1.1-test"
         ndk {
             abiFilters += setOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
-    // Install this diagnostic build beside the original app. Its separate
-    // package name prevents updates/uninstalls from touching original data.
+    // A separate package avoids replacing the original app and the older
+    // diagnostic build whose ephemeral signature cannot be reused.
+    signingConfigs {
+        create("stableTest") {
+            storeFile = rootProject.file("ci/trading-inteligente-test.keystore")
+            storePassword = "TI_TEST_ONLY_2026"
+            keyAlias = "trading-inteligente-test"
+            keyPassword = "TI_TEST_ONLY_2026"
+        }
+    }
+
     buildTypes {
         getByName("debug") {
-            applicationIdSuffix = ".test"
-            versionNameSuffix = "-test"
+            applicationIdSuffix = ".test2"
+            versionNameSuffix = "-stable"
+            signingConfig = signingConfigs.getByName("stableTest")
         }
     }
 
