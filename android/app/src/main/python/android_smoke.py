@@ -10,7 +10,7 @@ import uuid
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from trading_engine.replay_protection import (
+from trading_engine.android_persistence import (\n    PENDING_RESTART,\n    PERSISTENCE_PASS,\n    check_android_persistence,\n)\nfrom trading_engine.replay_protection import (
     ReplayProtectionError,
     SQLiteReplayProtectionStore,
 )
