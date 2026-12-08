@@ -46,10 +46,11 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      - name: Restore stable test signing key
-        run: |
-          mkdir -p android/ci
-          echo "${{ secrets.TI_TEST_KEYSTORE_BASE64 }}" | base64 --decode > android/ci/trading-inteligente-test.keystore
+      - name: Restore persistent Android debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: trading-inteligente-android-debug-keystore-v1
       - name: Build ARM64 debug APK
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug
