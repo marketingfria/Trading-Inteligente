@@ -21,22 +21,12 @@ android {
         }
     }
 
-    // A separate package avoids replacing the original app and the older
-    // diagnostic build whose ephemeral signature cannot be reused.
-    signingConfigs {
-        create("stableTest") {
-            storeFile = rootProject.file("ci/trading-inteligente-test.keystore")
-            storePassword = "TI_TEST_ONLY_2026"
-            keyAlias = "trading-inteligente-test"
-            keyPassword = "TI_TEST_ONLY_2026"
-        }
-    }
-
+    // New parallel diagnostic package: does not replace either installed app.
+    // CI caches the debug keystore so later APKs keep the same signing identity.
     buildTypes {
         getByName("debug") {
             applicationIdSuffix = ".test2"
             versionNameSuffix = "-stable"
-            signingConfig = signingConfigs.getByName("stableTest")
         }
     }
 
