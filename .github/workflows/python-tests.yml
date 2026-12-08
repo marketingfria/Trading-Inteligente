@@ -2,7 +2,7 @@ name: Python checks
 
 on:
   push:
-    branches: [main, feature/paper-execution-orchestration, feature/shared-python-persistence-runtime]
+    branches: [main, feature/paper-execution-orchestration, feature/shared-python-persistence-runtime, fix/android-persistence-fingerprint]
   pull_request:
     branches: [main]
 
