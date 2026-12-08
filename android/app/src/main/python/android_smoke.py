@@ -1,0 +1,109 @@
+"""On-device compatibility probe. It does not connect to an exchange or trade."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import base64
+import json
+from pathlib import Path
+import sys
+import uuid
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from trading_engine.replay_protection import (
+    ReplayProtectionError,
+    SQLiteReplayProtectionStore,
+)
+from trading_engine.runtime import TradingEngine
+from trading_engine.source_manifest import (
+    SourceDatasetManifest,
+    canonical_manifest_bytes,
+)
+from trading_engine.trusted_keys import SQLiteTrustedKeyStore
+
+
+def run_probe(private_data_dir: str) -> str:
+    root = Path(private_data_dir) / "trading-inteligente" / "compatibility"
+    root.mkdir(parents=True, exist_ok=True)
+
+    result = {
+        "ok": False,
+        "python": sys.version.split()[0],
+        "ed25519": "NOT_TESTED",
+        "trusted_keys": "NOT_TESTED",
+        "replay_protection": "NOT_TESTED",
+        "message": "",
+    }
+
+    try:
+        snapshot = TradingEngine().snapshot()
+        if snapshot.live_trading_enabled or snapshot.connected:
+            raise RuntimeError("El motor no está en estado seguro inicial.")
+
+        private_key = Ed25519PrivateKey.generate()
+        public_key = private_key.public_key()
+        key_id = "android-smoke-" + uuid.uuid4().hex
+
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        unsigned = SourceDatasetManifest(
+            manifest_version=1,
+            manifest_id="android-manifest-" + uuid.uuid4().hex,
+            ingestion_id="android-ingestion-" + uuid.uuid4().hex,
+            source="ANDROID_COMPATIBILITY_PROBE",
+            market="SPOT",
+            endpoint="LOCAL_PROBE",
+            symbol="BTCUSDT",
+            interval="1m",
+            requested_start=now - timedelta(minutes=2),
+            requested_end=now - timedelta(minutes=1),
+            captured_at=now,
+            issued_at=now + timedelta(seconds=1),
+            bar_count=1,
+            first_open_time=now - timedelta(minutes=2),
+            last_open_time=now - timedelta(minutes=2),
+            gaps=(),
+            normalized_sha256="a" * 64,
+            raw_payload_sha256=None,
+            normalizer_version="android-smoke-1",
+            key_id=key_id,
+            signature_b64="pending",
+        )
+        signature = private_key.sign(canonical_manifest_bytes(unsigned))
+        manifest = SourceDatasetManifest(
+            **{
+                field: getattr(unsigned, field)
+                for field in unsigned.__dataclass_fields__
+                if field != "signature_b64"
+            },
+            signature_b64=base64.b64encode(signature).decode("ascii"),
+        )
+        public_key.verify(signature, canonical_manifest_bytes(manifest))
+        result["ed25519"] = "PASS"
+
+        key_db = root / "trusted-keys.sqlite3"
+        key_store = SQLiteTrustedKeyStore(key_db)
+        key_store.add_key(key_id, public_key, created_at=now)
+        reopened_keys = SQLiteTrustedKeyStore(key_db).load_active_public_keys()
+        reopened_keys[key_id].verify(signature, canonical_manifest_bytes(manifest))
+        result["trusted_keys"] = "PASS"
+
+        replay_db = root / "replay.sqlite3"
+        replay = SQLiteReplayProtectionStore(replay_db)
+        replay.claim(manifest, dataset_sha256="b" * 64)
+        try:
+            SQLiteReplayProtectionStore(replay_db).claim(
+                manifest, dataset_sha256="b" * 64
+            )
+        except ReplayProtectionError:
+            result["replay_protection"] = "PASS"
+        else:
+            raise RuntimeError("El registro anti-repetición permitió reutilizar el manifiesto.")
+
+        result["ok"] = True
+        result["message"] = (
+            "Prueba local completada. No se conectó a Binance ni se generaron órdenes."
+        )
+    except Exception as exc:
+        result["message"] = f"{type(exc).__name__}: {exc}"
+
+    return json.dumps(result, sort_keys=True)
