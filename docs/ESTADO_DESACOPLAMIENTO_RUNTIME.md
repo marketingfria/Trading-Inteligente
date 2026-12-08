@@ -60,6 +60,16 @@ Además de `PortfolioService` y `RiskAssessmentService`, la búsqueda directa de
 
 `paper_runtime.py` sí compone el grafo PAPER pasando la fábrica explícita, pero importa servicios cuyos módulos conservan compatibilidad global. La auditoría de consumidores en rutas, scripts y pruebas todavía está pendiente; por eso no se han eliminado defaults ni singletons. El siguiente cambio de código debe esperar a cerrar ese inventario y adaptar los consumidores de forma coordinada.
 
+## Consumidores heredados localizados en pruebas
+
+La auditoría de `backend/tests/` confirma que no basta con cambiar los constructores: varias pruebas todavía ejercitan deliberadamente la compatibilidad global.
+
+- `test_paper_cash_estimate_service.py` y `test_paper_cost_policy_approval_service.py` usan `SessionLocal`/ `engine`, el singleton `portfolio_service` y crean servicios sin fábrica explícita.
+- `test_paper_order_evaluation_postgres.py`, `test_portfolio_api.py` y `test_risk_api.py` también usan directamente los globals y/o instancian servicios sin inyección.
+- Las pruebas nuevas de runtime aislado y varias pruebas de servicios PAPER ya inyectan una fábrica independiente.
+
+Por tanto, la migración debe separar primero las pruebas de compatibilidad del servidor de las pruebas del core aislado. No se debe borrar el singleton de cartera ni cambiar los defaults mientras esas pruebas sigan dependiendo de ellos. El siguiente grupo de trabajo será migrar los servicios PAPER de menor acoplamiento junto con sus pruebas; después se retirarán los globals de cartera/riesgo y finalmente el runtime por defecto del módulo de persistencia.
+
 ## Límites que no cambian
 
 - PAPER solamente; Binance pública en solo lectura.
