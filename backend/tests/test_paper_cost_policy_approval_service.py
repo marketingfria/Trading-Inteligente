@@ -22,7 +22,9 @@ def approval_state(tmp_path):
     runtime = create_database_runtime(
         f"sqlite:///{tmp_path / 'paper-cost-policy-approval.sqlite3'}"
     )
-    alembic_config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    backend_dir = Path(__file__).resolve().parents[1]
+    alembic_config = Config(str(backend_dir / "alembic.ini"))
+    alembic_config.set_main_option("script_location", str(backend_dir / "alembic"))
     with runtime.engine.begin() as connection:
         alembic_config.attributes["connection"] = connection
         command.upgrade(alembic_config, 'head')
