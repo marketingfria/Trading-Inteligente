@@ -13,7 +13,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import PaperTradingRuleModel
-from app.db.session import SessionLocal
 
 
 class TradingRuleNotFoundError(Exception):
@@ -60,7 +59,9 @@ class TradingRuleSnapshot:
 class PaperTradingRuleApprovalService:
     """Create rule drafts and atomically approve one immutable version per market."""
 
-    def __init__(self, session_factory: sessionmaker[Session] = SessionLocal) -> None:
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        if session_factory is None:
+            raise ValueError("Se requiere una fábrica de sesiones para las reglas PAPER.")
         self._session_factory = session_factory
 
     def create_draft(
@@ -288,5 +289,3 @@ class PaperTradingRuleApprovalService:
             return value.replace(tzinfo=timezone.utc)
         return value.astimezone(timezone.utc)
 
-
-paper_trading_rule_approval_service = PaperTradingRuleApprovalService()
