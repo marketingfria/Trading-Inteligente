@@ -19,6 +19,15 @@ from app.services.market_data_service import MarketDataService
 from app.services.paper_order_evaluation_service import PaperOrderEvaluationService
 
 
+def test_evaluation_service_requires_explicit_session_factory():
+    market = MarketDataService(lambda: None)
+    with pytest.raises(TypeError):
+        PaperOrderEvaluationService(market)
+
+    with pytest.raises(ValueError, match="fábrica de sesiones"):
+        PaperOrderEvaluationService(market, None)
+
+
 @pytest.fixture
 def evaluation_context():
     engine = create_engine(
