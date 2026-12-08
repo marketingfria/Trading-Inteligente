@@ -362,14 +362,19 @@ def test_concurrent_rule_approvals_leave_exactly_one_approved_rule(postgres_conc
             except TradingRuleApprovalConflictError as exc:
                 outcomes.append(("CONFLICT", exc))
 
-    assert [kind for kind, _ in outcomes].count("APPROVED") == 1
-    assert [kind for kind, _ in outcomes].count("CONFLICT") == 1
+    # The market lock serializes approvals. Both calls may succeed in order:
+    # the later approval retires the earlier one. The invariant is one final
+    # APPROVED rule, not exactly one successful API call.
+    assert [kind for kind, _ in outcomes].count("APPROVED") == 2
+    assert [kind for kind, _ in outcomes].count("CONFLICT") == 0
     with postgres_concurrency_database.session_factory() as session:
-        approved = session.scalars(
+        market_rules = session.scalars(
             select(PaperTradingRuleModel).where(
                 PaperTradingRuleModel.symbol == symbol,
                 PaperTradingRuleModel.quote_currency == "USDT",
-                PaperTradingRuleModel.status == "APPROVED",
             )
         ).all()
+        approved = [rule for rule in market_rules if rule.status == "APPROVED"]
+        retired = [rule for rule in market_rules if rule.status == "RETIRED"]
         assert len(approved) == 1
+        assert len(retired) == 1
