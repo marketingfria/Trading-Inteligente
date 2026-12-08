@@ -23,3 +23,34 @@ def test_create_database_runtime_rejects_empty_url():
 
     with pytest.raises(ValueError, match="URL de base de datos"):
         create_database_runtime("   ")
+
+
+def test_host_owned_runtimes_isolate_and_persist_sqlite_data(tmp_path):
+    from app.db.runtime import create_database_runtime as create_host_runtime
+
+    first_path = tmp_path / "host-first.sqlite3"
+    second_path = tmp_path / "host-second.sqlite3"
+    first = create_host_runtime(f"sqlite:///{first_path}")
+    second = create_host_runtime(f"sqlite:///{second_path}")
+
+    try:
+        with first.engine.begin() as connection:
+            connection.execute(text("CREATE TABLE runtime_probe (value TEXT NOT NULL)"))
+            connection.execute(text("INSERT INTO runtime_probe (value) VALUES ('first-only')"))
+        with second.engine.begin() as connection:
+            connection.execute(text("CREATE TABLE runtime_probe (value TEXT NOT NULL)"))
+            connection.execute(text("INSERT INTO runtime_probe (value) VALUES ('second-only')"))
+    finally:
+        first.dispose()
+        second.dispose()
+
+    reopened_first = create_host_runtime(f"sqlite:///{first_path}")
+    reopened_second = create_host_runtime(f"sqlite:///{second_path}")
+    try:
+        with reopened_first.engine.connect() as connection:
+            assert connection.scalar(text("SELECT value FROM runtime_probe")) == "first-only"
+        with reopened_second.engine.connect() as connection:
+            assert connection.scalar(text("SELECT value FROM runtime_probe")) == "second-only"
+    finally:
+        reopened_first.dispose()
+        reopened_second.dispose()
