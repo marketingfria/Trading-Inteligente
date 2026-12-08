@@ -25,7 +25,7 @@ From this directory, with JDK 17 and Android SDK platform 36 installed:
 gradle :app:assembleDebug
 ```
 
-The GitHub Actions workflow builds the debug APK and publishes it as an
+The GitHub Actions workflow uses Android SDK setup v4.0.2, builds the debug APK and publishes it as an
 artifact. A successful cloud build is not proof of on-device compatibility.
 
 ## On-device check
