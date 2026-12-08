@@ -26,16 +26,33 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _run_migrations_on_connection(connection) -> None:
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_type=True,
+        version_table_schema=config.attributes.get("version_table_schema"),
+    )
+    with context.begin_transaction():
+        context.run_migrations()
+
+
 def run_migrations_online() -> None:
+    # Test and embedded hosts may supply an already-isolated connection. This
+    # keeps Alembic on that connection instead of opening DATABASE_URL and
+    # accidentally applying migrations to the application's default schema.
+    supplied_connection = config.attributes.get("connection")
+    if supplied_connection is not None:
+        _run_migrations_on_connection(supplied_connection)
+        return
+
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
-        with context.begin_transaction():
-            context.run_migrations()
+        _run_migrations_on_connection(connection)
 
 
 if context.is_offline_mode():
