@@ -87,22 +87,22 @@ def test_estimate_uses_exactly_one_approved_policy_and_rounds_up(cash_estimate_s
 
 
 def test_estimate_fails_closed_without_approved_policy(cash_estimate_state):
-    _, order_id, symbol = cash_estimate_state
-    with SessionLocal.begin() as session:
+    _, order_id, symbol, session_factory = cash_estimate_state
+    with session_factory.begin() as session:
         session.add(_policy(symbol, status="DRAFT", approved_at=None, approved_by=None, approval_reason=None))
 
     with pytest.raises(CostPolicyNotApprovedError):
-        PaperCashEstimateService().estimate_for_order(__import__("uuid").UUID(order_id))
+        PaperCashEstimateService(session_factory).estimate_for_order(__import__("uuid").UUID(order_id))
 
 
 def test_database_rejects_two_approved_policies_for_same_market(cash_estimate_state):
     from sqlalchemy.exc import IntegrityError
 
     _, _, symbol, session_factory = cash_estimate_state
-    with SessionLocal.begin() as session:
+    with session_factory.begin() as session:
         session.add(_policy(symbol, version=1))
     with pytest.raises(IntegrityError):
-        with SessionLocal.begin() as session:
+        with session_factory.begin() as session:
             session.add(_policy(symbol, version=2))
 
 
@@ -116,18 +116,18 @@ def test_database_rejects_two_approved_policies_for_same_market(cash_estimate_st
 )
 def test_estimate_rejects_non_long_limit_usdt_orders(cash_estimate_state, changes):
     _, order_id, _, session_factory = cash_estimate_state
-    with SessionLocal.begin() as session:
+    with session_factory.begin() as session:
         order = session.scalar(select(PaperOrderModel).where(PaperOrderModel.id == order_id))
         for key, value in changes.items():
             setattr(order, key, value)
 
     with pytest.raises(UnsupportedCashEstimateOrderError):
-        PaperCashEstimateService().estimate_for_order(__import__("uuid").UUID(order_id))
+        PaperCashEstimateService(session_factory).estimate_for_order(__import__("uuid").UUID(order_id))
 
 
 def test_estimate_is_read_only_and_creates_no_reservation_or_ledger_entry(cash_estimate_state):
     _, order_id, symbol = cash_estimate_state
-    with SessionLocal.begin() as session:
+    with session_factory.begin() as session:
         session.add(_policy(symbol))
 
     before = None
@@ -137,9 +137,9 @@ def test_estimate_is_read_only_and_creates_no_reservation_or_ledger_entry(cash_e
             session.query(LedgerEntryModel).count(),
         )
 
-    PaperCashEstimateService().estimate_for_order(__import__("uuid").UUID(order_id))
+    PaperCashEstimateService(session_factory).estimate_for_order(__import__("uuid").UUID(order_id))
 
-    with SessionLocal() as session:
+    with session_factory() as session:
         after = (
             session.query(PaperCashReservationModel).count(),
             session.query(LedgerEntryModel).count(),
