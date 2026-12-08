@@ -319,6 +319,27 @@ def test_concurrent_rule_approvals_leave_exactly_one_approved_rule(postgres_conc
     service = PaperTradingRuleApprovalService(postgres_concurrency_database.session_factory)
     first = _draft(service, symbol=symbol)
     second = _draft(service, symbol=symbol)
+
+    # Diagnostic guard: prove that migrations and worker sessions see the same
+    # temporary PostgreSQL schema and that the partial unique index is present.
+    with postgres_concurrency_database.session_factory() as diagnostic_session:
+        diagnostic = diagnostic_session.execute(text("""
+            SELECT current_schema() AS current_schema,
+                   current_schemas(true) AS current_schemas,
+                   current_setting('search_path') AS search_path,
+                   current_database() AS current_database,
+                   to_regclass('paper_trading_rules')::text AS rules_table,
+                   (SELECT schemaname || '.' || indexname || ': ' || indexdef
+                      FROM pg_indexes
+                     WHERE tablename = 'paper_trading_rules'
+                       AND indexname = 'uq_paper_trading_rules_one_approved_per_market'
+                     LIMIT 1) AS approval_index
+        """)).mappings().one()
+        diagnostic = dict(diagnostic)
+        diagnostic["dialect"] = diagnostic_session.get_bind().dialect.name
+    assert diagnostic["dialect"] == "postgresql", diagnostic
+    assert diagnostic["rules_table"] is not None, diagnostic
+    assert diagnostic["approval_index"] is not None, diagnostic
     barrier = Barrier(2)
 
     def approve(rule_id, reason):
