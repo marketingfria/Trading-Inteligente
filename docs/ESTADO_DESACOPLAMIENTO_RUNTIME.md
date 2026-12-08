@@ -2,48 +2,52 @@
 
 Fecha: 2026-12-07
 Rama: `feature/shared-python-persistence-runtime`
-Commit validado: `f33a5233743ac1e146e0ec8e76c8eb4aeb9f94a6`
+Último commit validado: `1f87491a5a4ba934ce8d5745f743ef985b989f4f`
 
-## Validación
+## Validación CI
 
-El workflow `Python checks` terminó con conclusión `success`:
-https://github.com/marketingfria/Trading-Inteligente/actions/runs/47932824807
+El workflow `Python checks` terminó correctamente en la ejecución #667:
+https://github.com/marketingfria/Trading-Inteligente/actions/runs/47965573366
 
-El job `tests` completó correctamente las validaciones de instalación, migraciones SQLite/PostgreSQL, configuración Docker Compose, construcción de imagen, smoke tests, pruebas PostgreSQL y validación de respaldos.
+Resultado registrado: **568 pruebas aprobadas, 0 fallidas y 40 advertencias**. También pasaron instalación, migraciones SQLite/PostgreSQL, construcción de imagen, smoke tests Docker Compose (incluida persistencia tras recrear contenedores), pruebas PostgreSQL y validación del paquete de backup.
 
-## Qué quedó demostrado
+La corrección de la prueba de aprobaciones concurrentes establece el invariante correcto: las operaciones se serializan; al final debe existir una sola regla `APPROVED` por mercado y la anterior queda `RETIRED`. No se exige que la segunda petición devuelva necesariamente `CONFLICT`.
 
-- `TradingApplicationRuntime` compone cartera, riesgo y servicios PAPER usando una fábrica de sesiones recibida por parámetro.
-- Dos instancias creadas con fábricas distintas conservan referencias de persistencia independientes en las pruebas actuales.
+## Qué está demostrado
+
+- `TradingApplicationRuntime` compone cartera, riesgo y servicios PAPER con una fábrica de sesiones recibida por parámetro.
+- Las pruebas existentes verifican runtimes SQLite separados con fábricas distintas.
 - FastAPI obtiene cartera, riesgo y PAPER desde `application.state.runtime`.
+- El flujo validado continúa siendo PAPER; no demuestra capacidad de operar con fondos reales.
 
-## Bloqueos que siguen abiertos
+## Bloqueos técnicos abiertos
 
-El core todavía no está desacoplado de la persistencia global ni listo para empaquetarse en Android:
+El core aún no está desacoplado de la persistencia global ni preparado para Android:
 
 - `backend/app/db/session.py` crea `_default_runtime`, `engine` y `SessionLocal` durante la importación.
 - `backend/app/main.py` importa `SessionLocal`, lo usa como valor predeterminado de `create_app` y ejecuta `app = create_app()` al importar.
-- Los módulos de cartera, riesgo, datos de mercado y servicios PAPER aún conservan constructores con `SessionLocal` predeterminado y/o singletons globales.
-- `application_runtime.py` importa esos módulos; por tanto, su composición por instancia no elimina por sí sola los efectos globales de importación.
-- El inventario de consumidores de esos singletons y de `SessionLocal` todavía no está completo.
+- `PortfolioService` y `RiskAssessmentService` conservan `SessionLocal` como valor predeterminado.
+- `risk_service.py` crea además el singleton global `risk_assessment_service`.
+- `application_runtime.py` inyecta una fábrica explícita, pero importa módulos que aún contienen esos defaults/singletons; por tanto, la composición aislada no elimina los efectos globales de importación.
+- El inventario completo de consumidores de `SessionLocal`, `engine` y singletons aún no se ha cerrado.
 
-## Siguiente secuencia obligatoria
+## Próximos pasos obligatorios
 
-1. Completar el inventario de referencias e importadores en todo `backend/` y `tests/`, incluyendo rutas, scripts, tareas de fondo y pruebas.
-2. Clasificar cada referencia como dependencia del adaptador FastAPI, compatibilidad heredada o dependencia real del core.
-3. Migrar consumidores por grupos pequeños, sin eliminar singletons hasta que no queden referencias activas.
-4. Hacer que los servicios del core requieran explícitamente una fábrica de sesiones y que el host sea dueño de crear/cerrar `DatabaseRuntime`.
-5. Mover la creación de la app FastAPI y su runtime por defecto a un punto de entrada de servidor, evitando construcción de aplicación y base de datos al importar el core.
-6. Añadir pruebas de importación sin FastAPI, aislamiento de dos SQLite, cierre independiente y persistencia tras reapertura.
-7. Ejecutar toda la batería CI. Solo después iniciar la prueba de empaquetado Python/SQLite en Android.
+1. Completar el inventario de referencias e importadores en todo `backend/`, scripts y pruebas.
+2. Clasificar cada uso como adaptador del servidor, compatibilidad heredada o dependencia del core.
+3. Migrar consumidores por grupos pequeños y adaptar sus pruebas antes de retirar defaults o singletons.
+4. Hacer que los servicios del core requieran una fábrica de sesiones explícita.
+5. Separar la creación/cierre del runtime de base de datos y la construcción de FastAPI del import del core.
+6. Añadir pruebas de importación sin FastAPI ni creación de DB global, aislamiento de dos SQLite, cierre independiente y persistencia tras reapertura.
+7. Ejecutar toda la CI. Solo después iniciar una prueba mínima de compatibilidad Python/SQLite en Android (Chaquopy u otra alternativa).
 
 ## Límites que no cambian
 
 - PAPER solamente; Binance pública en solo lectura.
-- No activar órdenes reales ni cambiar reglas de riesgo.
+- No activar órdenes reales ni modificar estrategia o políticas de riesgo.
 - Los valores de riesgo existentes no se consideran aprobados por el usuario.
 - No crear infraestructura de pago, credenciales ni secretos.
 - No generar APK ni desplegar VPS en esta fase.
 - No fusionar PRs sin autorización expresa.
 
-Este documento registra el estado comprobado; no declara completado el desacoplamiento.
+Este documento refleja el estado validado y **no declara completado el desacoplamiento ni la aplicación Android**.
