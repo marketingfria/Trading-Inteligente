@@ -292,7 +292,7 @@ def _paper_order_request(key: str, order_type: str = "MARKET") -> CreatePaperOrd
 
 def test_paper_order_intent_is_persisted_without_risk_approval_or_exposure_reservation():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
-    service = PaperOrderService()
+    service = PaperOrderService(SessionLocal)
     order = service.create(_paper_order_request("paper-order-create-key"))
     assert order.status == "AWAITING_PRICE"
     assert order.risk_decision == "NOT_EVALUATED"
@@ -312,7 +312,7 @@ def test_paper_order_intent_is_persisted_without_risk_approval_or_exposure_reser
 
 def test_paper_order_creation_is_idempotent_and_rejects_changed_payload():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
-    service = PaperOrderService()
+    service = PaperOrderService(SessionLocal)
     request = _paper_order_request("paper-order-idempotency-key")
     first = service.create(request)
     second = service.create(request)
@@ -328,7 +328,7 @@ def test_paper_order_creation_is_idempotent_and_rejects_changed_payload():
 
 def test_paper_order_cancel_is_idempotent_and_does_not_create_position():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
-    service = PaperOrderService()
+    service = PaperOrderService(SessionLocal)
     order = service.create(_paper_order_request("paper-order-to-cancel"))
     cancel_request = CancelPaperOrderRequest(idempotency_key="paper-order-cancel-key")
     cancelled = service.cancel(order.order_id, cancel_request)
@@ -342,7 +342,7 @@ def test_paper_order_cancel_is_idempotent_and_does_not_create_position():
 
 def test_paper_order_rejects_second_cancel_key_and_cross_action_key_reuse():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
-    service = PaperOrderService()
+    service = PaperOrderService(SessionLocal)
     order = service.create(_paper_order_request("paper-order-cross-action"))
     with pytest.raises(PaperOrderIdempotencyConflictError):
         service.cancel(order.order_id, CancelPaperOrderRequest(
@@ -380,7 +380,7 @@ def test_limit_order_requires_limit_price_and_market_order_rejects_it():
 
 def test_paper_order_service_requires_portfolio():
     with pytest.raises(PortfolioMissingForOrderError):
-        PaperOrderService().create(_paper_order_request("paper-order-no-portfolio"))
+        PaperOrderService(SessionLocal).create(_paper_order_request("paper-order-no-portfolio"))
 
 
 
