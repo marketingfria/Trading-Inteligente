@@ -14,7 +14,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import PaperTradingRuleModel, PercentPriceRuleValidationModel
-from app.db.session import SessionLocal
 from app.services.paper_trading_rule_approval_service import (
     PaperTradingRuleApprovalService,
     TradingRuleSnapshot,
@@ -37,9 +36,11 @@ class PercentPriceRuleValidationService:
         *,
         selector: PercentPriceReferenceSelector | None = None,
         evaluator: PercentPriceEvaluator | None = None,
-        session_factory: sessionmaker[Session] = SessionLocal,
+        session_factory: sessionmaker[Session],
         max_rule_age: timedelta = timedelta(hours=24),
     ) -> None:
+        if session_factory is None:
+            raise ValueError("Se requiere una fábrica de sesiones para validar reglas PERCENT_PRICE.")
         if max_rule_age <= timedelta(0):
             raise ValueError("La antigüedad máxima de la regla debe ser positiva.")
         self._selector = selector or PercentPriceReferenceSelector()
@@ -202,5 +203,3 @@ class PercentPriceRuleValidationService:
             return value.replace(tzinfo=timezone.utc)
         return value.astimezone(timezone.utc)
 
-
-percent_price_rule_validation_service = PercentPriceRuleValidationService()
