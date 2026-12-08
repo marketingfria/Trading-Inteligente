@@ -77,6 +77,10 @@ def validation_context():
     engine.dispose()
 
 
+def test_percent_price_validation_requires_explicit_session_factory():
+    with pytest.raises(ValueError, match="fábrica de sesiones"):
+        PercentPriceRuleValidationService(session_factory=None)
+
 def test_validates_pending_rule_and_persists_immutable_reference_evidence(validation_context):
     engine, factory, now, rule, selector, service = validation_context
 
