@@ -1,0 +1,5 @@
+# Android embedded-Python dependency set for Chaquopy + CPython 3.11.
+# Keep separate from engine/pyproject.toml: backend/server installs use the
+# normal platform-specific cryptography release range.
+cryptography==42.0.8
+cffi==1.17.1
