@@ -75,7 +75,7 @@ def reservation_context(tmp_path):
         def _set_test_search_path(dbapi_connection, _connection_record):
             cursor = dbapi_connection.cursor()
             try:
-                cursor.execute(f'SET search_path TO "{schema}", public')
+                cursor.execute(f'SET search_path TO "{schema}"')
             finally:
                 cursor.close()
 
