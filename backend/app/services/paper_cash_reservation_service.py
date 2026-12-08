@@ -15,7 +15,6 @@ from app.db.models import (
     PaperTradingRuleModel,
     PortfolioModel,
 )
-from app.db.session import SessionLocal
 from app.services.paper_cash_estimate_service import PaperCashEstimateService
 from app.services.portfolio_service import PortfolioService
 from app.services.paper_trading_rule_approval_service import (
@@ -104,13 +103,15 @@ class PaperCashReservationService:
 
     def __init__(
         self,
-        session_factory: sessionmaker[Session] = SessionLocal,
+        session_factory: sessionmaker[Session],
         estimate_service: PaperCashEstimateService | None = None,
         trading_rule_validator: PaperTradingRuleValidator | None = None,
         max_rule_age: timedelta = timedelta(hours=24),
         percent_price_selector: PercentPriceReferenceSelector | None = None,
         percent_price_evaluator: PercentPriceEvaluator | None = None,
     ) -> None:
+        if session_factory is None:
+            raise ValueError("Se requiere una fábrica de sesiones para reservar efectivo PAPER.")
         if max_rule_age <= timedelta(0):
             raise ValueError("La antigüedad máxima de reglas debe ser positiva.")
         self._session_factory = session_factory
@@ -473,5 +474,3 @@ class PaperCashReservationService:
             percent_price_evidence=reservation.percent_price_evidence,
         )
 
-
-paper_cash_reservation_service = PaperCashReservationService()
