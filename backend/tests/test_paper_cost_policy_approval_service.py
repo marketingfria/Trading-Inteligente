@@ -1,4 +1,5 @@
 from decimal import Decimal
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -21,9 +22,9 @@ def approval_state(tmp_path):
     runtime = create_database_runtime(
         f"sqlite:///{tmp_path / 'paper-cost-policy-approval.sqlite3'}"
     )
-    alembic_config = Config(str(__import__('pathlib').Path(__file__).resolve().parents[1] / 'alembic.ini'))
+    alembic_config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     with runtime.engine.begin() as connection:
-        alembic_config.attributes['connection'] = connection
+        alembic_config.attributes["connection"] = connection
         command.upgrade(alembic_config, 'head')
     try:
         yield runtime.session_factory
