@@ -28,7 +28,7 @@ def postgres_order_context():
     portfolio_service = PortfolioService()
     portfolio_service.reset_for_tests()
     portfolio_service.create(CreatePortfolioRequest(initial_balance=Decimal("1000")))
-    order_service = PaperOrderService()
+    order_service = PaperOrderService(SessionLocal)
     order = order_service.create(CreatePaperOrderRequest(
         symbol="BTCUSDT",
         side="LONG",
