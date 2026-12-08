@@ -1,6 +1,9 @@
+import pytest
+
 from app.db.base import Base
 from app.db.session import create_database_runtime
 from app.services.application_runtime import create_application_runtime
+from app.services.paper_position_service import PaperPositionService
 
 
 def test_application_runtime_uses_one_factory_for_all_service_groups(tmp_path):
@@ -39,3 +42,11 @@ def test_application_runtimes_keep_separate_sqlite_databases(tmp_path):
     finally:
         first_db.dispose()
         second_db.dispose()
+
+
+def test_paper_position_service_requires_explicit_session_factory():
+    with pytest.raises(TypeError):
+        PaperPositionService()
+
+    with pytest.raises(ValueError, match="fábrica de sesiones"):
+        PaperPositionService(None)
