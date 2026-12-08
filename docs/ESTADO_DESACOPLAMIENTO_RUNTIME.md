@@ -1,15 +1,15 @@
 # Estado del desacoplamiento del runtime
 
-Fecha: 2026-12-07
+Fecha: 2026-12-07 (actualización posterior a CI #671)
 Rama: `feature/shared-python-persistence-runtime`
-Último commit validado: `1f87491a5a4ba934ce8d5745f743ef985b989f4f`
+Último commit validado: `e29b6a2ef7c59269a9374df2e7a7f99d7ff27a04`
 
 ## Validación CI
 
-El workflow `Python checks` terminó correctamente en la ejecución #667:
-https://github.com/marketingfria/Trading-Inteligente/actions/runs/47965573366
+El workflow `Python checks` terminó correctamente en la ejecución #671:
+https://github.com/marketingfria/Trading-Inteligente/actions/runs/47967085938
 
-Resultado registrado: **568 pruebas aprobadas, 0 fallidas y 40 advertencias**. También pasaron instalación, migraciones SQLite/PostgreSQL, construcción de imagen, smoke tests Docker Compose (incluida persistencia tras recrear contenedores), pruebas PostgreSQL y validación del paquete de backup.
+La CI #667 anterior registró **568 pruebas aprobadas, 0 fallidas y 40 advertencias**. La CI #671 también terminó con conclusión `success`; el resumen de ejecución confirma el éxito global del workflow. También pasaron instalación, migraciones SQLite/PostgreSQL, construcción de imagen, smoke tests Docker Compose (incluida persistencia tras recrear contenedores), pruebas PostgreSQL y validación del paquete de backup.
 
 La corrección de la prueba de aprobaciones concurrentes establece el invariante correcto: las operaciones se serializan; al final debe existir una sola regla `APPROVED` por mercado y la anterior queda `RETIRED`. No se exige que la segunda petición devuelva necesariamente `CONFLICT`.
 
@@ -46,7 +46,7 @@ El core aún no está desacoplado de la persistencia global ni preparado para An
 Además de `PortfolioService` y `RiskAssessmentService`, la búsqueda directa de módulos Python bajo `backend/app/services/` encontró defaults de `SessionLocal` en:
 
 - `binance_spot_rule_capture_service.py`
-- `market_data_service.py` (también crea el singleton `market_data_service`)
+- `market_data_service.py` (migrado en commit `e29b6a2`; ya no conserva default ni singleton)
 - `paper_cash_estimate_service.py`
 - `paper_cash_reservation_service.py`
 - `paper_cost_policy_approval_service.py`
@@ -58,7 +58,7 @@ Además de `PortfolioService` y `RiskAssessmentService`, la búsqueda directa de
 - `portfolio_service.py` (también crea `portfolio_service`)
 - `risk_service.py` (también crea `risk_assessment_service`)
 
-`paper_runtime.py` sí compone el grafo PAPER pasando la fábrica explícita, pero importa servicios cuyos módulos conservan compatibilidad global. La auditoría de consumidores en rutas, scripts y pruebas todavía está pendiente; por eso no se han eliminado defaults ni singletons. El siguiente cambio de código debe esperar a cerrar ese inventario y adaptar los consumidores de forma coordinada.
+`paper_runtime.py` sí compone el grafo PAPER pasando la fábrica explícita, pero importa servicios cuyos módulos conservan compatibilidad global. La auditoría de consumidores en rutas, scripts y pruebas todavía está pendiente; por eso no se han eliminado defaults ni singletons. La migración de `MarketDataService` ya está aplicada y pasó CI #671. Antes de migrar el siguiente servicio, se debe completar el inventario de consumidores de los restantes servicios y adaptar pruebas heredadas de forma coordinada.
 
 ## Consumidores heredados localizados en pruebas
 
