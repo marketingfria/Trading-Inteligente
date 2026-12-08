@@ -1,15 +1,23 @@
 from logging.config import fileConfig
+import os
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from app.db.base import Base
 from app.db import models  # noqa: F401
-from app.db.session import DATABASE_URL
+from app.db.runtime import _normalize_database_url
 
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
+
+# Alembic must not import app.db.session: that module intentionally creates
+# the server's process-wide engine. Resolve the CLI URL directly instead, or
+# use the connection explicitly supplied by an embedded/test host.
+DATABASE_URL = _normalize_database_url(
+    os.getenv("DATABASE_URL", config.get_main_option("sqlalchemy.url"))
+)
 config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
 target_metadata = Base.metadata
 
