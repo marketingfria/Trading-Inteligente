@@ -52,7 +52,7 @@ El core aún no está desacoplado de la persistencia global ni preparado para An
 
 ## Inventario parcial confirmado (auditoría de imports)
 
-La auditoría actual confirma 10 servicios que todavía conservan defaults de `SessionLocal`, además de `PortfolioService` y `RiskAssessmentService`. `paper_cash_estimate_service.py` ya fue migrado para exigir fábrica explícita:
+La auditoría actual confirma 10 servicios que todavía conservan defaults de `SessionLocal`, incluidos `PortfolioService` y `RiskAssessmentService`. `paper_cash_estimate_service.py` ya fue migrado para exigir fábrica explícita:
 
 - `binance_spot_rule_capture_service.py`
 - `paper_cash_reservation_service.py`
