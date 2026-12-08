@@ -33,7 +33,7 @@ El core aún no está desacoplado de la persistencia global ni preparado para An
 
 ## Próximos pasos obligatorios
 
-1. Completar el inventario de referencias e importadores en todo `backend/`, scripts y pruebas.
+1. Completar el inventario final de referencias e importadores en todo `backend/`, scripts y pruebas, incluyendo usos indirectos desde rutas y fixtures.
 2. Clasificar cada uso como adaptador del servidor, compatibilidad heredada o dependencia del core.
 3. Migrar consumidores por grupos pequeños y adaptar sus pruebas antes de retirar defaults o singletons.
 4. Hacer que los servicios del core requieran una fábrica de sesiones explícita.
@@ -43,10 +43,9 @@ El core aún no está desacoplado de la persistencia global ni preparado para An
 
 ## Inventario parcial confirmado (auditoría de imports)
 
-Además de `PortfolioService` y `RiskAssessmentService`, la búsqueda directa de módulos Python bajo `backend/app/services/` encontró defaults de `SessionLocal` en:
+La auditoría actual confirma 11 servicios que todavía conservan defaults de `SessionLocal`, además de `PortfolioService` y `RiskAssessmentService`:
 
 - `binance_spot_rule_capture_service.py`
-- `market_data_service.py` (migrado en commit `e29b6a2`; ya no conserva default ni singleton)
 - `paper_cash_estimate_service.py`
 - `paper_cash_reservation_service.py`
 - `paper_cost_policy_approval_service.py`
