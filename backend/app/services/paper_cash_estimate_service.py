@@ -10,7 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import PaperCostPolicyModel, PaperOrderModel, PortfolioModel
-from app.db.session import SessionLocal
 
 
 CASH_QUANTUM = Decimal("0.00000001")
@@ -56,7 +55,9 @@ class PaperCashEstimate:
 class PaperCashEstimateService:
     """Derive a conservative estimate from a persisted order and one approved policy."""
 
-    def __init__(self, session_factory: sessionmaker[Session] = SessionLocal) -> None:
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        if session_factory is None:
+            raise ValueError("Se requiere una fábrica de sesiones para estimar efectivo PAPER.")
         self._session_factory = session_factory
 
     def estimate_for_order(self, order_id: UUID) -> PaperCashEstimate:
@@ -149,5 +150,3 @@ class PaperCashEstimateService:
     def _round_up(value: Decimal) -> Decimal:
         return value.quantize(CASH_QUANTUM, rounding=ROUND_UP)
 
-
-paper_cash_estimate_service = PaperCashEstimateService()
