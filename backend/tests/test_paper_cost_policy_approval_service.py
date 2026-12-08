@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
 
@@ -8,21 +7,24 @@ from sqlalchemy.exc import DBAPIError
 
 from app.db.base import Base
 from app.db.models import PaperCostPolicyModel
-from app.db.session import SessionLocal, engine
+from app.db.session import create_database_runtime
 from app.services.paper_cost_policy_approval_service import (
     CostPolicyInputError,
     CostPolicyStateError,
     PaperCostPolicyApprovalService,
 )
-from app.services.portfolio_service import portfolio_service
 
 
-@pytest.fixture(autouse=True)
-def approval_state():
-    Base.metadata.create_all(bind=engine)
-    portfolio_service.reset_for_tests()
-    yield
-    portfolio_service.reset_for_tests()
+@pytest.fixture
+def approval_state(tmp_path):
+    runtime = create_database_runtime(
+        f"sqlite:///{tmp_path / 'paper-cost-policy-approval.sqlite3'}"
+    )
+    Base.metadata.create_all(bind=runtime.engine)
+    try:
+        yield runtime.session_factory
+    finally:
+        runtime.dispose()
 
 
 def _market():
@@ -38,8 +40,8 @@ def _draft(service, symbol):
     )
 
 
-def test_approval_is_audited_and_new_version_retires_previous_one():
-    service = PaperCostPolicyApprovalService()
+def test_approval_is_audited_and_new_version_retires_previous_one(approval_state):
+    service = PaperCostPolicyApprovalService(approval_state)
     symbol = _market()
     first = _draft(service, symbol)
 
@@ -53,7 +55,6 @@ def test_approval_is_audited_and_new_version_retires_previous_one():
     assert approved_first.approval_reason == "Initial fee schedule reviewed."
     assert approved_first.approved_at is not None
 
-    # A same-actor/same-reason retry is idempotent.
     retried = service.approve(
         first.id,
         approved_by="operator-01",
@@ -73,7 +74,7 @@ def test_approval_is_audited_and_new_version_retires_previous_one():
     assert active is not None
     assert active.id == second.id
 
-    with SessionLocal() as session:
+    with approval_state() as session:
         old = session.scalar(
             select(PaperCostPolicyModel).where(PaperCostPolicyModel.id == str(first.id))
         )
@@ -86,8 +87,8 @@ def test_approval_is_audited_and_new_version_retires_previous_one():
         assert new.approved_by == "operator-02"
 
 
-def test_approved_policy_rates_cannot_be_modified_directly():
-    service = PaperCostPolicyApprovalService()
+def test_approved_policy_rates_cannot_be_modified_directly(approval_state):
+    service = PaperCostPolicyApprovalService(approval_state)
     draft = _draft(service, _market())
     service.approve(
         draft.id,
@@ -96,14 +97,14 @@ def test_approved_policy_rates_cannot_be_modified_directly():
     )
 
     with pytest.raises(DBAPIError):
-        with SessionLocal.begin() as session:
+        with approval_state.begin() as session:
             session.execute(
                 update(PaperCostPolicyModel)
                 .where(PaperCostPolicyModel.id == str(draft.id))
                 .values(fee_rate=Decimal("0.0090000000"))
             )
 
-    with SessionLocal() as session:
+    with approval_state() as session:
         policy = session.scalar(
             select(PaperCostPolicyModel).where(PaperCostPolicyModel.id == str(draft.id))
         )
@@ -111,8 +112,8 @@ def test_approved_policy_rates_cannot_be_modified_directly():
         assert policy.status == "APPROVED"
 
 
-def test_cost_policy_rows_cannot_be_deleted():
-    service = PaperCostPolicyApprovalService()
+def test_cost_policy_rows_cannot_be_deleted(approval_state):
+    service = PaperCostPolicyApprovalService(approval_state)
     draft = _draft(service, _market())
     service.approve(
         draft.id,
@@ -121,12 +122,12 @@ def test_cost_policy_rows_cannot_be_deleted():
     )
 
     with pytest.raises(DBAPIError):
-        with SessionLocal.begin() as session:
+        with approval_state.begin() as session:
             session.query(PaperCostPolicyModel).filter_by(id=str(draft.id)).delete()
 
 
-def test_approval_requires_nonblank_actor_and_reason():
-    service = PaperCostPolicyApprovalService()
+def test_approval_requires_nonblank_actor_and_reason(approval_state):
+    service = PaperCostPolicyApprovalService(approval_state)
     draft = _draft(service, _market())
 
     with pytest.raises(CostPolicyInputError):
@@ -135,8 +136,8 @@ def test_approval_requires_nonblank_actor_and_reason():
         service.approve(draft.id, approved_by="operator", approval_reason="  ")
 
 
-def test_retired_policy_cannot_be_reapproved():
-    service = PaperCostPolicyApprovalService()
+def test_retired_policy_cannot_be_reapproved(approval_state):
+    service = PaperCostPolicyApprovalService(approval_state)
     symbol = _market()
     first = _draft(service, symbol)
     service.approve(first.id, approved_by="operator-1", approval_reason="First.")
@@ -158,8 +159,8 @@ def test_retired_policy_cannot_be_reapproved():
         {"slippage_buffer_rate": Decimal("1")},
     ],
 )
-def test_invalid_policy_inputs_are_rejected(values):
-    service = PaperCostPolicyApprovalService()
+def test_invalid_policy_inputs_are_rejected(values, approval_state):
+    service = PaperCostPolicyApprovalService(approval_state)
     args = {
         "symbol": _market(),
         "quote_currency": "USDT",
