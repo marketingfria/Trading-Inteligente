@@ -54,6 +54,14 @@ class MainActivity : Activity() {
                 append("Claves SQLite: ").append(result.optString("trusted_keys"))
                 append("\n")
                 append("Anti-repetición: ").append(result.optString("replay_protection"))
+                append("\n")
+                append("Persistencia tras reinicio: ").append(
+                    when (result.optString("persistence")) {
+                        "PASS" -> "PASS"
+                        "PENDING_RESTART" -> "PENDIENTE · requiere reiniciar la app"
+                        else -> result.optString("persistence")
+                    }
+                )
                 append("\n\n")
                 append(result.optString("message"))
             }
