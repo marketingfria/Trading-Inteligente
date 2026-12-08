@@ -1,6 +1,6 @@
 from sqlalchemy import text
 
-from app.db.session import create_database_runtime
+from app.db.runtime import create_database_runtime
 
 
 def test_create_database_runtime_uses_isolated_sqlite_file(tmp_path):
@@ -26,7 +26,7 @@ def test_create_database_runtime_rejects_empty_url():
 
 
 def test_host_owned_runtimes_isolate_and_persist_sqlite_data(tmp_path):
-    from app.db.runtime import create_database_runtime as create_host_runtime
+    create_host_runtime = create_database_runtime
 
     first_path = tmp_path / "host-first.sqlite3"
     second_path = tmp_path / "host-second.sqlite3"
