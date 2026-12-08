@@ -50,3 +50,31 @@ def test_paper_position_service_requires_explicit_session_factory():
 
     with pytest.raises(ValueError, match="fábrica de sesiones"):
         PaperPositionService(None)
+
+def test_importing_application_runtime_does_not_load_server_or_global_database(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    script = """
+import sys
+import app.services.application_runtime
+assert "fastapi" not in sys.modules
+assert "app.db.session" not in sys.modules
+"""
+    environment = os.environ.copy()
+    # An invalid URL must not be parsed merely by importing the domain runtime.
+    environment["DATABASE_URL"] = "this-is-not-a-database-url"
+
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=backend_dir,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
