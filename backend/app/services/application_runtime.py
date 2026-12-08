@@ -1,8 +1,8 @@
 """Shared application service graph, independent of the HTTP adapter.
 
-This is an incremental composition root. Service modules still retain legacy
-SessionLocal defaults for compatibility; callers should always inject a
-host-owned session factory until that compatibility layer is removed.
+The host owns database creation and lifecycle. Every stateful service receives
+the host-owned session factory explicitly; this module never imports or creates
+the compatibility SessionLocal runtime.
 """
 from dataclasses import dataclass
 
