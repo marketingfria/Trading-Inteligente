@@ -1,0 +1,64 @@
+package com.marketingfria.tradinginteligente
+
+import android.app.Activity
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.chaquo.python.Python
+import org.json.JSONObject
+
+class MainActivity : Activity() {
+    private lateinit var statusText: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        statusText = TextView(this).apply {
+            text = "Trading Inteligente\nModo PAPER · motor detenido"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setPadding(32, 32, 32, 32)
+        }
+
+        val testButton = Button(this).apply {
+            text = "Comprobar motor Python"
+            setOnClickListener { runCompatibilityProbe() }
+        }
+
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(24, 24, 24, 24)
+            addView(statusText)
+            addView(testButton)
+        }
+        setContentView(layout)
+    }
+
+    private fun runCompatibilityProbe() {
+        statusText.text = "Comprobando Python, Ed25519 y SQLite…"
+        try {
+            val module = Python.getInstance().getModule("android_smoke")
+            val raw = module.callAttr("run_probe", filesDir.absolutePath).toString()
+            val result = JSONObject(raw)
+            val ok = result.optBoolean("ok", false)
+            statusText.text = buildString {
+                append(if (ok) "PRUEBA SUPERADA" else "PRUEBA FALLIDA")
+                append("\n")
+                append("Python: ").append(result.optString("python"))
+                append("\n")
+                append("Ed25519: ").append(result.optString("ed25519"))
+                append("\n")
+                append("Claves SQLite: ").append(result.optString("trusted_keys"))
+                append("\n")
+                append("Anti-repetición: ").append(result.optString("replay_protection"))
+                append("\n\n")
+                append(result.optString("message"))
+            }
+        } catch (error: Exception) {
+            statusText.text = "Error de compatibilidad\n${error.javaClass.simpleName}: ${error.message}"
+        }
+    }
+}
