@@ -18,7 +18,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import PaperTradingRuleModel
-from app.db.session import SessionLocal
 from app.services.paper_trading_rule_approval_service import (
     PaperTradingRuleApprovalService,
     TradingRuleSnapshot,
@@ -70,13 +69,19 @@ class BinanceSpotRuleCaptureService:
 
     def __init__(
         self,
-        session_factory: sessionmaker[Session] = SessionLocal,
+        session_factory: sessionmaker[Session],
         approval_service: PaperTradingRuleApprovalService | None = None,
         fetcher: Callable[[str], bytes] | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
+        if session_factory is None:
+            raise ValueError("Se requiere una fábrica de sesiones para capturar reglas de Binance.")
         self._session_factory = session_factory
-        self._approval_service = approval_service or PaperTradingRuleApprovalService(session_factory)
+        self._approval_service = (
+            approval_service
+            if approval_service is not None
+            else PaperTradingRuleApprovalService(session_factory)
+        )
         self._fetcher = fetcher or self._fetch
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
@@ -312,6 +317,3 @@ class BinanceSpotRuleCaptureService:
         if len(body) > _MAX_RESPONSE_BYTES:
             raise BinanceRuleSourceError("Respuesta de Binance demasiado grande.")
         return body
-
-
-binance_spot_rule_capture_service = BinanceSpotRuleCaptureService()
