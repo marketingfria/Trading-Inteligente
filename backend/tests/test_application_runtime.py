@@ -78,3 +78,33 @@ assert "app.db.session" not in sys.modules
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_importing_database_runtime_factory_does_not_create_server_database(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    script = """
+import sys
+from app.db.runtime import create_database_runtime
+assert "app.db.session" not in sys.modules
+runtime = create_database_runtime("sqlite://")
+assert "app.db.session" not in sys.modules
+runtime.dispose()
+"""
+    environment = os.environ.copy()
+    environment["DATABASE_URL"] = "this-is-not-a-database-url"
+
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=backend_dir,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
