@@ -17,7 +17,6 @@ from app.db.models import (
     PortfolioModel,
     PositionAuditModel,
 )
-from app.db.session import SessionLocal
 from app.schemas.reconciliation import ReconciliationIssue, ReconciliationResponse
 from app.schemas.portfolio import (
     CreatePortfolioRequest,
@@ -53,7 +52,9 @@ class PortfolioLedgerInvariantError(Exception):
 class PortfolioService:
     """Transactional virtual portfolio ledger and active cash reservations."""
 
-    def __init__(self, session_factory: sessionmaker[Session] = SessionLocal) -> None:
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        if session_factory is None:
+            raise ValueError("session_factory es obligatorio para PortfolioService.")
         self._session_factory = session_factory
 
     def create(self, request: CreatePortfolioRequest) -> PortfolioResponse:
@@ -517,5 +518,3 @@ class PortfolioService:
             session.query(LedgerEntryModel).delete()
             session.query(PortfolioModel).delete()
 
-
-portfolio_service = PortfolioService()
