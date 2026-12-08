@@ -6,7 +6,6 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import LedgerEntryModel, PaperPositionModel, PortfolioModel, RiskAssessmentModel
-from app.db.session import SessionLocal
 from app.schemas.risk import RiskAssessmentHistoryResponse, RiskAssessmentSummary, RiskCheckRequest, RiskCheckResponse
 
 RISK_LIMIT_PERCENT = Decimal("1.00")
@@ -68,7 +67,9 @@ def calculate_position_size(
 
 
 class RiskAssessmentService:
-    def __init__(self, session_factory: sessionmaker[Session] = SessionLocal) -> None:
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        if session_factory is None:
+            raise ValueError("session_factory es obligatorio para RiskAssessmentService.")
         self._session_factory = session_factory
 
     def assess(self, request: RiskCheckRequest) -> RiskCheckResponse:
@@ -132,5 +133,3 @@ class RiskAssessmentService:
                 ) for row in rows
             ))
 
-
-risk_assessment_service = RiskAssessmentService()
