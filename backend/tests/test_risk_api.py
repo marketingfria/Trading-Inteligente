@@ -34,7 +34,7 @@ def reset_risk_test_state():
     Base.metadata.create_all(bind=engine)
     PortfolioService(SessionLocal).reset_for_tests()
     yield
-    portfolio_service.reset_for_tests()
+    PortfolioService(SessionLocal).reset_for_tests()
 
 
 def test_position_size_obeys_risk_and_exposure_caps():
