@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.db.models import (
     LedgerEntryModel, PaperPositionModel, PortfolioModel, PositionAuditModel
 )
-from app.db.session import SessionLocal
 from app.schemas.positions import (
     ClosePaperPositionRequest, OpenPaperPositionRequest, PaperPositionResponse
 )
@@ -47,7 +46,9 @@ class UnsupportedPaperPositionSideError(Exception):
 class PaperPositionService:
     """Internal-only transactional guard. No HTTP endpoint or order execution."""
 
-    def __init__(self, session_factory: sessionmaker[Session] = SessionLocal) -> None:
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        if session_factory is None:
+            raise ValueError("Se requiere una fábrica de sesiones para gestionar posiciones PAPER.")
         self._session_factory = session_factory
 
     def open_position(self, request: OpenPaperPositionRequest) -> PaperPositionResponse:
@@ -192,5 +193,3 @@ class PaperPositionService:
             closed_at=position.closed_at, decision=decision,
         )
 
-
-paper_position_service = PaperPositionService()
