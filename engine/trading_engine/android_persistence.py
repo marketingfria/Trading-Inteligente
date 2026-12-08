@@ -33,11 +33,26 @@ def check_android_persistence(
     if not trusted_db.is_file() or not replay_db.is_file():
         raise RuntimeError("Faltan los almacenes SQLite de seguridad para comprobar persistencia.")
 
+    # A file may exist while its schema is absent (for example, an empty or
+    # truncated database). Treat that as missing durable security state rather
+    # than leaking an OperationalError or silently creating security tables.
     with sqlite3.connect(trusted_db, timeout=10) as connection:
+        trusted_table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("trusted_ed25519_keys",),
+        ).fetchone()
+        if trusted_table is None:
+            raise RuntimeError("El almacén de claves no contiene registros persistidos.")
         trusted_count = connection.execute(
             "SELECT COUNT(*) FROM trusted_ed25519_keys WHERE status = 'active'"
         ).fetchone()[0]
     with sqlite3.connect(replay_db, timeout=10) as connection:
+        replay_table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("authenticated_source_receipts",),
+        ).fetchone()
+        if replay_table is None:
+            raise RuntimeError("El almacén anti-repetición no contiene registros persistidos.")
         replay_count = connection.execute(
             "SELECT COUNT(*) FROM authenticated_source_receipts"
         ).fetchone()[0]
