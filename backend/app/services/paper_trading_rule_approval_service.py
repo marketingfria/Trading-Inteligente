@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -181,6 +181,22 @@ class PaperTradingRuleApprovalService:
         approved_at = self._utc(now or datetime.now(timezone.utc))
         try:
             with self._session_factory.begin() as session:
+                # Lock the market key, not only the draft row. Two approvals for
+                # different drafts of the same market otherwise lock different
+                # rows and can both observe an empty APPROVED set.
+                market_key = session.execute(
+                    select(
+                        PaperTradingRuleModel.symbol,
+                        PaperTradingRuleModel.quote_currency,
+                    ).where(PaperTradingRuleModel.id == str(rule_id))
+                ).one_or_none()
+                if market_key is None:
+                    raise TradingRuleNotFoundError
+                if session.bind is not None and session.bind.dialect.name == "postgresql":
+                    session.execute(
+                        text("SELECT pg_advisory_xact_lock(hashtextextended(:market_key, 0))"),
+                        {"market_key": f"{market_key.symbol}:{market_key.quote_currency}"},
+                    )
                 target = session.scalar(
                     select(PaperTradingRuleModel)
                     .where(PaperTradingRuleModel.id == str(rule_id))
