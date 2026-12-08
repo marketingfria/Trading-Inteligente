@@ -24,7 +24,7 @@ from app.db.session import SessionLocal, engine
 from app.main import app
 from app.schemas.risk import RiskCheckRequest
 from app.services.risk_service import calculate_position_size
-from app.services.portfolio_service import portfolio_service
+from app.services.portfolio_service import PortfolioService
 
 client = TestClient(app)
 
@@ -32,7 +32,7 @@ client = TestClient(app)
 @pytest.fixture(autouse=True)
 def reset_risk_test_state():
     Base.metadata.create_all(bind=engine)
-    portfolio_service.reset_for_tests()
+    PortfolioService(SessionLocal).reset_for_tests()
     yield
     portfolio_service.reset_for_tests()
 
