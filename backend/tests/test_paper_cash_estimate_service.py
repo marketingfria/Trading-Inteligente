@@ -13,21 +13,22 @@ from app.db.models import (
     PaperOrderModel,
     PortfolioModel,
 )
-from app.db.session import SessionLocal, engine
+from app.db.session import create_database_runtime
 from app.services.paper_cash_estimate_service import (
     AmbiguousApprovedCostPolicyError,
     CostPolicyNotApprovedError,
     PaperCashEstimateService,
     UnsupportedCashEstimateOrderError,
 )
-from app.services.portfolio_service import portfolio_service
 
 
-@pytest.fixture(autouse=True)
-def cash_estimate_state():
-    Base.metadata.create_all(bind=engine)
-    portfolio_service.reset_for_tests()
-    with SessionLocal.begin() as session:
+@pytest.fixture
+def cash_estimate_state(tmp_path):
+    runtime = create_database_runtime(
+        f"sqlite:///{tmp_path / 'paper-cash-estimate.sqlite3'}"
+    )
+    Base.metadata.create_all(bind=runtime.engine)
+    with runtime.session_factory.begin() as session:
         symbol = f"BTC{uuid4().hex[:8].upper()}USDT"
         portfolio = PortfolioModel(
             id=str(uuid4()), singleton_key=1, currency="USDT",
@@ -45,8 +46,10 @@ def cash_estimate_state():
         session.add(order)
         session.flush()
         ids = (portfolio.id, order.id, symbol)
-    yield ids
-    portfolio_service.reset_for_tests()
+    try:
+        yield (*ids, runtime.session_factory)
+    finally:
+        runtime.dispose()
 
 
 def _policy(symbol, **overrides):
@@ -68,12 +71,12 @@ def _policy(symbol, **overrides):
 
 
 def test_estimate_uses_exactly_one_approved_policy_and_rounds_up(cash_estimate_state):
-    _, order_id, symbol = cash_estimate_state
+    _, order_id, symbol, session_factory = cash_estimate_state
     policy = _policy(symbol)
-    with SessionLocal.begin() as session:
+    with session_factory.begin() as session:
         session.add(policy)
 
-    estimate = PaperCashEstimateService().estimate_for_order(__import__("uuid").UUID(order_id))
+    estimate = PaperCashEstimateService(session_factory).estimate_for_order(__import__("uuid").UUID(order_id))
 
     assert estimate.policy_id == __import__("uuid").UUID(policy.id)
     assert estimate.policy_version == 1
@@ -95,7 +98,7 @@ def test_estimate_fails_closed_without_approved_policy(cash_estimate_state):
 def test_database_rejects_two_approved_policies_for_same_market(cash_estimate_state):
     from sqlalchemy.exc import IntegrityError
 
-    _, _, symbol = cash_estimate_state
+    _, _, symbol, session_factory = cash_estimate_state
     with SessionLocal.begin() as session:
         session.add(_policy(symbol, version=1))
     with pytest.raises(IntegrityError):
@@ -112,7 +115,7 @@ def test_database_rejects_two_approved_policies_for_same_market(cash_estimate_st
     ],
 )
 def test_estimate_rejects_non_long_limit_usdt_orders(cash_estimate_state, changes):
-    _, order_id, _ = cash_estimate_state
+    _, order_id, _, session_factory = cash_estimate_state
     with SessionLocal.begin() as session:
         order = session.scalar(select(PaperOrderModel).where(PaperOrderModel.id == order_id))
         for key, value in changes.items():
@@ -128,7 +131,7 @@ def test_estimate_is_read_only_and_creates_no_reservation_or_ledger_entry(cash_e
         session.add(_policy(symbol))
 
     before = None
-    with SessionLocal() as session:
+    with session_factory() as session:
         before = (
             session.query(PaperCashReservationModel).count(),
             session.query(LedgerEntryModel).count(),
