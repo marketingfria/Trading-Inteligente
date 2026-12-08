@@ -3,3 +3,6 @@
 # normal platform-specific cryptography release range.
 cryptography==42.0.8
 cffi==1.17.1
+
+# ORM used by shared backend services; validate on-device before integration.
+SQLAlchemy==2.0.59
