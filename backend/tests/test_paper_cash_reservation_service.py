@@ -75,7 +75,7 @@ def reservation_context(tmp_path):
 
     runtime = create_database_runtime(database_url)
     if schema is not None:
-        def _set_test_search_path(dbapi_connection, _connection_record):
+        def _set_test_search_path(dbapi_connection, *_connection_info):
             cursor = dbapi_connection.cursor()
             try:
                 cursor.execute(f'SET search_path TO "{schema}"')
