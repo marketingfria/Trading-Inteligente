@@ -20,7 +20,7 @@ from app.services.paper_order_evaluation_service import PaperOrderEvaluationServ
 
 
 def test_evaluation_service_requires_explicit_session_factory():
-    market = MarketDataService(lambda: None)
+    market = None
     with pytest.raises(TypeError):
         PaperOrderEvaluationService(market)
 
