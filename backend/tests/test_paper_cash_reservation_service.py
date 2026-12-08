@@ -194,6 +194,14 @@ def _add_order(
     return order_id
 
 
+def test_cash_reservation_service_requires_explicit_session_factory():
+    with pytest.raises(TypeError):
+        PaperCashReservationService()
+
+    with pytest.raises(ValueError, match="fábrica de sesiones"):
+        PaperCashReservationService(None)
+
+
 def test_reserve_uses_approved_policy_and_persists_exact_cost_snapshot(reservation_context):
     _, order_id, _, policy_id, rule_id = reservation_context
     service = PaperCashReservationService(reservation_context.session_factory, )
