@@ -268,6 +268,7 @@ def create_app(
                 "rejected_messages": 0,
                 "reconnects": 0,
                 "last_message_at": None,
+                "last_message_at_by_symbol": {},
                 "last_error": None,
             }
         feed = stream.status()
@@ -282,6 +283,10 @@ def create_app(
             "rejected_messages": feed.rejected_messages,
             "reconnects": feed.reconnects,
             "last_message_at": feed.last_message_at,
+            "last_message_at_by_symbol": {
+                symbol: timestamp.isoformat()
+                for symbol, timestamp in feed.last_message_at_by_symbol.items()
+            },
             "last_error": feed.last_error,
         }
 
@@ -305,6 +310,9 @@ def create_app(
             connected=bool(feed_status and feed_status.connected),
             feed_active=task is not None and not task.done(),
             last_message_at=feed_status.last_message_at if feed_status else None,
+            last_message_at_by_symbol=(
+                feed_status.last_message_at_by_symbol if feed_status else {}
+            ),
         )
 
     @application.post(
