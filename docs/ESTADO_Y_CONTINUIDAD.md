@@ -390,3 +390,14 @@ Al retomar el proyecto:
 - Tests añadidos para sumas exactas, sobre-ejecución, decimales no admitidos y combinaciones estado/cantidad.
 - Este bloque sigue siendo de dominio puro. No se tocaron modelos, migraciones, servicios, endpoints ni Android; no se crean fills ni se habilita ejecución.
 - CI de este cambio debe verificarse por SHA exacto antes de declarar el bloque superado.
+
+
+## 27. Diseño de migración de movimientos de reserva — 2026-12-09
+
+- Inspección directa confirmó que `PaperCashReservationModel` conserva importe original y estado, pero no importes consumidos/liberados parciales ni historial de movimientos. La cancelación actual solo libera la reserva completa de una orden AWAITING_PRICE.
+- `PaperOrderModel.status` sigue limitado por CHECK a AWAITING_PRICE/CANCELLED. Los eventos/fills existentes son append-only, pero no hay servicio que aplique fills a reserva, ledger e inventario.
+- Se documentó en sección 16 de `docs/ARQUITECTURA_CONTABLE_PAPER.md` un diseño aditivo de `paper_cash_reservation_movements`, referencias compuestas a orden/reserva/fill, idempotencia, secuencias, índices parciales y triggers append-only.
+- El backfill propuesto crea RESERVED para todas las reservas existentes y LEGACY_CLOSED para las ya resueltas. Este marcador no afirma liquidación, fill, débito de ledger ni inventario; solo conserva la resolución histórica sin reinterpretarla.
+- No se ejecutó migración ni se modificaron modelos/servicios/endpoints/Android. No se crearon fills ni se conectó Binance.
+- Próximo paso: revisión de la especificación y pruebas de migración/downgrade antes de crear tablas. Después, diseñar de forma coordinada estados de orden, movimientos, ledger e inventario para que el fill sea atómico.
+- CI documental debe verificarse por SHA exacto antes de dar el bloque por cerrado.
