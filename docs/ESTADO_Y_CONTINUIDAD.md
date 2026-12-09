@@ -504,3 +504,17 @@ Al retomar el proyecto:
 - La integración solo cubre creación de orden, reserva completa y cancelación de orden sin fills. No soporta consumo parcial ni cancelación de remanentes después de fills.
 - Próximo paso: diseñar el libro append-only de inventario/movimientos de activo base Spot y sus constraints, backfill (sin inventar inventario histórico), signos, comisiones USDT, idempotencia, prevención de saldo negativo y conciliación. No implementar todavía el fill applier hasta completar el diseño contable y de autorización.
 - Seguridad: política de riesgo continúa `NOT_APPROVED`; sin OPEN, matching, fills, ciclo autónomo, conexión Binance ni trading real. Android permanece diagnóstico; no se modificó APK ni se solicita repetir pruebas físicas.
+
+
+## 35. Diseño del inventario Spot — hallazgos y decisiones pendientes de implementación
+
+- Fecha: 2026-12-09. Rama: `feature/platform-neutral-domain-contracts`.
+- CI de los dos documentos del checkpoint anterior confirmado: run 48306615199 para `9abf2c84f2a12a24bec2a68bf3bdbbff075d02b3` y run 48306621204 para `07a425afe6c2b0b9a6177ba6dc5f7bb2880919a0`; ambos `completed/success`.
+- PR #3 permanece open/draft/merged=false; base `feature/shared-python-persistence-runtime`.
+- Inspección real: reglas de mercado no guardan `base_asset`; fills no congelan base/quote ni versión de regla; órdenes distinguen LONG/SHORT, no BUY/SELL; el cierre actual de posición no registra venta ni fill. No se puede inferir el activo base recortando el símbolo.
+- Decisión: identidad base/quote explícita y versionada desde metadatos autorizados; BUY/SELL explícito y separado de LONG/SHORT; libro append-only de movimientos base; ledger existente para efectivo USDT; comisiones USDT solamente en la primera versión; venta bloqueada si el saldo base calculado desde movimientos es insuficiente.
+- BUY contabiliza base positiva y débito neto USDT; SELL contabiliza base negativa y crédito neto USDT. Reserva BUY consume el coste real y libera solo remanente; SELL no usa reserva de compra.
+- No hacer backfill de posiciones manuales existentes como inventario: no están respaldadas por fills. Mantenerlas legacy/no conciliadas y fuera del inventario vendible hasta reconciliación auditada.
+- El diseño completo, constraints, atomicidad, conciliación, pruebas y orden de implementación está en la sección 24 de `docs/ARQUITECTURA_CONTABLE_PAPER.md`.
+- No se modificó código operativo. No se habilita riesgo, OPEN, fills, matching, ciclo PAPER autónomo, Binance ni trading real. No tocar APK ni pedir pruebas físicas.
+- Siguiente etapa: implementar solo identidad explícita base/quote en reglas y snapshots, tras definir fuente de metadatos y pruebas; después acción BUY/SELL. No implementar fill applier todavía.
