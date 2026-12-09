@@ -310,6 +310,8 @@ class PaperTradingRuleModel(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     symbol: Mapped[str] = mapped_column(String(32), nullable=False)
     quote_currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    # Nullable only for historical rows that predate authoritative asset identity.
+    base_asset: Mapped[str | None] = mapped_column(String(20), nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     source_reference: Mapped[str] = mapped_column(String(500), nullable=False)
