@@ -287,7 +287,7 @@ def test_internal_guard_requires_portfolio():
 
 def _paper_order_request(key: str, order_type: str = "MARKET") -> CreatePaperOrderRequest:
     return CreatePaperOrderRequest(
-        symbol="BTCUSDT", side="LONG", order_type=order_type,
+        symbol="BTCUSDT", side="LONG", trade_action="BUY", order_type=order_type,
         quantity="0.5", stop_price="95",
         limit_price="100" if order_type == "LIMIT" else None,
         idempotency_key=key,
@@ -324,7 +324,7 @@ def test_paper_order_creation_is_idempotent_and_rejects_changed_payload():
     assert second.decision == "ALREADY_CREATED"
     with pytest.raises(PaperOrderIdempotencyConflictError):
         service.create(CreatePaperOrderRequest(
-            symbol="BTCUSDT", side="LONG", order_type="MARKET",
+            symbol="BTCUSDT", side="LONG", trade_action="BUY", order_type="MARKET",
             quantity="0.4", stop_price="95",
             idempotency_key="paper-order-idempotency-key",
         ))
@@ -364,13 +364,13 @@ def test_paper_order_rejects_second_cancel_key_and_cross_action_key_reuse():
 def test_limit_order_requires_limit_price_and_market_order_rejects_it():
     with pytest.raises(ValidationError):
         CreatePaperOrderRequest(
-            symbol="BTCUSDT", side="LONG", order_type="LIMIT",
+            symbol="BTCUSDT", side="LONG", trade_action="BUY", order_type="LIMIT",
             quantity="0.5", stop_price="95",
             idempotency_key="limit-order-needs-price",
         )
     with pytest.raises(ValidationError):
         CreatePaperOrderRequest(
-            symbol="BTCUSDT", side="LONG", order_type="MARKET",
+            symbol="BTCUSDT", side="LONG", trade_action="BUY", order_type="MARKET",
             quantity="0.5", stop_price="95", limit_price="100",
             idempotency_key="market-order-no-limit",
         )
