@@ -433,3 +433,14 @@ Al retomar el proyecto:
 - No se modificó código operativo ni se cambió la APK. No se crearon fills, no se consumieron/liberaron nuevas reservas, no se conectó Binance y no se habilitó ejecución.
 - Próximo paso: revisar el estado de la cabecera de reserva y especificar la migración compatible de estados/proyección antes de modificar el servicio de cancelación. Después implementar pruebas de migración, idempotencia, rollback y concurrencia; el fill applier permanece bloqueado hasta resolver riesgo y contabilidad atómica.
 - PR #3 permanece draft, abierto y sin fusionar. CI de los commits documentales de este bloque debe verificarse por SHA exacto.
+
+
+## 31. Corrección de diseño: proyecciones laterales para estados — 2026-12-09
+
+- La auditoría de FKs confirmó que ampliar directamente los CHECK de paper_orders.status y paper_cash_reservations.status exige reconstruir tablas padre referenciadas. En SQLite, diferir FKs no garantiza que un DROP/recreate no dispare acciones ON DELETE; no se debe usar esa estrategia sin una prueba concluyente.
+- Se corrigió la propuesta anterior: no se añadirá RESOLVED al CHECK de la cabecera de reserva. Tampoco se ampliará directamente el CHECK de la orden en esta etapa.
+- Diseño adoptado: migración aditiva con paper_order_lifecycle (proyección de estados de orden) y paper_cash_reservation_state (proyección ACTIVE/RESOLVED y remanente). Las tablas legacy quedan intactas.
+- paper_execution_events y paper_cash_reservation_movements siguen siendo los historiales append-only; las tablas laterales solo mantienen proyecciones/versiones para lectura y locking. El remanente se concilia siempre con RESERVED menos CONSUMED/RELEASED/LEGACY_CLOSED.
+- Backfill sin inferencias: órdenes copian AWAITING_PRICE/CANCELLED; reservas ACTIVE heredan el importe completo como remanente; reservas RELEASED/CONSUMED históricas quedan RESOLVED con remanente cero, sin reinterpretar su liquidación.
+- No se ha modificado código operativo ni se ha ejecutado una migración. Siguiente paso: implementar migración aditiva con tests SQLite/PostgreSQL, FKs activas, upgrade/downgrade y preservación de registros legacy. Después adaptar servicios; el fill applier permanece bloqueado.
+- CI exacto de la rama HEAD 9fba83d3c91771e9a13bbd75e26d07df6c74d6d9: run 48297766606 completed/success. PR #3 permanece abierto, draft y sin fusionar.
