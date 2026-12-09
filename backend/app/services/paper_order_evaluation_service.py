@@ -131,6 +131,10 @@ class PaperOrderEvaluationService:
                 percent_error = "PERCENT_PRICE_REFERENCE_UNAVAILABLE"
 
         with self._session_factory.begin() as session:
+            # Refresh wall-clock time after external I/O and lock acquisition.
+            # An explicitly supplied "now" remains deterministic for tests.
+            evaluation_time = self._utc(now or datetime.now(timezone.utc))
+
             # Keep global lock order identical to PaperOrderService.cancel().
             portfolio = session.scalar(
                 select(PortfolioModel)
@@ -218,8 +222,8 @@ class PaperOrderEvaluationService:
                 reason = "STRATEGY_SIDE_NOT_ENABLED: SHORT no está habilitado para ejecución Spot."
             elif (
                 not feed_enabled or not feed_active or not connected or last_message is None
-                or current - last_message > self._feed_message_max_age
-                or current - last_message < -self._feed_message_future_tolerance
+                or evaluation_time - last_message > self._feed_message_max_age
+                or evaluation_time - last_message < -self._feed_message_future_tolerance
             ):
                 decision = "WAITING_FOR_FEED"
                 reason = (
@@ -229,12 +233,23 @@ class PaperOrderEvaluationService:
             else:
                 try:
                     quote = self._market_data.get_latest_quote(
-                        order.symbol, now=current, session=session
+                        order.symbol, now=evaluation_time, session=session
                     )
                 except MarketQuoteError:
                     decision = "WAITING_FOR_PRICE"
                     reason = "No hay una cotización vigente y válida para el símbolo."
                 else:
+                    # Re-check dynamic reference freshness at the decision time;
+                    # provider latency must not make an old PERCENT_PRICE sample valid.
+                    if percent_reference is not None and rule_snapshot is not None:
+                        percent_result = self._percent_price_evaluator.evaluate(
+                            rule=rule_snapshot,
+                            reference=percent_reference,
+                            order_price=order.limit_price,
+                            now=evaluation_time,
+                        )
+                        if not percent_result.accepted:
+                            percent_error = percent_result.reason
                     reference_price = quote.ask_price
                     if order.order_type == "LIMIT":
                         limit_met = reference_price <= order.limit_price
@@ -325,7 +340,7 @@ class PaperOrderEvaluationService:
                 "fills_created": False,
                 "positions_changed": False,
                 "ledger_changed": False,
-                "evaluated_at": current.isoformat(),
+                "evaluated_at": evaluation_time.isoformat(),
             }
             session.add(PaperOrderEvaluationModel(
                 id=evaluation_id,
@@ -333,7 +348,7 @@ class PaperOrderEvaluationService:
                 decision=decision,
                 idempotency_key=idempotency_key,
                 payload=payload,
-                created_at=current,
+                created_at=evaluation_time,
             ))
             session.flush()
             return payload
