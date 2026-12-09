@@ -272,7 +272,8 @@ def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
             created_at=now,
         )
         rule = PaperTradingRuleModel(
-            id=str(uuid4()), symbol=symbol, quote_currency="USDT", version=1,
+            id=str(uuid4()), symbol=symbol, quote_currency="USDT",
+            base_asset=symbol[:-4], version=1,
             provider="TEST_FIXTURE",
             source_reference="https://example.invalid/portfolio-market-rule-fixture",
             captured_at=now, tick_size=Decimal("0.01"), step_size=Decimal("0.001"),
