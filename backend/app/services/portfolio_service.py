@@ -11,6 +11,8 @@ from app.db.models import (
     PaperCashReservationMovementModel,
     PaperCashReservationStateModel,
     PaperOrderLifecycleModel,
+    PaperExecutionEventModel,
+    PaperFillModel,
     PaperCostPolicyModel,
     PaperOrderEventModel,
     PaperOrderEvaluationModel,
@@ -482,9 +484,22 @@ class PortfolioService:
                     PaperCashReservationModel.status == "ACTIVE",
                 )
             ).all()
-            active_reserved_cash = Decimal("0")
+            try:
+                active_reserved_cash = self._active_reserved_cash(session, portfolio)
+            except PortfolioReservationInvariantError:
+                # On any projection/movement inconsistency, retain the full original
+                # reservation as a conservative hold; never overstate available cash.
+                active_reserved_cash = sum(
+                    (reservation.amount for reservation, *_ in reservation_rows),
+                    Decimal("0"),
+                )
+                issues.append(
+                    ReconciliationIssue(
+                        code="RESERVATION_MOVEMENT_MISMATCH",
+                        description="Las proyecciones o movimientos append-only no concuerdan; se conserva el importe original como reserva conservadora.",
+                    )
+                )
             for reservation, order, policy, trading_rule in reservation_rows:
-                active_reserved_cash += reservation.amount
                 if reservation.currency != portfolio.currency:
                     issues.append(
                         ReconciliationIssue(
@@ -575,6 +590,11 @@ class PortfolioService:
         Base.metadata.create_all(bind=bind)
         with self._session_factory.begin() as session:
             session.query(PaperOrderEvaluationModel).delete()
+            session.query(PaperCashReservationMovementModel).delete()
+            session.query(PaperFillModel).delete()
+            session.query(PaperCashReservationStateModel).delete()
+            session.query(PaperOrderLifecycleModel).delete()
+            session.query(PaperExecutionEventModel).delete()
             session.query(PaperCashReservationModel).delete()
             session.query(PaperOrderEventModel).delete()
             session.query(PaperOrderModel).delete()
