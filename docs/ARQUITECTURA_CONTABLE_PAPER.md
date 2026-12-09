@@ -447,3 +447,27 @@ Para nuevos movimientos:
 4. Implementar movimientos nuevos solo junto con el servicio transaccional de fill y la contabilidad/inventario atómicos.
 
 La política de riesgo continúa sin aprobación. Esta especificación no autoriza reservas nuevas, fills, matching ni ejecución.
+
+
+## 17. Primera migración de movimientos de reserva implementada — validación pendiente
+
+Se añadió el modelo `PaperCashReservationMovementModel` y la migración `0022_paper_reservation_movements`:
+
+- Tabla append-only con secuencia por reserva, importe, moneda, clave idempotente y motivo.
+- FKs compuestas vinculan reserva, fill y evento a la misma orden; índices únicos compuestos respaldan esas referencias.
+- Índices parciales impiden más de un RESERVED por reserva, consumo duplicado del mismo fill y liberación duplicada por evento/reserva.
+- CHECKs limitan tipos y combinaciones de referencias. Triggers impiden UPDATE/DELETE en SQLite y PostgreSQL.
+- Backfill determinista: todas las cabeceras producen RESERVED; cabeceras RELEASED/CONSUMED producen además LEGACY_CLOSED. No se inventan fills, postings de ledger ni inventario.
+- Downgrade elimina exclusivamente la tabla y los dos índices auxiliares; no borra cabeceras ni historial anterior.
+
+Se añadió una prueba de migración SQLite que crea datos heredados ACTIVE/RELEASED/CONSUMED, aplica 0022, comprueba el backfill, verifica inmutabilidad y ejecuta downgrade. El helper de prueba fue corregido para invocar explícitamente upgrade o downgrade.
+
+**Límite actual:** no se modificaron servicios de reserva/cancelación, ledger, inventario, API ni runtime. La tabla registra la base histórica y todavía no recibe movimientos de nuevos fills. No habilita ejecución.
+
+Commits de esta etapa:
+- Modelo: `db82a181477112807c5cf5596e1b1b610e826d09`.
+- Migración: `3fe276b918ec5ee50e5dbc9bdac7e3d23be6b4cf`.
+- Prueba: `189e2a75cae99438ce99227edd7f6321b99e46f0`.
+- Corrección de upgrade/downgrade de prueba: `fe16af10fdeea10e03688ab3dad78584708c892c`.
+
+CI del SHA final `fe16af10...` está en curso; no declarar la migración aprobada hasta comprobar todos los pasos Python y PostgreSQL. No fusionar PR ni desplegar la migración en una base activa antes de esa validación.
