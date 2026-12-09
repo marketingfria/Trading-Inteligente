@@ -19,11 +19,11 @@ from app.db.models import (
 )
 from app.schemas.reconciliation import ReconciliationIssue, ReconciliationResponse
 from app.schemas.portfolio import (
-    CreatePortfolioRequest,
     LedgerEntry,
     LedgerMovementRequest,
     PortfolioResponse,
 )
+from trading_engine.domain_contracts import CreateVirtualPortfolio
 
 
 class PortfolioAlreadyExistsError(Exception):
@@ -57,7 +57,7 @@ class PortfolioService:
             raise ValueError("session_factory es obligatorio para PortfolioService.")
         self._session_factory = session_factory
 
-    def create(self, request: CreatePortfolioRequest) -> PortfolioResponse:
+    def create(self, request: CreateVirtualPortfolio) -> PortfolioResponse:
         portfolio_id = uuid4()
         try:
             with self._session_factory.begin() as session:
