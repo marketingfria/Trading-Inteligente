@@ -36,6 +36,7 @@ class TradingRuleSnapshot:
     id: UUID
     symbol: str
     quote_currency: str
+    base_asset: str | None
     version: int
     provider: str
     source_reference: str
@@ -69,6 +70,7 @@ class PaperTradingRuleApprovalService:
         *,
         symbol: str,
         quote_currency: str,
+        base_asset: str | None = None,
         provider: str,
         source_reference: str,
         captured_at: datetime,
@@ -86,17 +88,20 @@ class PaperTradingRuleApprovalService:
         normalized_quote = quote_currency.strip().upper()
         source_provider = provider.strip()
         source_ref = source_reference.strip()
+        normalized_base = base_asset.strip().upper() if isinstance(base_asset, str) else ""
         if (
             not normalized_symbol or len(normalized_symbol) > 32
             or normalized_quote != "USDT"
-            or not normalized_symbol.endswith(normalized_quote)
+            or not normalized_base or len(normalized_base) > 20
+            or normalized_base == normalized_quote
+            or not normalized_base.isalnum()
             or not source_provider or len(source_provider) > 32
             or not source_ref or len(source_ref) > 500
             or not isinstance(captured_at, datetime)
             or validation_status not in {"PENDING", "VALIDATED"}
         ):
             raise TradingRuleInputError(
-                "Símbolo USDT, proveedor, referencia de fuente y captura UTC son obligatorios."
+                "Símbolo Spot USDT, activo base explícito, proveedor, referencia de fuente y captura UTC son obligatorios."
             )
 
         percent_values = (percent_price_multiplier_up, percent_price_multiplier_down, percent_price_avg_price_mins)
@@ -140,6 +145,7 @@ class PaperTradingRuleApprovalService:
                     id=str(uuid4()),
                     symbol=normalized_symbol,
                     quote_currency=normalized_quote,
+                    base_asset=normalized_base,
                     version=(latest_version or 0) + 1,
                     provider=source_provider,
                     source_reference=source_ref,
@@ -263,6 +269,7 @@ class PaperTradingRuleApprovalService:
             id=UUID(rule.id),
             symbol=rule.symbol,
             quote_currency=rule.quote_currency,
+            base_asset=rule.base_asset,
             version=rule.version,
             provider=rule.provider,
             source_reference=rule.source_reference,
