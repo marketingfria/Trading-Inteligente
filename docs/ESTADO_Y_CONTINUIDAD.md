@@ -790,3 +790,15 @@ Al retomar el proyecto:
 - Resultado: no se encontró un defecto activo en las FKs compuestas, predicados de índices o lógica de triggers examinada. No se modificó código operativo, modelos, migraciones, Android/Kotlin/APK, reglas ni PR. No se habilitó ejecución ni se creó fill applier.
 - Seguridad permanece sin cambios: PAPER sin ejecución; riesgo `NOT_APPROVED`; sin matching/fills aplicados, SELL/SHORT/MARKET ejecutables, Binance privado, claves ni dinero real.
 - Próximo paso técnico recomendado: añadir pruebas PostgreSQL específicas, ejecutadas sobre las migraciones reales, que intenten insertar referencias cruzadas entre órdenes, mutar/borrar registros append-only y modificar base_asset/trade_action/PRICE_FILTER; verificar rechazo y rollback. Hacerlo antes de usar estos triggers como barrera del futuro fill applier. No implementar ejecución ni alterar la base del PR.
+
+
+## 56. Pruebas directas de integridad PostgreSQL — 2026-12-09
+
+- Rama: `feature/platform-neutral-domain-contracts`; commit de corrección de pruebas: `0d115cb7e275edc8d55eefd8ac9635e5fd6481e5`.
+- CI exacto: [run 48426282761](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48426282761), asociado al SHA anterior, terminó `completed / success`.
+- Job `tests`: `completed / success`. Pasaron la migración SQLite, migración PostgreSQL, validación de Docker Compose, build de imagen, smoke tests de runtime, suite PostgreSQL y validación del paquete completo de backup.
+- La suite PostgreSQL falló en el intento anterior porque las pruebas esperaban solo `IntegrityError` al activar triggers PL/pgSQL con `RAISE EXCEPTION`; para esos rechazos PostgreSQL puede reportar `ProgrammingError`. La corrección limita el cambio a las expectativas de excepción de las pruebas, aceptando ambos tipos. No modifica triggers, migraciones ni lógica de producción.
+- Resultado: las tres pruebas directas de integridad PostgreSQL quedaron validadas por CI. No se alteró el comportamiento de producción.
+- PR #3 permanece abierto, draft y sin fusionar. Base `feature/shared-python-persistence-runtime`, SHA `292431d19f8a9213833ef1b6c4a2b83b22e16291`, sin cambios.
+- Seguridad: PAPER sigue sin autorización de ejecución; evaluador read-only y riesgo `NOT_APPROVED`; sin fills aplicados, matching, órdenes reales, claves privadas ni dinero real.
+- Siguiente paso: auditar la cobertura de rollback inducido en servicios transaccionales existentes (cartera, ledger, orden, reserva y cancelación) y añadir pruebas solo donde una brecha concreta pueda afectar la atomicidad. No implementar fill applier ni ciclo automático hasta aprobar política de riesgo y cerrar dependencias contables.
