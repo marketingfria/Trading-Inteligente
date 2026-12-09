@@ -377,3 +377,13 @@ Se añadió `engine/trading_engine/paper_lifecycle.py`, sin dependencias de base
 - Tests puros cubren transiciones válidas/inválidas, terminalidad, remanente, ausencia de mutación y exceso de movimientos.
 
 Estas funciones son validadores/cálculos de dominio, no sustituyen locks, idempotencia, constraints ni conciliación de un servicio transaccional. No autorizan matching ni fills. CI de los commits `14aef635ae92903b1eab90ce8dcba94959a4fab2` y `1425ab9df540c7922676bdaa3f03bdb7ea015f5d` quedó lanzado; verificar su resultado final antes de continuar.
+
+
+## 15. Coherencia exacta de cantidades ejecutadas
+
+Se añadieron dos validadores puros al módulo `paper_lifecycle.py`:
+
+- `calculate_filled_quantity()` suma cantidades de fills como `Decimal`, exige cantidades positivas, finitas y con máximo 8 decimales (alineado con `Numeric(24, 8)`) y rechaza cualquier suma superior a la cantidad solicitada. No redondea ni inventa `stepSize`; la validación del filtro de mercado corresponde a otra capa.
+- `validate_paper_fill_progress()` contrasta la suma acumulada con el estado: `OPEN` exige cero; `PARTIALLY_FILLED` exige estrictamente entre cero y la cantidad solicitada; `FILLED` exige igualdad exacta; `CANCELLED/EXPIRED` pueden conservar fills parciales pero no una ejecución completa; `AWAITING_PRICE/REJECTED` no admiten fills.
+
+Las funciones solo verifican coherencia matemática. No hacen transición, no autorizan matching, no escriben ledger/inventario ni consumen reservas. La precisión es exacta: no se introduce tolerancia flotante ni redondeo implícito. La conformidad con `stepSize` seguirá dependiendo del snapshot de reglas de mercado vigente.
