@@ -133,8 +133,8 @@ No repetir estas pruebas sin una razón técnica concreta. En `.test3`, el usuar
 1. **Cerrado:** APK `.test3` del run Android [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905), artefacto `16242794523`, instalado y validado por el usuario.
 2. **Resultado:** todas las comprobaciones visibles en la captura pasaron: Python 3.11.17, contratos de dominio, SQLAlchemy SQLite, Ed25519, claves SQLite, anti-repetición y persistencia tras reinicio.
 3. Conservar `.test2` y sus datos; no es necesario desinstalarla.
-4. Siguiente fase: desacoplar los DTO Pydantic de los servicios transaccionales, un servicio cada vez. Mantener Pydantic en la capa HTTP y convertir sus solicitudes a contratos portables en el límite del backend. Primer candidato revisado: `PortfolioService.create()` usando `CreateVirtualPortfolio`; la ruta FastAPI conserva `CreatePortfolioRequest` y aplica el adaptador `virtual_portfolio_to_domain()` antes de llamar al servicio. Aún no se ha cambiado código: falta localizar y revisar los tests de servicio/API para preservar la cobertura de transacciones y errores.
-5. Antes de migrar un servicio, revisar su ruta API, esquemas, transacciones, idempotencia, invariantes y tests. Añadir pruebas de equivalencia backend y de importación/ejecución Android. No cambiar varios servicios en un mismo bloque.
+4. Primera migración implementada: `PortfolioService.create()` recibe `CreateVirtualPortfolio`; la ruta FastAPI conserva `CreatePortfolioRequest` y aplica `virtual_portfolio_to_domain()` antes de llamar al servicio. Archivos: `backend/app/services/portfolio_service.py` y `backend/app/main.py`. Se mantienen la respuesta HTTP, la transacción de creación, el asiento inicial y el manejo de duplicados. La suite existente `backend/tests/test_portfolio_api.py` cubre saldo por defecto, saldo personalizado y rechazo de duplicados. CI Python run [48222305889](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48222305889) pendiente al registrar esta entrada. El servicio todavía usa DTO Pydantic para otras operaciones y respuestas; el desacoplamiento es parcial e intencional.
+5. Siguiente candidato a evaluar, no iniciado: `RiskAssessmentService.assess()` con `RiskCheck`. Revisar compatibilidad de `model_dump()` del payload de auditoría y preservar el resultado estrictamente informativo. No migrar hasta que pase CI de la primera etapa. Añadir pruebas de equivalencia y de importación/ejecución Android antes de continuar.
 6. No integrar todavía un ciclo PAPER automático. Primero deben estar integrados y probados los servicios de cartera, riesgo, datos de mercado, reservas, ejecución, fills, posiciones y conciliación.
 
 ## 8. Auditoría de continuidad
@@ -180,3 +180,17 @@ Al retomar el proyecto:
 - Seguridad: el propio resultado indica que no se conectó a Binance ni se generaron órdenes.
 - Limitaciones: esta prueba valida compatibilidad local y persistencia; no valida el runtime de aplicación completo ni un ciclo PAPER.
 - Siguiente paso: migración incremental de servicios transaccionales para que dependan de contratos portables y no de DTO Pydantic.
+
+
+## 11. Historial de continuidad — primer servicio usa contrato portable
+
+- Fecha: 2026-12-09.
+- Rama: `feature/platform-neutral-domain-contracts`.
+- Commit de código: `4cd87ff4ba2474a2dab3e490a4ccdad08aff9d71`.
+- Motivo: iniciar el desacoplamiento de solicitudes Pydantic del servicio transaccional de cartera.
+- Archivos modificados: `backend/app/services/portfolio_service.py`, `backend/app/main.py`.
+- Cambio: `PortfolioService.create()` recibe `CreateVirtualPortfolio`; FastAPI valida con `CreatePortfolioRequest` y transforma mediante `virtual_portfolio_to_domain()`.
+- Compatibilidad: se conservan la respuesta `PortfolioResponse`, el asiento inicial, la transacción y el error de cartera duplicada. Tests API ya existentes cubren valores predeterminados, valor personalizado y duplicados.
+- CI: Python run [48222305889](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48222305889), en curso al registrar.
+- No se migraron depósitos, retiros, riesgo, órdenes ni servicios PAPER. No se conectó Binance ni se habilitó ejecución.
+- Siguiente paso: esperar CI; si pasa, evaluar por separado el contrato de entrada de `RiskAssessmentService.assess()`, preservando auditoría y semántica informativa.
