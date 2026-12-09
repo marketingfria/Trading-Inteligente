@@ -86,6 +86,8 @@ def test_stream_subscribes_and_accepts_combined_ticker_event():
         assert status.accepted_quotes == 1
         assert status.rejected_messages == 0
         assert status.last_message_at is not None
+        assert set(status.last_message_at_by_symbol) == {"BTCUSDT"}
+        assert status.last_message_at_by_symbol["BTCUSDT"] is not None
 
     asyncio.run(scenario())
 
@@ -223,11 +225,13 @@ def test_new_connection_invalidates_previous_session_freshness_until_new_quote()
         )
         # Simulate a recently accepted event from the previous connection.
         stream.last_message_at = datetime.now(timezone.utc)
+        stream.last_message_at_by_symbol = {"BTCUSDT": stream.last_message_at}
 
         await stream.run_forever(stop)
 
         assert stream.status().connected is False
         assert stream.status().last_message_at is None
+        assert stream.status().last_message_at_by_symbol == {}
         assert stream.status().accepted_quotes == 0
         assert stream.status().rejected_messages == 1
 
