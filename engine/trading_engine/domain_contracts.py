@@ -94,8 +94,15 @@ class RiskCheck:
             ("round_trip_spread_bps", self.round_trip_spread_bps),
             ("round_trip_slippage_bps", self.round_trip_slippage_bps),
         ):
-            if not isinstance(value, Decimal) or not value.is_finite() or value < 0 or value > 1000:
-                raise ValueError(f"{name} debe estar entre 0 y 1000 puntos básicos.")
+            if (
+                not isinstance(value, Decimal)
+                or not value.is_finite()
+                or value < 0
+                or value > 1000
+                or max(0, -value.as_tuple().exponent) > 4
+                or len(value.as_tuple().digits) > 8
+            ):
+                raise ValueError(f"{name} debe estar entre 0 y 1000 puntos básicos, con máximo 4 decimales.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,7 +113,12 @@ class CreateVirtualPortfolio:
     currency: Literal["USDT"] = "USDT"
 
     def __post_init__(self) -> None:
-        _positive_decimal("initial_balance", self.initial_balance)
+        if (
+            not isinstance(self.initial_balance, Decimal)
+            or not self.initial_balance.is_finite()
+            or self.initial_balance <= 0
+        ):
+            raise ValueError("initial_balance debe ser un Decimal finito mayor que cero.")
         if self.initial_balance > _MAX_MONEY:
             raise ValueError("initial_balance supera el máximo permitido.")
         if self.currency != "USDT":
