@@ -368,3 +368,15 @@ Al retomar el proyecto:
 - Se amplió `docs/ARQUITECTURA_CONTABLE_PAPER.md` con sección 13: diseño append-only de movimientos RESERVED/CONSUMED/RELEASED, remanente calculado, orden global de locks, atomicidad y secuencia de implementación.
 - No se modificaron servicios, modelos, migraciones, endpoints ni Android. No se crearon fills, no se consumieron reservas y no se conectó Binance.
 - Siguiente paso: implementar y probar funciones puras de máquina de estados y cálculo de remanente, antes de añadir tablas o ampliar estados persistidos. Mantener riesgo y ejecución cerrados.
+
+
+## 25. Funciones puras de estados y remanente de reserva — 2026-12-09
+
+- Rama: `feature/platform-neutral-domain-contracts`; PR #3 permanece abierto, draft y sin fusionar.
+- Se añadió `engine/trading_engine/paper_lifecycle.py` con dos funciones puras sin dependencias externas: validación del grafo de estados PAPER y cálculo del remanente a partir de la reserva original menos movimientos CONSUMED/RELEASED.
+- Se añadió `engine/tests/test_paper_lifecycle.py` con pruebas parametrizadas de transiciones válidas e inválidas, estados terminales, nuevos fills parciales, importes negativos/no finitos, exceso de movimientos y no mutación de entradas.
+- Commits de código: `14aef635ae92903b1eab90ce8dcba94959a4fab2` (módulo) y `1425ab9df540c7922676bdaa3f03bdb7ea015f5d` (tests).
+- CI lanzado para ambos SHA: Python [48292677895](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48292677895) y Android [48292678293](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48292678293) sobre el módulo; Python [48292685934](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48292685934) y Android [48292685962](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48292685962) sobre las pruebas. Al registrar esta entrada, los cuatro runs seguían en curso; no declarar PASS todavía.
+- Se actualizó también `docs/ARQUITECTURA_CONTABLE_PAPER.md` con secciones 13–14 (auditoría de reserva indivisible y funciones puras). No se modificaron modelos, migraciones, servicios, endpoints ni Android.
+- El contrato no conecta ni crea fills, no mueve efectivo ni inventario y no habilita ejecución. No se conectó Binance.
+- Próximo paso: verificar CI exacto; corregir únicamente fallos reales. Si todo pasa, completar tests puros de consistencia de cantidad ejecutada/remanente y especificar la migración/eventos de reserva antes de persistirlos.
