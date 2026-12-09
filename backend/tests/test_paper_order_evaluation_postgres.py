@@ -64,7 +64,7 @@ def test_evaluation_and_cancellation_serialize_on_postgresql(postgres_order_cont
             feed_enabled=True,
             feed_active=True,
             connected=True,
-            last_message_at=now,
+            last_message_at_by_symbol={"BTCUSDT": now},
             now=now,
         )
 
@@ -98,7 +98,7 @@ def test_evaluation_audit_prevents_order_deletion_on_postgresql(postgres_order_c
         feed_enabled=True,
         feed_active=True,
         connected=True,
-        last_message_at=now,
+        last_message_at_by_symbol={"BTCUSDT": now},
         now=now,
     )
     with pytest.raises(IntegrityError):
@@ -125,7 +125,7 @@ def test_concurrent_same_quote_evaluation_is_idempotent_on_postgresql(postgres_o
             feed_enabled=True,
             feed_active=True,
             connected=True,
-            last_message_at=now,
+            last_message_at_by_symbol={"BTCUSDT": now},
             now=now,
         )
 
