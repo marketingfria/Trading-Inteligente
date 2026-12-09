@@ -678,3 +678,25 @@ La auditoría del código actual confirma que `side` está almacenado en `paper_
 ### Criterio de aceptación y bloqueo
 
 Pruebas obligatorias: BUY toma ask y valida ask <= límite; SELL toma bid y valida bid >= límite; side SHORT se rechaza para ejecución; BUY/SELL no se deducen de LONG/SHORT; payload e idempotencia distinguen acciones; legacy sin acción queda bloqueada; migración preserva datos y downgrade; no cambia riesgo, reserva, fills, ledger ni inventario. Esta especificación no habilita ejecución. Política de riesgo sigue `NOT_APPROVED`; fill applier y matching permanecen bloqueados.
+
+
+## 27. Auditoría de superficie de órdenes y alcance de implementación — 2026-12-09
+
+La revisión posterior a la especificación BUY/SELL detectó una condición de integración que debe resolverse antes de ampliar el contrato HTTP:
+
+- `PaperOrderService` y `PaperOrderEvaluationService` están compuestos dentro de `PaperServiceRuntime`, pero la inspección de `backend/app/main.py` no encuentra rutas HTTP que creen, cancelen o evalúen órdenes PAPER. La API actual expone cartera y riesgo, no un endpoint de órdenes.
+- `CreatePaperOrderRequest` y `PaperOrderResponse` existen como esquemas, y el adaptador `paper_order_to_domain()` está disponible, pero eso no demuestra que haya una ruta pública que los consuma.
+- Por tanto, el bloque BUY/SELL no debe inventar una nueva ruta ni cambiar la superficie HTTP sin decidir primero si la intención es mantener el servicio interno o exponer formalmente endpoints autenticados. La autenticación global de `/api/` requiere `API_OPERATOR_TOKEN` configurado.
+- El contrato de dominio y persistencia sí puede prepararse de forma aditiva, pero debe mantenerse coherente con el hecho de que no existe actualmente una ruta HTTP de órdenes. No añadir una ruta como efecto colateral de separar BUY/SELL.
+- El evaluador actual usa `side` para elegir ask/bid y comparar el límite; ese comportamiento debe migrar a `trade_action` cuando se implemente el cambio. La evaluación seguirá siendo de solo lectura y bloqueada por ausencia de política de riesgo aprobada.
+- El servicio de creación persiste la orden y auditoría/idempotencia; la nueva acción deberá formar parte de ambas representaciones. Las órdenes históricas sin acción no reciben backfill inferido.
+
+### Decisión de secuencia
+
+1. Mantener el contrato de negocio definido en la sección 26.
+2. En la implementación, añadir acción explícita a contrato portable, modelo y migración sin reinterpretar `stop_price` ni modificar el significado de `side`.
+3. Actualizar servicio y evaluador con pruebas de acción/precio; bloquear SHORT y SELL en el alcance inicial hasta que sus prerrequisitos estén demostrados.
+4. Tratar la exposición HTTP como decisión separada; no crear endpoints automáticamente.
+5. No tocar Android ni APK: el prototipo no ejecuta `PaperServiceRuntime`.
+
+No se modificó código operativo en esta auditoría. Política de riesgo `NOT_APPROVED`; sin matching, fill applier, ejecución PAPER autónoma, Binance privado ni trading real.
