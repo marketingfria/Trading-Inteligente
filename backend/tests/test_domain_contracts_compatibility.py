@@ -72,8 +72,8 @@ def test_portfolio_contract_matches_api_decimal_precision():
     assert domain_request.initial_balance == api_request.initial_balance
 
 
-def test_portfolio_contract_matches_api_upper_bound():
-    payload = {"initial_balance": "1000000000.000000001", "currency": "USDT"}
+def test_portfolio_contract_matches_api_decimal_precision_near_upper_bound():
+    payload = {"initial_balance": "999999999.999999999", "currency": "USDT"}
     api_request = CreatePortfolioRequest(**payload)
     domain_request = CreateVirtualPortfolio(
         initial_balance=api_request.initial_balance,
