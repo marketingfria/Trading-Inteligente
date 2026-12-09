@@ -6,9 +6,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import PaperCashReservationModel, PaperOrderEventModel, PaperOrderModel, PortfolioModel
-from app.schemas.orders import (
-    CancelPaperOrderRequest, CreatePaperOrderRequest, PaperOrderResponse,
-)
+from app.schemas.orders import CancelPaperOrderRequest, PaperOrderResponse
+from trading_engine.domain_contracts import CreatePaperOrder
 
 
 class PortfolioMissingForOrderError(Exception):
@@ -39,7 +38,7 @@ class PaperOrderService:
             raise ValueError("Se requiere una fábrica de sesiones para las órdenes PAPER.")
         self._session_factory = session_factory
 
-    def create(self, request: CreatePaperOrderRequest) -> PaperOrderResponse:
+    def create(self, request: CreatePaperOrder) -> PaperOrderResponse:
         try:
             with self._session_factory.begin() as session:
                 portfolio = self._locked_portfolio(session)
@@ -52,7 +51,7 @@ class PaperOrderService:
                 if existing is not None:
                     if (
                         prior_event is None or prior_event.action != "CREATED"
-                        or prior_event.payload.get("request") != request.model_dump(mode="json")
+                        or prior_event.payload.get("request") != self._request_payload(request)
                     ):
                         raise PaperOrderIdempotencyConflictError
                     decision = (
@@ -77,7 +76,7 @@ class PaperOrderService:
                     id=str(uuid4()), order_id=order.id, action="CREATED",
                     idempotency_key=request.idempotency_key,
                     payload={
-                        "request": request.model_dump(mode="json"),
+                        "request": self._request_payload(request),
                         "risk_decision": "NOT_EVALUATED",
                         "reserved_exposure": "0",
                     },
@@ -143,6 +142,19 @@ class PaperOrderService:
             ))
             session.flush()
             return self._response(order, "CANCELLED")
+
+    @staticmethod
+    def _request_payload(request: CreatePaperOrder) -> dict:
+        """Keep the persisted idempotency snapshot byte-for-byte compatible in shape."""
+        return {
+            "symbol": request.symbol,
+            "side": request.side,
+            "order_type": request.order_type,
+            "quantity": str(request.quantity),
+            "stop_price": str(request.stop_price),
+            "limit_price": str(request.limit_price) if request.limit_price is not None else None,
+            "idempotency_key": request.idempotency_key,
+        }
 
     def _locked_portfolio(self, session: Session) -> PortfolioModel:
         portfolio = session.scalar(select(PortfolioModel).where(
