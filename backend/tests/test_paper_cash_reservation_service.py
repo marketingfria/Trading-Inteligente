@@ -10,6 +10,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, event, select, func, text, update
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 
 from app.db.base import Base
 from app.db.models import (
@@ -1099,3 +1100,43 @@ def test_cancel_releases_reservation_even_when_portfolio_ledger_is_corrupt(
     assert "INITIAL_BALANCE_MISMATCH" in {
         issue.code for issue in reconciliation.issues
     }
+
+
+
+def test_reservation_rolls_back_if_failure_occurs_after_reservation_insert(reservation_context):
+    _, order_id, _, _, _ = reservation_context
+    session_factory = reservation_context.session_factory
+    flush_count = 0
+
+    def fail_after_first_flush(_session, _flush_context):
+        nonlocal flush_count
+        flush_count += 1
+        if flush_count == 1:
+            raise RuntimeError("injected failure after reservation insert")
+
+    # The first write flush persists the reservation row inside the still-open
+    # transaction. The injected exception must roll that row back as well.
+    event.listen(Session, "after_flush", fail_after_first_flush)
+    try:
+        with pytest.raises(RuntimeError, match="injected failure"):
+            PaperCashReservationService(session_factory).reserve(
+                order_id, idempotency_key="reserve-rollback-injected-0001"
+            )
+    finally:
+        event.remove(Session, "after_flush", fail_after_first_flush)
+
+    with session_factory() as session:
+        assert session.scalar(select(func.count()).select_from(PaperCashReservationModel)) == 0
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationMovementModel)
+        ) == 0
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationStateModel)
+        ) == 0
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == order_id
+            )
+        )
+        assert lifecycle.status == "AWAITING_PRICE"
+        assert lifecycle.version == 1
