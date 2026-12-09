@@ -14,13 +14,18 @@ android {
         applicationId = "com.marketingfria.tradinginteligente"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
-
-        // Python 3.11 supports both ARM ABIs. Include both so the APK can
-        // install on 64-bit and 32-bit Android userspace devices.
+        versionCode = 2
+        versionName = "0.1.1-test"
         ndk {
             abiFilters += setOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    // Isolated diagnostic package: never replaces the existing app.
+    buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".test2"
+            versionNameSuffix = "-stable"
         }
     }
 
@@ -28,7 +33,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-
 }
 
 kotlin {
@@ -47,7 +51,11 @@ chaquopy {
     sourceSets {
         getByName("main") {
             srcDir("../../engine")
+            // Include the backend service package for a dependency-only
+            // compatibility probe. FastAPI/server modules are not imported.
+            srcDir("../../backend")
             exclude("tests/**")
+            exclude("alembic/**")
         }
     }
 }
