@@ -48,6 +48,7 @@ def _order(*, quantity="0.001", key="paper-create-001"):
     return CreatePaperOrder(
         symbol="BTCUSDT",
         side="LONG",
+        trade_action="BUY",
         order_type="LIMIT",
         quantity=Decimal(quantity),
         stop_price=Decimal("60000"),
@@ -86,6 +87,7 @@ def test_create_paper_order_persists_intent_without_risk_approval_or_reservation
         assert event.payload["request"] == {
             "symbol": "BTCUSDT",
             "side": "LONG",
+            "trade_action": "BUY",
             "order_type": "LIMIT",
             "quantity": "0.001",
             "stop_price": "60000",
