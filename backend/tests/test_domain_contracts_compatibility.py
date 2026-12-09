@@ -290,6 +290,7 @@ def test_order_and_risk_contracts_accept_numeric_precision_boundaries():
     order_payload = {
         "symbol": "BTCUSDT",
         "side": "LONG",
+        "trade_action": "BUY",
         "order_type": "LIMIT",
         "quantity": "9999999999999999.99999999",
         "stop_price": "60000.00000000",
