@@ -10,7 +10,6 @@ from app.db.base import Base
 from app.db.models import PaperCashReservationModel, PaperOrderEventModel, PaperOrderModel, PortfolioModel
 from app.services.paper_order_service import (
     PaperOrderIdempotencyConflictError,
-    PaperOrderIdempotencyConflictError,
     PaperOrderService,
 )
 from trading_engine.domain_contracts import CancelPaperOrder, CreatePaperOrder
