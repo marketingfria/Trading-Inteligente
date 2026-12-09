@@ -3,3 +3,6 @@
 # normal platform-specific cryptography release range.
 cryptography==42.0.8
 cffi==1.17.1
+
+# Retain the SQLite ORM needed by the shared persistence runtime.
+SQLAlchemy==2.0.59
