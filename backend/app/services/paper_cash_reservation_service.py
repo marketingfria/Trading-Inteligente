@@ -96,6 +96,8 @@ class PaperCashReservationSnapshot:
     min_quantity: Decimal
     max_quantity: Decimal
     min_notional: Decimal
+    min_price: Decimal | None
+    max_price: Decimal | None
     created_at: datetime
     resolved_at: datetime | None
     percent_price_evidence: dict | None
@@ -305,6 +307,8 @@ class PaperCashReservationService:
                     or current_rule_snapshot.percent_price_multiplier_up != pre_rule.percent_price_multiplier_up
                     or current_rule_snapshot.percent_price_multiplier_down != pre_rule.percent_price_multiplier_down
                     or current_rule_snapshot.percent_price_avg_price_mins != pre_rule.percent_price_avg_price_mins
+                    or current_rule_snapshot.min_price != pre_rule.min_price
+                    or current_rule_snapshot.max_price != pre_rule.max_price
                     or current_rule_snapshot.captured_at != pre_rule.captured_at
                 ):
                     raise CashReservationPercentPriceError(
@@ -362,6 +366,8 @@ class PaperCashReservationService:
                     min_quantity=rule.min_quantity,
                     max_quantity=rule.max_quantity,
                     min_notional=rule.min_notional,
+                    min_price=rule.min_price,
+                    max_price=rule.max_price,
                     percent_price_evidence=percent_price_evidence,
                     amount=estimate.required_cash,
                     currency=estimate.quote_currency,
@@ -506,6 +512,8 @@ class PaperCashReservationService:
             min_quantity=reservation.min_quantity,
             max_quantity=reservation.max_quantity,
             min_notional=reservation.min_notional,
+            min_price=reservation.min_price,
+            max_price=reservation.max_price,
             created_at=reservation.created_at,
             resolved_at=reservation.resolved_at,
             percent_price_evidence=reservation.percent_price_evidence,
