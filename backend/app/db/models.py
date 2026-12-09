@@ -408,7 +408,7 @@ class PaperCashReservationModel(Base):
         ),
         CheckConstraint(
             "(trading_rule_id IS NULL AND trading_rule_version IS NULL AND tick_size IS NULL "
-            "AND step_size IS NULL AND min_quantity IS NULL AND max_quantity IS NULL AND min_notional IS NULL) OR "
+            "AND step_size IS NULL AND min_quantity IS NULL AND max_quantity IS NULL AND min_notional IS NULL AND min_price IS NULL AND max_price IS NULL) OR "
             "(trading_rule_id IS NOT NULL AND trading_rule_version IS NOT NULL AND trading_rule_version > 0 "
             "AND tick_size IS NOT NULL AND tick_size > 0 AND step_size IS NOT NULL AND step_size > 0 "
             "AND min_quantity IS NOT NULL AND min_quantity > 0 AND max_quantity IS NOT NULL "
