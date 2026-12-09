@@ -378,6 +378,7 @@ class PaperCashReservationModel(Base):
     __table_args__ = (
         UniqueConstraint("order_id", name="uq_paper_cash_reservations_order_id"),
         UniqueConstraint("idempotency_key", name="uq_paper_cash_reservations_idempotency_key"),
+        Index("uq_paper_cash_reservations_id_order", "id", "order_id", unique=True),
         CheckConstraint("amount > 0", name="ck_paper_cash_reservations_amount_positive"),
         CheckConstraint(
             "status IN ('ACTIVE', 'RELEASED', 'CONSUMED')",
@@ -554,6 +555,7 @@ class PaperFillModel(Base):
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_paper_fills_idempotency_key"),
         UniqueConstraint("order_id", "fill_sequence", name="uq_paper_fills_order_sequence"),
+        Index("uq_paper_fills_id_order", "id", "order_id", unique=True),
         ForeignKeyConstraint(["execution_event_id", "order_id"], ["paper_execution_events.id", "paper_execution_events.order_id"], name="fk_paper_fills_event_order", ondelete="RESTRICT"),
         CheckConstraint("fill_sequence > 0", name="ck_paper_fills_sequence_positive"),
         CheckConstraint("quantity > 0", name="ck_paper_fills_quantity_positive"),
@@ -583,3 +585,92 @@ class PaperFillModel(Base):
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
 
+
+
+
+class PaperCashReservationMovementModel(Base):
+    """Append-only cash reservation movement; does not itself settle a fill."""
+
+    __tablename__ = "paper_cash_reservation_movements"
+    __table_args__ = (
+        UniqueConstraint(
+            "reservation_id", "movement_sequence",
+            name="uq_paper_cash_reservation_movements_sequence",
+        ),
+        UniqueConstraint(
+            "idempotency_key",
+            name="uq_paper_cash_reservation_movements_idempotency_key",
+        ),
+        ForeignKeyConstraint(
+            ["reservation_id", "order_id"],
+            ["paper_cash_reservations.id", "paper_cash_reservations.order_id"],
+            name="fk_paper_cash_reservation_movements_reservation_order",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["fill_id", "order_id"],
+            ["paper_fills.id", "paper_fills.order_id"],
+            name="fk_paper_cash_reservation_movements_fill_order",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["execution_event_id", "order_id"],
+            ["paper_execution_events.id", "paper_execution_events.order_id"],
+            name="fk_paper_cash_reservation_movements_event_order",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "movement_type IN ('RESERVED', 'CONSUMED', 'RELEASED', 'LEGACY_CLOSED')",
+            name="ck_paper_cash_reservation_movements_type",
+        ),
+        CheckConstraint("movement_sequence > 0", name="ck_paper_cash_reservation_movements_sequence_positive"),
+        CheckConstraint("amount > 0", name="ck_paper_cash_reservation_movements_amount_positive"),
+        CheckConstraint("length(currency) > 0", name="ck_paper_cash_reservation_movements_currency_present"),
+        CheckConstraint("length(reason) > 0", name="ck_paper_cash_reservation_movements_reason_present"),
+        CheckConstraint(
+            "(movement_type IN ('RESERVED', 'LEGACY_CLOSED') AND fill_id IS NULL AND execution_event_id IS NULL) OR "
+            "(movement_type = 'CONSUMED' AND fill_id IS NOT NULL AND execution_event_id IS NOT NULL) OR "
+            "(movement_type = 'RELEASED' AND fill_id IS NULL AND execution_event_id IS NOT NULL)",
+            name="ck_paper_cash_reservation_movements_references",
+        ),
+        Index(
+            "uq_paper_cash_reservation_movements_reserved",
+            "reservation_id",
+            unique=True,
+            sqlite_where=text("movement_type = 'RESERVED'"),
+            postgresql_where=text("movement_type = 'RESERVED'"),
+        ),
+        Index(
+            "uq_paper_cash_reservation_movements_fill_consumed",
+            "fill_id",
+            unique=True,
+            sqlite_where=text("movement_type = 'CONSUMED' AND fill_id IS NOT NULL"),
+            postgresql_where=text("movement_type = 'CONSUMED' AND fill_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_paper_cash_reservation_movements_event_release",
+            "reservation_id", "execution_event_id",
+            unique=True,
+            sqlite_where=text("movement_type = 'RELEASED' AND execution_event_id IS NOT NULL"),
+            postgresql_where=text("movement_type = 'RELEASED' AND execution_event_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_paper_cash_reservation_movements_order_sequence",
+            "order_id", "movement_sequence",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    reservation_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    order_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    movement_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    movement_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    fill_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    execution_event_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    reason: Mapped[str] = mapped_column(String(240), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
