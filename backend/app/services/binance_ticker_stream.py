@@ -99,6 +99,9 @@ class BinanceTickerStream:
                     max_size=2**20,
                 ) as websocket:
                     self.connected = True
+                    # A reconnect is a new feed session: require at least one newly
+                    # accepted ticker before health/evaluation can trust this session.
+                    self.last_message_at = None
                     self.last_error = None
                     delay = self._reconnect_initial
                     await self._consume(websocket, stop_event)
