@@ -73,7 +73,7 @@ jobs:
           fi
           test -s "$HOME/.android/debug.keystore"
 
-      - name: Build ARM64 debug APK
+      - name: Build ARM debug APK (ARM64 and ARMv7)
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug
 
