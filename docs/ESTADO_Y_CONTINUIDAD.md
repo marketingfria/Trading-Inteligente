@@ -565,3 +565,18 @@ Al retomar el proyecto:
 - Cambiar `engine/**` activa el workflow Android de construcción. Es CI de compilación/empaquetado, no validación física; no implica instalar APK ni repetir pruebas en el teléfono. No se tocarán Kotlin, package ID ni datos de la app.
 - No hay endpoint HTTP de órdenes, y esta corrección no autoriza crear uno.
 - No se modificó código operativo en esta auditoría. Siguiente paso: implementar el campo explícito coordinadamente en contrato portable, probe Android, adaptador, esquema, persistencia/migración, servicio, evaluador, payload idempotente y tests SQLite/PostgreSQL. SELL permanece bloqueada; SHORT no ejecutable; stop_price no se reinterpreta.
+
+
+## 40. Contrato Spot BUY/SELL implementado y CI completo aprobado — 2026-12-09
+
+- Rama: `feature/platform-neutral-domain-contracts`.
+- HEAD de código validado: `47a79b6066b17ac42f2d0b474472bd32a6478309`.
+- CI del SHA exacto [48385607198](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48385607198): `completed/success`. El job completo terminó correctamente: migraciones SQLite y PostgreSQL, configuración Docker Compose, build de imagen backend, runtime smoke tests Docker, suite de pruebas PostgreSQL y validación del bundle de backup.
+- El contrato portable y la request API exigen `trade_action=BUY/SELL`; solo se admite `BUY + LONG` en la fase inicial. La respuesta permite NULL únicamente para registros históricos.
+- Migración `0025_paper_order_trade_action`: conserva órdenes legacy con acción NULL sin inferir BUY/SELL; las nuevas inserciones requieren acción válida y la acción persistida es inmutable mediante triggers SQLite/PostgreSQL.
+- El servicio persiste la acción en orden y auditoría/idempotencia. El evaluador usa ask para BUY, bloquea SELL, SHORT y legacy sin acción, y sigue siendo de solo lectura: no crea fills ni cambia posiciones/ledger.
+- Se actualizó el probe Android/Chaquopy para declarar BUY explícitamente. No se modificaron Kotlin ni APK y no se pidió prueba física adicional.
+- Los fallos intermedios de CI se corrigieron en fixtures de requests y en una prueba de migración que debía insertar usando el esquema histórico, sin debilitar validaciones.
+- PR #3 permanece abierto, draft y sin fusionar; no se cambió su rama base.
+- Seguridad: riesgo `NOT_APPROVED`; no matching, fill applier, ejecución PAPER autónoma, Binance privado, claves ni operaciones reales.
+- Siguiente paso recomendado: auditar en detalle el contrato `stop_price` y la coherencia de las órdenes BUY con las reglas de mercado, sin habilitar SELL. Después, cerrar una política de riesgo persistente/versionada y la contabilidad/inventario conciliables antes de diseñar la aplicación atómica de fills. No fusionar el PR sin autorización explícita.
