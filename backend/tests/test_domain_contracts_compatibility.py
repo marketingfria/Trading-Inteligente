@@ -39,7 +39,6 @@ def test_order_contract_matches_existing_schema_for_key_and_boundaries():
     assert domain_request.idempotency_key == api_request.idempotency_key
 
 
-@pytest.mark.parametrize("key", ["short", "x" * 129])
 @pytest.mark.parametrize(
     ("side", "trade_action"),
     [("LONG", "SELL"), ("SHORT", "BUY")],
@@ -53,6 +52,7 @@ def test_api_rejects_sell_and_short_until_spot_sell_is_supported(side, trade_act
         )
 
 
+@pytest.mark.parametrize("key", ["short", "x" * 129])
 def test_order_contract_and_api_both_reject_invalid_key_length(key):
     payload = {
         "symbol": "BTCUSDT",
