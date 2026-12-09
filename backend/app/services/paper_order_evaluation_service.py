@@ -131,10 +131,6 @@ class PaperOrderEvaluationService:
                 percent_error = "PERCENT_PRICE_REFERENCE_UNAVAILABLE"
 
         with self._session_factory.begin() as session:
-            # Refresh wall-clock time after external I/O and lock acquisition.
-            # An explicitly supplied "now" remains deterministic for tests.
-            evaluation_time = self._utc(now or datetime.now(timezone.utc))
-
             # Keep global lock order identical to PaperOrderService.cancel().
             portfolio = session.scalar(
                 select(PortfolioModel)
@@ -154,6 +150,10 @@ class PaperOrderEvaluationService:
             )
             if order is None:
                 raise EvaluationOrderNotFoundError
+
+            # Refresh wall-clock time after external I/O and lock acquisition.
+            # An explicitly supplied "now" remains deterministic for tests.
+            evaluation_time = self._utc(now or datetime.now(timezone.utc))
 
             current_order_snapshot = (
                 order.id, order.portfolio_id, order.symbol, order.side,
