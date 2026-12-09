@@ -208,7 +208,7 @@ def test_close_position_removes_exposure_and_is_idempotent():
     service = PaperPositionService(SessionLocal)
     opened = service.open_position(open_paper_position_to_domain(_open_request("open-to-close-key-001", "0.5")))
     close_request = close_paper_position_to_domain(ClosePaperPositionRequest(idempotency_key="close-position-key-01"))
-    closed = service.close_position(opened.position_id, close_paper_position_to_domain(close_request))
+    closed = service.close_position(opened.position_id, close_request)
     repeated = service.close_position(opened.position_id, close_request)
     assert closed.status == "CLOSED"
     assert repeated.decision == "ALREADY_CLOSED"
