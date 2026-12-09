@@ -64,7 +64,7 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(
             ["reservation_id"], ["paper_cash_reservations.id"],
-            name="fk_paper_cash_reservation_state_reservation_id_paper_cash_reservations",
+            name="fk_pcr_state_reservation",
             ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id"),
