@@ -152,7 +152,7 @@ def reservation_context(tmp_path):
             symbol=symbol, quote_currency="USDT", base_asset=symbol[:-4],
             provider="TEST_FIXTURE",
             source_reference="https://example.invalid/market-rule-fixture",
-            captured_at=now, tick_size=Decimal("0.01"), step_size=Decimal("0.001"),
+            captured_at=now, tick_size=Decimal("0.01"), min_price=Decimal("0.01"), max_price=Decimal("1000000"), step_size=Decimal("0.001"),
             min_quantity=Decimal("0.001"), max_quantity=Decimal("100"),
             min_notional=Decimal("5"), validation_status="VALIDATED",
         )
@@ -472,6 +472,7 @@ def test_database_rejects_reservation_snapshot_that_differs_from_approved_rule(
                     trading_rule_version=1, tick_size=Decimal("0.05"),
                     step_size=rule.step_size, min_quantity=rule.min_quantity,
                         max_quantity=rule.max_quantity, min_notional=rule.min_notional,
+                    min_price=rule.min_price, max_price=rule.max_price,
                     amount=Decimal("10"), currency="USDT", status="ACTIVE",
                     idempotency_key=f"mismatched-rule-snapshot-{uuid4()}",
                     created_at=datetime.now(timezone.utc), resolved_at=None,
@@ -607,6 +608,7 @@ def _enable_percent_price_rule(session_factory, symbol, rule_id):
             min_quantity=Decimal("0.001"),
             max_quantity=Decimal("100"),
             min_notional=Decimal("5"),
+            min_price=Decimal("0.01"), max_price=Decimal("1000000"),
             percent_price_multiplier_up=Decimal("1.1"),
             percent_price_multiplier_down=Decimal("0.9"),
             percent_price_avg_price_mins=0,
@@ -739,6 +741,7 @@ def _replace_approved_percent_price_rule(session_factory, symbol):
             captured_at=now, tick_size=Decimal("0.01"),
             step_size=Decimal("0.001"), min_quantity=Decimal("0.001"),
             max_quantity=Decimal("100"), min_notional=Decimal("5"),
+            min_price=Decimal("0.01"), max_price=Decimal("1000000"),
             percent_price_multiplier_up=Decimal("1.2"),
             percent_price_multiplier_down=Decimal("0.8"),
             percent_price_avg_price_mins=0,
@@ -914,6 +917,7 @@ def test_reservation_fails_closed_when_approval_replaces_rule_during_reference_l
         min_quantity=Decimal("0.001"),
         max_quantity=Decimal("100"),
         min_notional=Decimal("5"),
+        min_price=Decimal("0.01"), max_price=Decimal("1000000"),
         validation_status="VALIDATED",
     )
 
