@@ -296,3 +296,15 @@ Al retomar el proyecto:
 - Primera entrega futura debe limitarse a decisiones/snapshots y mantener `execution_authorized=false`, sin fills, posiciones ni cambios de ledger. El ejecutor/fill applier queda fuera de alcance.
 - No se modificó código de trading, migraciones, APK ni pruebas Android en este bloque. No se conectó Binance ni se ejecutaron órdenes.
 - Próximo paso: revisar las fórmulas reales de equity/exposición y cómo las reservas se contabilizan, después implementar modelo/migración/servicio y pruebas. Antes de continuar, verificar CI del nuevo SHA documental exacto.
+
+
+## 19. Auditoría contable previa a la política de riesgo — 2026-12-09
+
+- CI del commit anterior `edfde96bc78fa5028474e38d2dd08467dfa29487`: run [48232379548](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48232379548), `completed/success`.
+- Auditoría de `risk_service.py`, `paper_position_service.py`, `portfolio_service.py`, `paper_cash_estimate_service.py` y `paper_cash_reservation_service.py`.
+- Hallazgos: el campo llamado equity en el servicio de riesgo es realmente saldo neto del ledger; no suma activos Spot ni PnL no realizado. La exposición suma nominal de entrada histórico de posiciones abiertas y no cotización actual. Las reservas activas restan efectivo disponible, pero sus nominales no se incluyen en el cálculo actual de exposición. La apertura interna de posiciones no consume ledger ni reserva ni genera fills.
+- Por tanto, las posiciones actuales son registros/guardas internos, no un ciclo contable PAPER completo. No se debe usar el ledger como equity total ni habilitar riesgo/ejecución basándose en exposición histórica.
+- Se actualizó `docs/DISENO_POLITICA_RIESGO_PAPER.md` para exigir una base contable completa: efectivo conciliado, activos base derivados de fills, cotización reciente, PnL y comisiones, conciliación de órdenes/reservas/fills/posiciones y transición atómica reserva→fill.
+- Decisión: pausar la creación del modelo de política de riesgo hasta resolver valoración/equity y exposición comprometida. Las reservas deben contarse como exposición pendiente y no duplicarse al convertirse en fills.
+- No se cambió código, APK, migraciones ni pruebas del teléfono. No Binance, claves ni órdenes.
+- Próximo paso: diseñar el modelo contable PAPER (ledger de efectivo + inventario por activo + valoración de mercado + conciliación) y definir transición atómica de reserva/fill. Solo después implementar política de riesgo.
