@@ -13,6 +13,7 @@ import re
 from typing import Literal
 
 Side = Literal["LONG", "SHORT"]
+TradeAction = Literal["BUY", "SELL"]
 OrderType = Literal["MARKET", "LIMIT"]
 _SYMBOL = re.compile(r"^[A-Z0-9._-]{2,32}$")
 _MAX_MONEY = Decimal("1000000000")
@@ -43,6 +44,7 @@ class CreatePaperOrder:
 
     symbol: str
     side: Side
+    trade_action: TradeAction
     order_type: OrderType
     quantity: Decimal
     stop_price: Decimal
@@ -53,6 +55,8 @@ class CreatePaperOrder:
         _validate_symbol(self.symbol)
         if self.side not in ("LONG", "SHORT"):
             raise ValueError("side debe ser LONG o SHORT.")
+        if self.trade_action not in ("BUY", "SELL"):
+            raise ValueError("trade_action debe ser BUY o SELL.")
         if self.order_type not in ("MARKET", "LIMIT"):
             raise ValueError("order_type debe ser MARKET o LIMIT.")
         _positive_decimal("quantity", self.quantity)
