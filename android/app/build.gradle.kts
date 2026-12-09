@@ -16,6 +16,9 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        // Keep this diagnostic build separate from any installed stable app.
+        applicationIdSuffix = ".test2"
+        versionNameSuffix = "-diagnostic"
 
         // Python 3.11 supports both ARM ABIs. Include both so the APK can
         // install on 64-bit and 32-bit Android userspace devices.
