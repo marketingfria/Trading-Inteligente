@@ -334,3 +334,16 @@ Al retomar el proyecto:
 - La reserva no es un movimiento de ledger. Consumo parcial de reserva y posting de fill deben ocurrir atómicamente; no descontar reserva y fill dos veces. Para fills parciales se necesita remanente explícito y secuencia determinista.
 - No se modificó código, modelo, migración, endpoints ni Android. No se crearon fills ni se habilitó ejecución.
 - Próximo bloque: especificar contrato portable del fill, máquina de estados de órdenes y libro de movimientos de activos; revisar migración y rollback antes de implementar.
+
+
+## 22. Auditoría de estados PAPER y diseño del contrato de fill — 2026-12-09
+
+- Inspeccionados `engine/trading_engine/domain_contracts.py`, `PaperOrderService`, modelos de orden/eventos/fills y migraciones 0005 y 0021.
+- Confirmado: el contrato de creación permite MARKET/LIMIT y LONG/SHORT, pero crear una intención no la autoriza. El primer alcance de liquidación será exclusivamente LONG LIMIT Spot USDT.
+- La orden solo admite actualmente AWAITING_PRICE/CANCELLED; el servicio de cancelación solo procesa AWAITING_PRICE y libera una reserva completa. Los eventos de ejecución ya contemplan OPEN/PARTIALLY_FILLED/FILLED/CANCELLED/EXPIRED, pero esos estados no están implementados en la entidad de orden.
+- Los fills son append-only con secuencia única, pero no hay aplicación contable; no actualizan orden, ledger, inventario ni reserva.
+- Se añadió al diseño la máquina de estados propuesta, contrato portable `ApplyPaperFill`, cantidades acumuladas, reservas parciales append-only, cancelación después de fills parciales y pruebas transaccionales/concurrencia obligatorias.
+- Decisión: primer cambio futuro de código limitado a contrato portable y tests puros; no conectar servicio ni persistir fills todavía. Después diseñar migración de estados, movimientos de activos y eventos de reserva.
+- No se modificó código, migraciones, endpoints ni Android. No se crearon fills ni se habilitó ejecución PAPER/real.
+- CI del commit documental anterior `25138218701c9fea45242c2e0c4766798903f324`: no se encontró run asociado ni por evento push ni pull_request al momento de revisar. No declarar CI aprobado para ese SHA.
+- PR #3 permanece abierto, draft y sin fusionar.
