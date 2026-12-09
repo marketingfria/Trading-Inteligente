@@ -10,6 +10,7 @@ class CreatePaperOrderRequest(BaseModel):
 
     symbol: str = Field(min_length=2, max_length=32, pattern=r"^[A-Z0-9._-]+$")
     side: Literal["LONG", "SHORT"]
+    trade_action: Literal["BUY", "SELL"]
     order_type: Literal["MARKET", "LIMIT"]
     quantity: Decimal = Field(gt=0, max_digits=24, decimal_places=8)
     stop_price: Decimal = Field(gt=0, max_digits=24, decimal_places=8)
@@ -42,6 +43,7 @@ class PaperOrderResponse(BaseModel):
     order_id: UUID
     symbol: str
     side: Literal["LONG", "SHORT"]
+    trade_action: Literal["BUY", "SELL"] | None = None
     order_type: Literal["MARKET", "LIMIT"]
     quantity: Decimal
     limit_price: Decimal | None
