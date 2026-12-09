@@ -1,17 +1,19 @@
 from decimal import Decimal
 
 from app.adapters.domain_contracts import (
+    ledger_movement_to_domain,
     paper_order_to_domain,
     risk_check_to_domain,
     virtual_portfolio_to_domain,
 )
 from app.schemas.orders import CreatePaperOrderRequest
-from app.schemas.portfolio import CreatePortfolioRequest
+from app.schemas.portfolio import CreatePortfolioRequest, LedgerMovementRequest
 from app.schemas.risk import RiskCheckRequest
 from trading_engine.domain_contracts import (
     CreatePaperOrder,
     CreateVirtualPortfolio,
     RiskCheck,
+    LedgerMovement,
 )
 
 
@@ -131,4 +133,23 @@ def test_risk_adapter_returns_platform_neutral_contract_without_mutating_request
     assert result.round_trip_fee_bps == Decimal("1.25")
     assert result.round_trip_spread_bps == Decimal("2.50")
     assert result.round_trip_slippage_bps == Decimal("3.75")
+    assert request.model_dump() == before
+
+
+
+def test_ledger_movement_adapter_preserves_amount_key_description_and_request():
+    request = LedgerMovementRequest(
+        amount="125.25000000",
+        idempotency_key="ledger-movement-0001",
+        description="Aporte de prueba",
+    )
+    before = request.model_dump()
+
+    result = ledger_movement_to_domain(request)
+
+    assert result == LedgerMovement(
+        amount=Decimal("125.25000000"),
+        idempotency_key="ledger-movement-0001",
+        description="Aporte de prueba",
+    )
     assert request.model_dump() == before
