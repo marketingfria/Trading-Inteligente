@@ -67,8 +67,8 @@ def test_reservation_movement_migration_backfills_legacy_rows_and_is_reversible(
             for status in ("ACTIVE", "RELEASED", "CONSUMED"):
                 order_id = str(uuid4())
                 reservation_id = str(uuid4())
-                session.add(
-                    PaperOrderModel(
+                session.execute(
+                    PaperOrderModel.__table__.insert().values(
                         id=order_id,
                         portfolio_id=portfolio_id,
                         symbol=f"BTC{status}USDT",
