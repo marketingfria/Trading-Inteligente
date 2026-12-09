@@ -4,7 +4,9 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app.db.base import Base
 from app.db.models import (
@@ -426,3 +428,58 @@ def test_position_audit_history_prevents_position_deletion():
         assert session.query(PositionAuditModel).filter_by(
             position_id=str(opened.position_id)
         ).count() == audit_count
+
+
+
+def test_open_position_rolls_back_if_failure_occurs_after_position_and_audit_insert():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    service = PaperPositionService(SessionLocal)
+
+    def fail_after_flush(session, flush_context):
+        raise RuntimeError("injected failure after position flush")
+
+    event.listen(Session, "after_flush", fail_after_flush)
+    try:
+        with pytest.raises(RuntimeError, match="injected failure after position flush"):
+            service.open_position(open_paper_position_to_domain(
+                _open_request("open-position-rollback-injected-0001")
+            ))
+    finally:
+        event.remove(Session, "after_flush", fail_after_flush)
+
+    with SessionLocal() as session:
+        assert session.query(PaperPositionModel).count() == 0
+        assert session.query(PositionAuditModel).count() == 0
+
+
+def test_close_position_rolls_back_if_failure_occurs_after_position_and_audit_update():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    service = PaperPositionService(SessionLocal)
+    opened = service.open_position(open_paper_position_to_domain(
+        _open_request("open-position-close-rollback-setup")
+    ))
+    close_request = close_paper_position_to_domain(
+        ClosePaperPositionRequest(idempotency_key="close-position-rollback-injected-0001")
+    )
+
+    def fail_after_flush(session, flush_context):
+        raise RuntimeError("injected failure after close flush")
+
+    event.listen(Session, "after_flush", fail_after_flush)
+    try:
+        with pytest.raises(RuntimeError, match="injected failure after close flush"):
+            service.close_position(opened.position_id, close_request)
+    finally:
+        event.remove(Session, "after_flush", fail_after_flush)
+
+    with SessionLocal() as session:
+        position = session.get(PaperPositionModel, str(opened.position_id))
+        audits = session.query(PositionAuditModel).filter_by(
+            position_id=str(opened.position_id)
+        ).all()
+        assert position is not None
+        assert position.status == "OPEN"
+        assert position.closed_at is None
+        assert position.close_idempotency_key is None
+        assert len(audits) == 1
+        assert audits[0].action == "OPEN"
