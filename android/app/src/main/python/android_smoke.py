@@ -64,6 +64,7 @@ def run_probe(private_data_dir: str) -> str:
         order = CreatePaperOrder(
             symbol="BTCUSDT",
             side="LONG",
+            trade_action="BUY",
             order_type="LIMIT",
             quantity=Decimal("0.001"),
             stop_price=Decimal("60000"),
