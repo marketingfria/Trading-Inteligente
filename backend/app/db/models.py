@@ -115,6 +115,7 @@ class PaperOrderModel(Base):
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_paper_orders_idempotency_key"),
         CheckConstraint("side IN ('LONG', 'SHORT')", name="ck_paper_orders_side"),
+        CheckConstraint("trade_action IS NULL OR trade_action IN ('BUY', 'SELL')", name="ck_paper_orders_trade_action"),
         CheckConstraint("order_type IN ('MARKET', 'LIMIT')", name="ck_paper_orders_type"),
         CheckConstraint("status IN ('AWAITING_PRICE', 'CANCELLED')", name="ck_paper_orders_status"),
         CheckConstraint("quantity > 0", name="ck_paper_orders_quantity_positive"),
