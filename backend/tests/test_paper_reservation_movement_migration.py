@@ -164,7 +164,10 @@ def test_reservation_movement_migration_backfills_legacy_rows_and_is_reversible(
                 )
 
         migrate("0021_paper_execution_records", downgrade=True)
-        assert "paper_cash_reservation_movements" not in inspect(engine).get_table_names()
+        remaining_tables = set(inspect(engine).get_table_names())
+        assert "paper_cash_reservation_movements" not in remaining_tables
+        assert "paper_order_lifecycle" not in remaining_tables
+        assert "paper_cash_reservation_state" not in remaining_tables
         with engine.connect() as connection:
             assert connection.scalar(
                 text("SELECT COUNT(*) FROM paper_cash_reservations")
