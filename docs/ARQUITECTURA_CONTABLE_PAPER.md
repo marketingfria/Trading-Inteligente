@@ -714,3 +714,21 @@ Consecuencias para el cambio BUY/SELL:
 - No se debe conservar una acción implícita/default BUY solo para evitar actualizar el probe: eso permitiría crear nuevas intenciones sin expresar la operación Spot y contradice la separación BUY/SELL.
 
 La implementación coordinada debe incluir `android_smoke.py` y tests de motor junto con contrato, adaptador, servicio, evaluador, modelo y migración. No se debe modificar Kotlin ni el identificador de paquete Android, ni solicitar reinstalación. La acción debe aparecer en snapshot de idempotencia y auditoría; las filas históricas permanecen `NULL` y bloqueadas.
+
+
+## 29. Implementación del contrato Spot BUY/SELL — 2026-12-09
+
+La implementación coordinada del contrato de acción Spot quedó integrada y validada en la rama `feature/platform-neutral-domain-contracts`.
+
+- El contrato portable `CreatePaperOrder` ahora exige `trade_action` explícito (`BUY` o `SELL`). El esquema de entrada API también lo exige; la respuesta permite `NULL` únicamente para representar órdenes históricas.
+- La validación de la fase inicial admite únicamente `BUY + LONG`. SELL se rechaza para creación y evaluación; SHORT se rechaza para ejecución. Esto evita aceptar una venta sin semántica de stop resuelta ni inventario base conciliado.
+- El servicio de órdenes persiste la acción y la incorpora al snapshot/evento de auditoría. El evaluador incorpora la acción a su snapshot, revalidación bajo lock y clave idempotente; BUY usa exclusivamente ask y la condición LIMIT ask <= limit_price.
+- El evaluador bloquea órdenes legacy con `trade_action=NULL`, SELL y SHORT. Continúa siendo read-only: no crea fills, no modifica posiciones ni ledger y no autoriza ejecución.
+- El modelo SQLAlchemy incorpora `trade_action` nullable para legacy y restricción de valores. La migración Alembic `0025_paper_order_trade_action` conserva NULL histórico sin inferir intención, exige acción en nuevas inserciones y protege la acción persistida frente a cambios mediante triggers SQLite/PostgreSQL. El downgrade elimina triggers y columna.
+- El probe Python de Android/Chaquopy declara BUY explícitamente para su caso LONG. No se modificaron Kotlin ni APK, y no se solicitó repetir pruebas físicas.
+- Se actualizaron contratos, adaptadores, fixtures y pruebas de servicio, evaluación, compatibilidad, API y migración. Se corrigieron dos fallos de suite: requests de prueba que omitían el nuevo campo y una inserción de fixture histórico que debía usar exclusivamente columnas existentes en el esquema antiguo.
+- HEAD de código validado: `47a79b6066b17ac42f2d0b474472bd32a6478309`. CI exacto [48385607198](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48385607198): `completed/success`; completaron correctamente migraciones SQLite/PostgreSQL, configuración y build Docker, runtime smoke tests, suite PostgreSQL y validación de backup bundle.
+
+### Límites que permanecen
+
+Esta implementación formaliza la intención, no la ejecución. SELL sigue deshabilitada hasta resolver `stop_price`, demostrar inventario base derivado de fills y aprobar la contabilidad correspondiente. La política de riesgo sigue `NOT_APPROVED`; no existe autorización de fills, matching, fill applier ni ciclo PAPER autónomo. No se conectan endpoints privados de Binance, no se usan claves y no hay trading real. No se creó endpoint HTTP de órdenes como efecto colateral.
