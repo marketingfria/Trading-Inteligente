@@ -6,7 +6,7 @@
 
 **Última actualización:** 2026-12-09  
 **Rama de trabajo documentada:** `feature/platform-neutral-domain-contracts`  
-**Último commit de código validado:** `2cbc2ccef43048b14e879dd09fcbe5ddee552f19`  
+**Último commit validado de la rama:** `b3b2cc649d84e9934052dfd39f2b5809674c5d69`  
 **Rama actual tras actualización documental:** `9d97252ecb760df17c016269da6810c6f0e42998` (la bitácora puede recibir nuevos commits documentales).  
 **PR asociado:** [#3 — Extract platform-neutral trading domain contracts](https://github.com/marketingfria/Trading-Inteligente/pull/3) (abierto, draft; no fusionado).
 
@@ -77,12 +77,14 @@ No reconstruir este desacoplamiento básico salvo que una prueba nueva demuestre
 
 ### Contratos portables de dominio (PR #3)
 
-- Módulo: `engine/trading_engine/domain_contracts.py`.
-- Contratos inmutables basados en biblioteca estándar: `CreatePaperOrder`, `RiskCheck`, `CreateVirtualPortfolio`.
-- Adaptadores backend en `backend/app/adapters/domain_contracts.py` convierten solicitudes Pydantic ya validadas a contratos portables.
-- Tests comparan validaciones y compatibilidad con los esquemas Pydantic actuales.
-- El probe Android importa y comprueba contratos portables sin requerir Pydantic v2 / `pydantic-core`.
-- Estos contratos **todavía no están conectados a los servicios transaccionales**. No significan que Android ejecute órdenes PAPER.
+- Módulo: `engine/trading_engine/domain_contracts.py`; adaptadores HTTP: `backend/app/adapters/domain_contracts.py`.
+- Contratos: `CreatePaperOrder`, `RiskCheck`, `CreateVirtualPortfolio`, `LedgerMovement`, `CancelPaperOrder`, `OpenPaperPosition` y `ClosePaperPosition`.
+- Servicios que ya reciben contratos portables: `PortfolioService.create()`, `PortfolioService.deposit()`, `PortfolioService.withdraw()`, `RiskAssessmentService.assess()`, `calculate_position_size()`, `PaperOrderService.create()`, `PaperOrderService.cancel()`, `PaperPositionService.open_position()` y `PaperPositionService.close_position()`.
+- FastAPI conserva los DTO Pydantic y convierte las solicitudes mediante adaptadores; las respuestas HTTP siguen siendo Pydantic.
+- La migración de posiciones conserva la idempotencia, auditoría y bloqueo de SHORT. La serialización del snapshot de apertura se mantiene con campos explícitos y decimales como texto.
+- CI Python del commit `b3b2cc649d84e9934052dfd39f2b5809674c5d69`: [48228250355](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48228250355), `completed / success`. CI Android [48226388076](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48226388076), `completed / success`, corresponde al commit `30560988...` anterior a la última corrección de pruebas; el último cambio solo tocó `backend/tests/test_risk_api.py`.
+- El usuario ya validó físicamente el probe Android `.test3`, pero eso no demuestra que Android ejecute el runtime PAPER.
+- Los servicios de dominio ya usan contratos portables en las áreas enumeradas, pero esto **no equivale a integrar ni habilitar un ciclo PAPER automático en Android**.
 
 ### Ejecución PAPER
 
@@ -250,3 +252,18 @@ Al retomar el proyecto:
 - CI Python del commit exacto `d4dc92042791b08e226a3f2a9a7baca03d914098`: [run 48224639991](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48224639991), completado con `success`.
 - No se reservaron fondos, no se generaron fills, no se alteraron posiciones y no se habilitó ejecución PAPER ni real.
 - Siguiente paso: auditar el próximo servicio de ejecución/mercado y sus contratos de entrada, pero no migrar fills/liquidaciones sin revisar primero sus invariantes y pruebas transaccionales.
+
+
+## 16. Historial de continuidad — contratos portables de posiciones PAPER
+
+- Fecha: 2026-12-09.
+- Rama: `feature/platform-neutral-domain-contracts`; PR #3 abierto, draft y sin fusionar.
+- Commits de implementación: `30560988cd38c010105db30a9216e09ef3beb519` (contratos), `ab5f13dabf451e48c658aad2cd1b740accc9e884` (adaptadores), `1cdc5c869437bb85cd034cc3a13c0eaa6c5ae754` (servicio), `de20e1c79b4cb5b21c546e7a3bd09a6e7083696c` y `5b075ada51212df40407875d0d701b41d4442f85` (pruebas).
+- Corrección adicional de prueba: commit `b3b2cc649d84e9934052dfd39f2b5809674c5d69`; se eliminó una conversión redundante del adaptador de cierre.
+- Archivos: `engine/trading_engine/domain_contracts.py`, `backend/app/adapters/domain_contracts.py`, `backend/app/services/paper_position_service.py`, `backend/tests/test_risk_api.py`.
+- Cambio: se añadieron `OpenPaperPosition` y `ClosePaperPosition`; el servicio ahora recibe estos contratos portables y no los DTO Pydantic. FastAPI mantiene la frontera Pydantic mediante adaptadores.
+- Seguridad e invariantes: se conserva el rechazo de SHORT antes de escribir; LONG continúa sujeto al cálculo de riesgo, equity y exposición persistidos, bloqueo transaccional, idempotencia y auditoría.
+- Compatibilidad: se mantiene el snapshot de apertura con los mismos nombres de campo y valores Decimal serializados como texto. La prueba existente verifica campos y formato de cantidad.
+- Pruebas: suite existente en `backend/tests/test_risk_api.py` cubre apertura LONG, rechazo SHORT, límite de riesgo, idempotencia, cierre, concurrencia y auditoría. CI Python del commit final [48228250355](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48228250355) terminó `success`. CI Android [48226388076](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48226388076) pasó en el commit previo de contratos; la última corrección solo afectó pruebas backend.
+- No se conectó Binance, no se generaron órdenes, no se integró un ciclo PAPER en Android y no se fusionó el PR.
+- Siguiente paso: auditar el servicio/flujo de fills o ejecución y sus invariantes antes de decidir una migración; no implementar hasta tener cobertura transaccional suficiente.
