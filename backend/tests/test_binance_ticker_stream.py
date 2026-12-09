@@ -85,6 +85,7 @@ def test_stream_subscribes_and_accepts_combined_ticker_event():
         assert status.received_messages == 1
         assert status.accepted_quotes == 1
         assert status.rejected_messages == 0
+        assert status.last_message_at is not None
 
     asyncio.run(scenario())
 
@@ -110,6 +111,7 @@ def test_stream_rejects_unsubscribed_symbol_without_stopping():
 
         assert market.payloads == []
         assert stream.status().rejected_messages == 1
+        assert stream.status().last_message_at is None
         assert "fuera de la suscripción" in stream.status().last_error
 
     asyncio.run(scenario())
