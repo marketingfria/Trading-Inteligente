@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db.base import Base
-from app.db.models import PaperCashReservationModel, PaperOrderEventModel, PaperOrderModel, PortfolioModel
+from app.db.models import (\n    PaperCashReservationModel, PaperExecutionEventModel, PaperOrderEventModel,\n    PaperOrderLifecycleModel, PaperOrderModel, PortfolioModel,\n)
 from app.services.paper_order_service import (
     PaperOrderIdempotencyConflictError,
     PaperOrderService,
@@ -65,7 +65,13 @@ def test_create_paper_order_persists_intent_without_risk_approval_or_reservation
         reservation = session.scalar(select(PaperCashReservationModel).where(
             PaperCashReservationModel.order_id == str(result.order_id)
         ))
+        lifecycle = session.scalar(select(PaperOrderLifecycleModel).where(
+            PaperOrderLifecycleModel.order_id == str(result.order_id)
+        ))
         assert order is not None
+        assert lifecycle is not None
+        assert lifecycle.status == "AWAITING_PRICE"
+        assert lifecycle.version == 1
         assert event is not None
         assert event.action == "CREATED"
         assert event.payload["risk_decision"] == "NOT_EVALUATED"
@@ -123,6 +129,15 @@ def test_cancel_paper_order_is_idempotent_and_records_one_audit_event(paper_orde
             PaperOrderEventModel.order_id == str(created.order_id)
         )).all()
         assert [event.action for event in events].count("CANCELLED") == 1
+        lifecycle = session.scalar(select(PaperOrderLifecycleModel).where(
+            PaperOrderLifecycleModel.order_id == str(created.order_id)
+        ))
+        execution_event = session.scalar(select(PaperExecutionEventModel).where(
+            PaperExecutionEventModel.order_id == str(created.order_id)
+        ))
+        assert lifecycle.status == "CANCELLED"
+        assert lifecycle.version == 2
+        assert execution_event.event_type == "CANCELLED"
 
 
 def test_cancel_paper_order_rejects_reusing_key_for_another_order(paper_order_runtime):
