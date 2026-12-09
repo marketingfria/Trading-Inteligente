@@ -6,7 +6,8 @@
 
 **Última actualización:** 2026-12-09  
 **Rama de trabajo documentada:** `feature/platform-neutral-domain-contracts`  
-**Commit de código descrito (antes de añadir esta bitácora):** `1949a0860acad26db87fc51215ad81599c65d98d`  
+**Último commit de código revisado:** `08fd396cb9e3972d6d17b103038e1e905fa92685`  
+**Último commit de documentación:** `1f25a8c7bd78809cc38498b13f8f731b923f819f`  
 **PR asociado:** [#3 — Extract platform-neutral trading domain contracts](https://github.com/marketingfria/Trading-Inteligente/pull/3) (abierto, draft; no fusionado).
 
 ## 1. Objetivo y límites de seguridad
@@ -35,6 +36,10 @@ Trading Inteligente es un sistema de trading algorítmico para criptomonedas, in
 - Conservar la app anterior `.test2`; no desinstalarla ni borrar sus datos.
 
 ### CI de la revisión actual
+
+La compilación previa del commit `1949a0860acad26db87fc51215ad81599c65d98d` terminó correctamente, pero las correcciones de la auditoría generaron una build nueva. Para el último commit de código `08fd396cb9e3972d6d17b103038e1e905fa92685`, los runs pendientes son [Android 48217271757](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271757) y [Python 48217271823](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271823). No reutilizar el APK anterior como si incluyera estas correcciones.
+
+La auditoría completa está en [AUDITORIA_CONTINUIDAD_2026-12-09.md](AUDITORIA_CONTINUIDAD_2026-12-09.md).
 
 Para el commit `1949a0860acad26db87fc51215ad81599c65d98d`:
 
@@ -129,7 +134,11 @@ No repetir estas pruebas sin una razón técnica concreta. La comprobación pend
 4. El usuario instala `.test3` en paralelo y ejecuta una sola vez la comprobación específica del nuevo probe. Revisar el resultado literal antes de continuar.
 5. Si algo falla, diagnosticar ese fallo y corregir únicamente lo necesario. Si todo pasa, continuar con la integración real del runtime compartido en Android, no añadir funciones cosméticas.
 
-## 8. Protocolo para continuar desde cualquier chat
+## 8. Auditoría de continuidad
+
+Se revisaron los árboles de las ramas históricas: no se detectaron rutas de archivos exclusivas de otras ramas ausentes en la rama actual. Sí se identificaron y corrigieron regresiones del probe Android (ejecución en hilo principal, resultado SQLAlchemy no mostrado y anti-replay no probado contra un recibo de proceso anterior), además de documentación obsoleta. El detalle está en `docs/AUDITORIA_CONTINUIDAD_2026-12-09.md`. Las correcciones requieren CI y validación física en Android.
+
+## 9. Protocolo para continuar desde cualquier chat
 
 Al retomar el proyecto:
 
