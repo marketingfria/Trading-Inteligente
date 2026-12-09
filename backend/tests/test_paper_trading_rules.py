@@ -85,6 +85,7 @@ def _draft(service=None, *, session_factory=None, **overrides):
     values = {
         "symbol": f"TEST{uuid4().hex[:8].upper()}USDT",
         "quote_currency": "USDT",
+        "base_asset": "TESTBASE",
         "provider": "TEST_FIXTURE",
         "source_reference": "https://example.invalid/test-fixture",
         "captured_at": datetime.now(timezone.utc),
@@ -145,6 +146,10 @@ def test_rule_draft_is_not_approved_and_versions_are_incremented(isolated_databa
         {"provider": ""},
         {"source_reference": ""},
         {"quote_currency": "BTC"},
+        {"base_asset": None},
+        {"base_asset": ""},
+        {"base_asset": "usdt"},
+        {"base_asset": "BASE ASSET"},
     ],
 )
 def test_rule_draft_rejects_invalid_or_unverifiable_inputs(overrides, isolated_database):
@@ -205,6 +210,19 @@ def test_database_rejects_duplicate_approved_market_rule(isolated_database):
             session.flush()
 
 
+def test_validator_fails_closed_for_legacy_rule_without_base_asset(isolated_database):
+    rule = _draft(session_factory=isolated_database.session_factory)
+    legacy_snapshot = replace(
+        rule, status="APPROVED", validation_status="VALIDATED", base_asset=None
+    )
+    order = _order(legacy_snapshot.symbol)
+
+    from app.services.paper_trading_rule_validator import TradingRuleValidationError
+
+    with pytest.raises(TradingRuleValidationError):
+        PaperTradingRuleValidator().validate(order, legacy_snapshot)
+
+
 def test_validator_accepts_exact_decimal_boundaries(isolated_database):
     rule = _draft(
         session_factory=isolated_database.session_factory,
@@ -220,6 +238,8 @@ def test_validator_accepts_exact_decimal_boundaries(isolated_database):
 
     result = PaperTradingRuleValidator().validate(order, approved)
     assert result.notional == Decimal("10.00000")
+    assert result.base_asset == "TESTBASE"
+    assert result.quote_asset == "USDT"
     assert result.rule_version == 1
 
 
