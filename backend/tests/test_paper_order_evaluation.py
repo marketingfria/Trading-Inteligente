@@ -197,7 +197,12 @@ def test_connected_feed_without_message_fails_closed_even_with_recent_quote(eval
     engine, factory, market, service, order_id, now = evaluation_context
     add_quote(market, now)
     result = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, now=now
+        order_id,
+        feed_enabled=True,
+        feed_active=True,
+        connected=True,
+        last_message_at_by_symbol={},
+        now=now,
     )
     assert result["decision"] == "WAITING_FOR_FEED"
     assert result["market_symbol_health"] == "UNAVAILABLE"
