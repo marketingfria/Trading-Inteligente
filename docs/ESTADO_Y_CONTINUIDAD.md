@@ -347,3 +347,13 @@ Al retomar el proyecto:
 - No se modificó código, migraciones, endpoints ni Android. No se crearon fills ni se habilitó ejecución PAPER/real.
 - CI del commit documental anterior `25138218701c9fea45242c2e0c4766798903f324`: no se encontró run asociado ni por evento push ni pull_request al momento de revisar. No declarar CI aprobado para ese SHA.
 - PR #3 permanece abierto, draft y sin fusionar.
+
+
+## 23. Contrato portable de fill PAPER y endurecimiento de fecha — 2026-12-09
+
+- Rama: `feature/platform-neutral-domain-contracts`; PR #3 permanece abierto, draft y sin fusionar.
+- Commit inicial del contrato: `ba5f6cf76803f058444504cc1bc26bf2acbf9601`. CI Python [48290195921](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48290195921) y Android [48290196373](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48290196373) terminaron ambos `completed/success` sobre ese SHA exacto.
+- Se incorporó `ApplyPaperFill` como dataclass inmutable de biblioteca estándar: UUID de orden/cotización, secuencia positiva, cantidad/precio/nominal, comisión solo USDT, clave de idempotencia y fecha de ejecución con zona horaria. El contrato valida coherencia aritmética y no autoriza por sí solo la aplicación de un fill.
+- La revisión detectó un borde: un objeto `datetime` puede tener `tzinfo` no nulo pero devolver `utcoffset() = None`; eso no representa una fecha/hora consciente de zona horaria. Se endureció la validación para exigir offset efectivo y se añadió una prueba específica.
+- Este ajuste es una validación de contrato; todavía no hay servicio que aplique fills, transición de estados, consumo parcial de reservas, posting de ledger ni inventario. No se conectó Binance ni se generaron operaciones.
+- Próximo paso: esperar y verificar CI Python y Android del commit correctivo exacto. Si pasan, continuar con diseño/pruebas del modelo de eventos de reserva y estados, sin persistir ni ejecutar fills hasta cerrar invariantes contables y autorización de riesgo.
