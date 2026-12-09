@@ -762,3 +762,18 @@ Al retomar el proyecto:
 - Resultado: auditoría sin cambios de código operativo. No se modificó Android/Kotlin/APK, reglas ni PR. No se conectó el evaluador al runtime ni se habilitó ejecución.
 - Seguridad: PAPER sin ejecución; riesgo `NOT_APPROVED`; sin fill applier, matching, SELL/SHORT/MARKET ejecutables, Binance privado, claves ni dinero real.
 - Siguiente paso: auditar la cadena de migraciones y restricciones SQLite/PostgreSQL que protegen estos límites, especialmente diferencias de triggers, FKs, índices parciales y comportamiento de rollback. No implementar el fill applier ni alterar la base del PR.
+
+
+
+## 54. Auditoría de migraciones y corrección de integridad referencial SQLite — 2026-12-09
+
+- HEAD antes de la corrección: `8c84f494d0f6c6b12e1a41b2eaab92b173b6202a`; PR #3 abierto/draft/sin fusionar, base `feature/shared-python-persistence-runtime` SHA `292431d19f8a9213833ef1b6c4a2b83b22e16291`.
+- Se revisó la cadena Alembic completa `0001`–`0026`, configuración `env.py`, modelos, índices parciales, FKs compuestas, triggers append-only/immutability, guards de identidad de activo, trade_action y PRICE_FILTER.
+- Confirmado: índices parciales relevantes declaran predicados equivalentes para SQLite y PostgreSQL mediante `sqlite_where` y `postgresql_where`. Migraciones `0021`–`0026` crean triggers de inmutabilidad/validación específicos por dialecto; las migraciones 24–26 conservan NULL históricos sin inferir datos y protegen nuevas escrituras.
+- Tests de migración específicos 0025, 0022, 0024 y 0026 prueban SQLite, datos legacy, rechazo de nuevas filas inválidas, inmutabilidad y downgrade. CI ejecuta además `alembic upgrade head` en SQLite y PostgreSQL; la suite PostgreSQL cubre restricciones/locks de ejecución. No se encontró una diferencia concreta en los predicados de índices o lógica de triggers revisados.
+- **Defecto real encontrado:** `create_database_runtime()` no activaba `PRAGMA foreign_keys=ON` en conexiones SQLite. SQLAlchemy/SQLite no aplican FKs por defecto sin ese pragma. Los tests de migración habilitaban la opción manualmente, por lo que no representaban el runtime normal. En producción/local SQLite podían quedar inactivas FKs, FKs compuestas y políticas ON DELETE RESTRICT/CASCADE.
+- Corrección aplicada en `backend/app/db/runtime.py`: listener SQLAlchemy `connect` exclusivo para dialecto SQLite que activa `PRAGMA foreign_keys=ON` en cada conexión DBAPI, incluidas reconexiones del pool. PostgreSQL no cambia.
+- Test añadido en `backend/tests/test_database_runtime_factory.py`: verifica pragma activo, rechazo real de una referencia huérfana y persistencia de la activación después de disponer/reconectar el engine.
+- Commits de código/test: `d31ebc05b88939eb62dc440c85a9ebf50869d463` y `4a45639c64bfbe6f1068ea729a866c5b9c0db286`. Pendiente CI del HEAD final.
+- No se habilitó ejecución PAPER, no se creó fill applier, no se tocó Android/Kotlin/APK, no se aprobaron políticas de riesgo/costes ni se modificó la rama base/estado del PR.
+- Siguiente paso: verificar CI completo del HEAD final exacto; si pasa, continuar con auditoría de FKs compuestas y triggers en ejecución, incluyendo la cobertura PostgreSQL directa de invariantes SQLite probadas en migraciones.
