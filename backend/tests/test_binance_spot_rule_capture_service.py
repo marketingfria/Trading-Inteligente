@@ -38,7 +38,7 @@ def _payload(symbol="BTCUSDT", **overrides):
         "isSpotTradingAllowed": True,
         "permissions": ["SPOT"],
         "filters": [
-            {"filterType": "PRICE_FILTER", "tickSize": "0.01000000"},
+            {"filterType": "PRICE_FILTER", "minPrice": "0.01000000", "maxPrice": "1000000.00000000", "tickSize": "0.01000000"},
             {"filterType": "LOT_SIZE", "stepSize": "0.00001000", "minQty": "0.00001000", "maxQty": "9000.00000000"},
             {"filterType": "MIN_NOTIONAL", "minNotional": "5.00000000", "applyToMarket": True},
             {"filterType": "MARKET_LOT_SIZE", "stepSize": "0.00000000", "minQty": "0.00000000", "maxQty": "0.00000000"},
@@ -69,6 +69,8 @@ def test_capture_creates_unapproved_draft_with_exact_decimals_and_hash(isolated_
     assert result.rule.base_asset == "BTC"
     assert result.rule.quote_currency == "USDT"
     assert result.rule.tick_size == Decimal("0.01000000")
+    assert result.rule.min_price == Decimal("0.01000000")
+    assert result.rule.max_price == Decimal("1000000.00000000")
     assert result.rule.step_size == Decimal("0.00001000")
     assert result.rule.min_quantity == Decimal("0.00001000")
     assert result.rule.max_quantity == Decimal("9000.00000000")
@@ -138,20 +140,20 @@ def test_capture_is_idempotent_for_same_symbol_and_response(isolated_database):
 @pytest.mark.parametrize(
     "filters",
     [
-        [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}],
+        [{"filterType": "PRICE_FILTER", "minPrice": "0.01", "maxPrice": "1000", "tickSize": "0.01"}],
         [
             {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
-            {"filterType": "PRICE_FILTER", "tickSize": "0.02"},
+            {"filterType": "PRICE_FILTER", "minPrice": "0.01", "maxPrice": "1000", "tickSize": "0.02"},
             {"filterType": "LOT_SIZE", "stepSize": "0.001", "minQty": "0.001", "maxQty": "10"},
             {"filterType": "MIN_NOTIONAL", "minNotional": "5"},
         ],
         [
-            {"filterType": "PRICE_FILTER", "tickSize": "NaN"},
+            {"filterType": "PRICE_FILTER", "minPrice": "0.01", "maxPrice": "1000", "tickSize": "NaN"},
             {"filterType": "LOT_SIZE", "stepSize": "0.001", "minQty": "0.001", "maxQty": "10"},
             {"filterType": "MIN_NOTIONAL", "minNotional": "5"},
         ],
         [
-            {"filterType": "PRICE_FILTER", "tickSize": "0.000000001"},
+            {"filterType": "PRICE_FILTER", "minPrice": "0.01", "maxPrice": "1000", "tickSize": "0.000000001"},
             {"filterType": "LOT_SIZE", "stepSize": "0.001", "minQty": "0.001", "maxQty": "10"},
             {"filterType": "MIN_NOTIONAL", "minNotional": "5"},
         ],
@@ -302,3 +304,34 @@ def test_capture_percent_price_allows_zero_interval_but_keeps_rule_pending(isola
 def test_capture_requires_explicit_session_factory():
     with pytest.raises(ValueError, match="fábrica de sesiones"):
         BinanceSpotRuleCaptureService(session_factory=None)
+
+
+
+@pytest.mark.parametrize(
+    "price_filter",
+    [
+        {"filterType": "PRICE_FILTER", "tickSize": "0.01", "minPrice": "0.01"},
+        {"filterType": "PRICE_FILTER", "tickSize": "0.01", "minPrice": "NaN", "maxPrice": "100"},
+        {"filterType": "PRICE_FILTER", "tickSize": "0.01", "minPrice": "0.01", "maxPrice": "0"},
+        {"filterType": "PRICE_FILTER", "tickSize": "0.01", "minPrice": "10", "maxPrice": "1"},
+        {"filterType": "PRICE_FILTER", "tickSize": "0.01", "minPrice": "-1", "maxPrice": "100"},
+    ],
+)
+def test_capture_rejects_incomplete_or_invalid_price_filter_bounds(price_filter, isolated_database):
+    payload = _payload()
+    payload["symbols"][0]["filters"] = [
+        price_filter if row["filterType"] == "PRICE_FILTER" else row
+        for row in payload["symbols"][0]["filters"]
+    ]
+    service, _ = _service(payload, session_factory=isolated_database.session_factory)
+    with pytest.raises(BinanceRuleSourceError):
+        service.capture_symbol("BTCUSDT")
+
+
+def test_capture_preserves_zero_as_disabled_price_bound(isolated_database):
+    payload = _payload()
+    payload["symbols"][0]["filters"][0]["minPrice"] = "0.00000000"
+    service, _ = _service(payload, session_factory=isolated_database.session_factory)
+    result = service.capture_symbol("BTCUSDT")
+    assert result.rule.min_price == Decimal("0E-8")
+    assert result.rule.max_price == Decimal("1000000.00000000")
