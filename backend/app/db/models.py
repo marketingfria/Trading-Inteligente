@@ -278,6 +278,7 @@ class PaperTradingRuleModel(Base):
         ),
         CheckConstraint("version > 0", name="ck_paper_trading_rules_version_positive"),
         CheckConstraint("tick_size > 0", name="ck_paper_trading_rules_tick_positive"),
+        CheckConstraint("(min_price IS NULL AND max_price IS NULL) OR (min_price IS NOT NULL AND min_price > 0 AND max_price IS NOT NULL AND max_price >= min_price)", name="ck_paper_trading_rules_price_range"),
         CheckConstraint("step_size > 0", name="ck_paper_trading_rules_step_positive"),
         CheckConstraint("min_quantity > 0", name="ck_paper_trading_rules_min_quantity_positive"),
         CheckConstraint("max_quantity >= min_quantity", name="ck_paper_trading_rules_quantity_range"),
@@ -319,6 +320,9 @@ class PaperTradingRuleModel(Base):
     source_reference: Mapped[str] = mapped_column(String(500), nullable=False)
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     tick_size: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    # Nullable only for historical rules captured before PRICE_FILTER bounds were modeled.
+    min_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    max_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     step_size: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     min_quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     max_quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
@@ -408,7 +412,8 @@ class PaperCashReservationModel(Base):
             "(trading_rule_id IS NOT NULL AND trading_rule_version IS NOT NULL AND trading_rule_version > 0 "
             "AND tick_size IS NOT NULL AND tick_size > 0 AND step_size IS NOT NULL AND step_size > 0 "
             "AND min_quantity IS NOT NULL AND min_quantity > 0 AND max_quantity IS NOT NULL "
-            "AND max_quantity >= min_quantity AND min_notional IS NOT NULL AND min_notional > 0)",
+            "AND max_quantity >= min_quantity AND min_notional IS NOT NULL AND min_notional > 0 "
+            "AND min_price IS NOT NULL AND min_price > 0 AND max_price IS NOT NULL AND max_price >= min_price)",
             name="ck_paper_cash_reservations_trading_rule_snapshot",
         ),
     )
@@ -436,6 +441,8 @@ class PaperCashReservationModel(Base):
     min_quantity: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     max_quantity: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     min_notional: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    min_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    max_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     percent_price_evidence: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     currency: Mapped[str] = mapped_column(String(8), nullable=False)
