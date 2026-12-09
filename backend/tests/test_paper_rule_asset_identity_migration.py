@@ -95,12 +95,12 @@ def test_rule_asset_identity_migration_preserves_legacy_rows_and_guards_new_data
                         source_reference, captured_at, tick_size, step_size,
                         min_quantity, max_quantity, min_notional, status,
                         created_at, approved_at, approved_by, approval_reason,
-                        validation_status, base_asset
+                        validation_status, base_asset, min_price, max_price
                     ) VALUES (
                         'new-rule', 'ETHUSDT', 'USDT', 1, 'TEST',
                         'test://valid', :captured, 0.01, 0.001,
                         0.001, 10, 5, 'DRAFT', :captured, NULL, NULL, NULL,
-                        'VALIDATED', 'ETH'
+                        'VALIDATED', 'ETH', 0.01, 1000000
                     )
                 """),
                 {"captured": captured},
