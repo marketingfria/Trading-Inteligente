@@ -73,6 +73,11 @@ def test_virtual_portfolio_is_usdt_only_and_immutable():
         CreateVirtualPortfolio(currency="BTC")
 
 
-def test_domain_contract_module_does_not_import_pydantic():
+def test_domain_contract_module_imports_without_pydantic():
+    import subprocess
     import sys
-    assert "pydantic" not in sys.modules
+
+    subprocess.run(
+        [sys.executable, "-c", "import sys; import trading_engine.domain_contracts; assert 'pydantic' not in sys.modules"],
+        check=True,
+    )
