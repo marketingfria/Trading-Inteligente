@@ -366,3 +366,14 @@ Un único commit debe incluir transición de estado, evento append-only, fill in
 6. Solo después, construir matching PAPER y ciclo de runtime. Política de riesgo no aprobada mantiene el sistema cerrado.
 
 Esta auditoría no autoriza fills ni modifica código operativo. La reserva actual y la cancelación continúan funcionando bajo su alcance actual; no se deben extender a fills parciales hasta completar el diseño anterior.
+
+
+## 14. Primeras funciones puras de ciclo y reserva
+
+Se añadió `engine/trading_engine/paper_lifecycle.py`, sin dependencias de base de datos, Pydantic, red ni exchange:
+
+- `validate_paper_order_transition()` valida el grafo de estados propuesto; permite un nuevo evento PARTIALLY_FILLED sobre una orden parcialmente llenada y bloquea cualquier transición desde estados terminales.
+- `calculate_reservation_remaining()` deriva el remanente como reserva original menos movimientos acumulados CONSUMED y RELEASED. Rechaza importes no Decimal, negativos/no finitos y movimientos cuyo total exceda la reserva. No muta la lista de movimientos ni persiste información.
+- Tests puros cubren transiciones válidas/inválidas, terminalidad, remanente, ausencia de mutación y exceso de movimientos.
+
+Estas funciones son validadores/cálculos de dominio, no sustituyen locks, idempotencia, constraints ni conciliación de un servicio transaccional. No autorizan matching ni fills. CI de los commits `14aef635ae92903b1eab90ce8dcba94959a4fab2` y `1425ab9df540c7922676bdaa3f03bdb7ea015f5d` quedó lanzado; verificar su resultado final antes de continuar.
