@@ -369,6 +369,40 @@ class PaperCashReservationService:
                 )
                 session.add(reservation)
                 session.flush()
+
+                lifecycle = session.scalar(
+                    select(PaperOrderLifecycleModel)
+                    .where(PaperOrderLifecycleModel.order_id == order.id)
+                    .with_for_update()
+                )
+                if lifecycle is None or lifecycle.status != "AWAITING_PRICE":
+                    raise CashReservationOrderStateError(
+                        "La proyección de ciclo de vida falta o no coincide; no se registra la reserva."
+                    )
+                existing_state = session.scalar(
+                    select(PaperCashReservationStateModel)
+                    .where(PaperCashReservationStateModel.reservation_id == reservation.id)
+                    .with_for_update()
+                )
+                if existing_state is not None:
+                    raise CashReservationLedgerInvariantError(
+                        "Ya existe una proyección para una reserva recién creada."
+                    )
+                session.add(PaperCashReservationMovementModel(
+                    id=str(uuid4()), reservation_id=reservation.id, order_id=order.id,
+                    movement_sequence=1, movement_type="RESERVED",
+                    amount=reservation.amount, currency=reservation.currency,
+                    fill_id=None, execution_event_id=None,
+                    idempotency_key=f"reserve:{reservation.id}:initial",
+                    reason="Reserva inicial de efectivo para orden PAPER; no autoriza ejecución.",
+                    created_at=now,
+                ))
+                session.add(PaperCashReservationStateModel(
+                    id=str(uuid4()), reservation_id=reservation.id,
+                    status="ACTIVE", remaining_amount=reservation.amount,
+                    version=1, updated_at=now,
+                ))
+                session.flush()
                 return self._snapshot(reservation)
         except IntegrityError as exc:
             raise CashReservationIdempotencyConflictError(
