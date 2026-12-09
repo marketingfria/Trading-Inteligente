@@ -32,7 +32,7 @@ Trading Inteligente es un sistema de trading algorítmico para criptomonedas, in
 - El sufijo `.test3` se eligió para instalar la nueva app en paralelo y no tocar la instalación anterior `.test2` ni sus datos privados.
 - La dependencia `SQLAlchemy==2.0.59` fue restaurada en `engine/requirements-android.txt`; el smoke probe incluye una comprobación ORM/SQLite de cierre y reapertura.
 - El botón de diagnóstico debe informar, entre otras comprobaciones, `Contratos dominio: PASS` y `SQLAlchemy SQLite: PASS` si esas pruebas se ejecutan correctamente en el teléfono.
-- **Limitación importante:** la compilación CI no demuestra por sí sola que el APK instale o que el runtime Python pase en un dispositivo real. La prueba de instalación y ejecución de esta nueva build todavía debe hacerse en el teléfono.
+- **Validación física completada por el usuario el 2026-12-08:** la captura de `.test3` muestra `PRUEBA SUPERADA` y `PASS` para Python 3.11.17, contratos de dominio, SQLAlchemy SQLite, Ed25519, claves SQLite, anti-repetición y persistencia tras reinicio. El mensaje confirma que no se conectó a Binance ni se generaron órdenes.
 - Conservar la app anterior `.test2`; no desinstalarla ni borrar sus datos.
 
 ### CI de la revisión actual
@@ -57,7 +57,7 @@ El run Android publicó un artefacto:
 - SHA-256 del artefacto ZIP: `4146a4ceeb07e04f031a4b3c0d49f6eb095df823c92195842844275c3478e037`
 - Expira: 2026-12-16
 
-**Pendiente de este artefacto:** descargarlo, extraer el APK y verificar el archivo, su tamaño, SHA-256 y configuración antes de entregarlo al usuario. El tamaño indicado arriba corresponde al ZIP del artefacto, no al APK extraído.
+**Artefacto anterior:** esta build fue descargada, extraída, inspeccionada y entregada. La validación en dispositivo quedó completada el 2026-12-08, según la captura del usuario.
 
 ## 3. Arquitectura y trabajo ya realizado
 
@@ -108,7 +108,7 @@ El motor no debe declararse como ciclo PAPER funcional en Android: aún falta in
 
 **No fusionar PRs, cambiar la rama base ni fusionar ramas entre sí sin autorización explícita del usuario.**
 
-## 5. Pruebas del teléfono ya confirmadas anteriormente
+## 5. Pruebas del teléfono confirmadas
 
 El usuario confirmó como superadas en la app anterior:
 
@@ -119,7 +119,7 @@ El usuario confirmó como superadas en la app anterior:
 - Persistencia tras reinicio: PASS.
 - Registros existentes permanecieron intactos.
 
-No repetir estas pruebas sin una razón técnica concreta. La comprobación pendiente de la nueva APK es específicamente la integración añadida: contratos de dominio y SQLAlchemy/SQLite ORM.
+No repetir estas pruebas sin una razón técnica concreta. En `.test3`, el usuario confirmó además `Contratos dominio: PASS` y `SQLAlchemy SQLite: PASS`, junto con Ed25519, claves SQLite, anti-repetición y persistencia tras reinicio.
 
 ## 6. Problemas y decisiones relevantes
 
@@ -130,15 +130,16 @@ No repetir estas pruebas sin una razón técnica concreta. La comprobación pend
 
 ## 7. Próximo paso exacto
 
-1. El APK del run Android [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905) ya está descargado y verificado: artefacto `16242794523`.
-2. Entregar/instalar esta build `.test3` en paralelo con `.test2`, sin desinstalar la anterior ni borrar sus datos. El APK extraído tiene SHA-256 `7a5647e1c035ddc0d71b3ff250cc1fd6f357ce250be779f7f33e16222a996ca8`.
-3. Si la verificación es correcta, entregar el APK al usuario con instrucciones breves. No pedir desinstalar `.test2`.
-4. El usuario instala `.test3` en paralelo y ejecuta una sola vez la comprobación específica del nuevo probe. Revisar el resultado literal antes de continuar.
-5. Si algo falla, diagnosticar ese fallo y corregir únicamente lo necesario. Si todo pasa, continuar con la integración real del runtime compartido en Android, no añadir funciones cosméticas.
+1. **Cerrado:** APK `.test3` del run Android [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905), artefacto `16242794523`, instalado y validado por el usuario.
+2. **Resultado:** todas las comprobaciones visibles en la captura pasaron: Python 3.11.17, contratos de dominio, SQLAlchemy SQLite, Ed25519, claves SQLite, anti-repetición y persistencia tras reinicio.
+3. Conservar `.test2` y sus datos; no es necesario desinstalarla.
+4. Siguiente fase: desacoplar los DTO Pydantic de los servicios transaccionales, un servicio cada vez. Mantener Pydantic en la capa HTTP y convertir sus solicitudes a contratos portables en el límite del backend.
+5. Antes de migrar un servicio, revisar su ruta API, esquemas, transacciones, idempotencia, invariantes y tests. Añadir pruebas de equivalencia backend y de importación/ejecución Android. No cambiar varios servicios en un mismo bloque.
+6. No integrar todavía un ciclo PAPER automático. Primero deben estar integrados y probados los servicios de cartera, riesgo, datos de mercado, reservas, ejecución, fills, posiciones y conciliación.
 
 ## 8. Auditoría de continuidad
 
-Se revisaron los árboles de las ramas históricas: no se detectaron rutas de archivos exclusivas de otras ramas ausentes en la rama actual. Sí se identificaron y corrigieron regresiones del probe Android (ejecución en hilo principal, resultado SQLAlchemy no mostrado y anti-replay no probado contra un recibo de proceso anterior), además de documentación obsoleta. El detalle está en `docs/AUDITORIA_CONTINUIDAD_2026-12-09.md`. Las correcciones requieren CI y validación física en Android.
+Se revisaron los árboles de las ramas históricas: no se detectaron rutas de archivos exclusivas de otras ramas ausentes en la rama actual. Sí se identificaron y corrigieron regresiones del probe Android (ejecución en hilo principal, resultado SQLAlchemy no mostrado y anti-replay no probado contra un recibo de proceso anterior), además de documentación obsoleta. CI Android/Python pasó y el usuario confirmó la validación física de `.test3` con todos los controles en PASS. El detalle está en `docs/AUDITORIA_CONTINUIDAD_2026-12-09.md`.
 
 ## 9. Protocolo para continuar desde cualquier chat
 
@@ -166,4 +167,16 @@ Al retomar el proyecto:
 
 ---
 
-**Estado resumido:** CI Android y Python del commit de código `2cbc2c...` están en verde. APK `.test3` compilado e inspeccionado, pero todavía no validado en el teléfono. La app `.test2` y sus datos deben conservarse. Android todavía no tiene un ciclo PAPER integrado y operativo.
+**Estado resumido:** CI Android y Python del commit de código `2cbc2c...` están en verde. APK `.test3` validado físicamente por el usuario: todos los controles mostrados pasaron. Conservar `.test2` y sus datos. Android todavía no tiene un ciclo PAPER integrado y operativo.
+
+
+## 10. Historial de continuidad — validación Android
+
+- Fecha: 2026-12-08.
+- Rama: `feature/platform-neutral-domain-contracts`.
+- Motivo: registrar la prueba física de la APK diagnóstica `.test3`.
+- Archivos modificados: solo este documento de continuidad.
+- Pruebas/resultados: captura aportada por el usuario; Python 3.11.17, contratos de dominio, SQLAlchemy SQLite, Ed25519, claves SQLite, anti-repetición y persistencia tras reinicio: PASS.
+- Seguridad: el propio resultado indica que no se conectó a Binance ni se generaron órdenes.
+- Limitaciones: esta prueba valida compatibilidad local y persistencia; no valida el runtime de aplicación completo ni un ciclo PAPER.
+- Siguiente paso: migración incremental de servicios transaccionales para que dependan de contratos portables y no de DTO Pydantic.
