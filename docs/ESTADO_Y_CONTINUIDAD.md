@@ -531,3 +531,15 @@ Al retomar el proyecto:
 - PR #3 sigue `open`, `draft=true`, `merged=false`; base `feature/shared-python-persistence-runtime`. No se fusionó ni se cambió la base.
 - Seguridad: no se habilitó ejecución, no se crearon fills, no se conectó Binance privado, no hay dinero real ni órdenes reales. Política de riesgo sigue `NOT_APPROVED`. Android no se modificó.
 - Siguiente paso: implementar contrato de acción Spot BUY/SELL separado de LONG/SHORT y rechazar SHORT para ejecución; añadir pruebas de contratos y adaptadores. Mantener el fill applier bloqueado hasta aprobar política de riesgo versionada y cerrar la contabilidad/inventario atómicos.
+
+
+## 37. Auditoría previa del bloque BUY/SELL — 2026-12-09
+
+- Los CI documentales del checkpoint anterior terminaron correctamente: run 48312658801 para `781035eccc9f481fdb2a4b306e10a917f91f6874` y run 48312668244 para `8ada78966f8b12602b0b26afa7b2aab5cb000708`, ambos `completed/success`.
+- Se inspeccionaron contratos portables, adaptadores, esquema HTTP, modelo de órdenes, servicio de órdenes y evaluador.
+- Hallazgo importante: `side` no solo se persiste; también decide ask/bid y la comparación de precio límite. Añadir `trade_action` sin reemplazar esas dependencias sería un error funcional.
+- Decisión de dominio: Spot inicial LONG-only; `trade_action=BUY/SELL` independiente de `side=LONG/SHORT`. BUY usa ask y límite ask <= limit; SELL usa bid y límite bid >= limit. SHORT no ejecutable. No deducir acción para órdenes legacy.
+- SELL queda bloqueada hasta resolver semántica de `stop_price` y demostrar inventario base conciliado; no reinterpretar stop como trigger. Las órdenes históricas sin acción explícita permanecen legacy/no ejecutables.
+- La implementación requiere cambio coordinado de contratos, adaptadores, API, persistencia/migración, servicio, evaluador, auditoría y tests SQLite/PostgreSQL. No modificar Android salvo evidencia de dependencia.
+- No se modificó código operativo en esta auditoría. Riesgo sigue `NOT_APPROVED`; no se autoriza matching, fill applier, ejecución PAPER autónoma ni trading real.
+- Siguiente paso: implementar el contrato/migración de forma aditiva, preservar legacy sin backfill inferido y probar que la evaluación usa trade_action. Mantener SELL bloqueada hasta cerrar los prerrequisitos contables.
