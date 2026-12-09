@@ -322,3 +322,47 @@ Cancelar OPEN libera la reserva pendiente completa. Cancelar PARTIALLY_FILLED co
 ## 12. Decisión de secuencia
 
 El próximo cambio de código, cuando se autorice internamente por suficiencia técnica, debe ser pequeño y aislado: añadir primero el contrato portable `ApplyPaperFill` y sus pruebas puras de validación, sin conectarlo a servicios ni persistir fills. Luego se diseñará la migración de estados, movimientos de activos y eventos de reserva. No implementar un ejecutor todavía.
+
+
+## 13. Auditoría de implementación existente: reserva indivisible y cancelación
+
+Inspección directa de `PaperCashReservationModel`, `PaperCashReservationService.reserve()`, `PaperOrderService.cancel()`, `PaperOrderModel` y la migración `0021_paper_execution_records.py`:
+
+### Hechos del código actual
+
+- `PaperCashReservationModel` permite una sola reserva por orden (`UNIQUE(order_id)`) y una sola clave idempotente por reserva. Guarda un importe total y un estado `ACTIVE/RELEASED/CONSUMED`; al resolverse exige `resolved_at`.
+- La reserva conserva snapshots de política de costes, notional, provisión de fee/slippage, regla de mercado y filtros capturados. Sus restricciones comprueban que el importe total coincida con notional + provisiones.
+- `reserve()` bloquea primero la cartera y después la orden; vuelve a comprobar idempotencia, existencia de reserva, estado `AWAITING_PRICE`, estimación, regla aprobada y snapshots. La consulta de referencia PERCENT_PRICE ocurre antes de abrir la transacción y su evidencia se valida contra el snapshot bajo lock.
+- La reserva actual no tiene importe consumido, importe liberado, cantidad remanente ni historial de eventos propio. No puede expresar consumo parcial y liberación parcial conservando el importe original como hecho inmutable.
+- `PaperOrderService.cancel()` solo acepta `AWAITING_PRICE`. Bloquea cartera, orden y reserva; si encuentra reserva ACTIVE cambia esa misma fila a RELEASED y fija `resolved_at`, y después marca la orden CANCELLED y registra el evento de intención en la misma transacción.
+- La tabla de eventos de ejecución y la tabla de fills sí son append-only en SQLite y PostgreSQL mediante triggers. La reserva y la fila de orden, en cambio, son proyecciones mutables protegidas por servicio/constraints, no historiales append-only.
+- `PaperOrderModel.status` sigue restringido por CHECK a `AWAITING_PRICE/CANCELLED`. La migración 0021 crea eventos y fills, pero no amplía estados ni crea movimientos de inventario o postings de ledger asociados a fills.
+
+### Decisión de diseño refinada
+
+No reutilizar la fila de reserva actual como libro de consumo parcial ni sobrescribir `amount`. Mantenerla como cabecera/proyección de la reserva original y añadir un registro append-only de movimientos de reserva, por ejemplo:
+
+- `RESERVED`: una única entrada por reserva, importe total original y moneda.
+- `CONSUMED`: importe de efectivo asignado a un fill liquidado, con FK a reserva, fill y orden.
+- `RELEASED`: importe devuelto al efectivo disponible al cancelar, expirar o completar, con motivo y referencia al evento causante.
+
+Invariantes obligatorias: suma(CONSU­MED) + suma(RELEASED) no puede superar RESERVED; remanente = RESERVED − CONSUMED − RELEASED; remanente nunca negativo; una reserva resuelta no admite nuevos movimientos; idempotencia única por movimiento y referencia económica; el mismo fill no puede consumir dos veces. El estado ACTIVE/RESOLVED de la cabecera se deriva de si el remanente es positivo y se actualiza en la misma transacción que el evento.
+
+El consumo de un fill debe usar el importe real de liquidación (nominal + fee USDT en compra), no una proporción ciega del importe original. El remanente debe cubrir las cantidades pendientes según el snapshot original y las provisiones que sigan vigentes; cualquier exceso se libera explícitamente. En una orden parcialmente llenada y luego cancelada, los fills y sus postings permanecen; solo se libera el remanente.
+
+### Orden de locks y atomicidad
+
+Conservar un orden global documentado para evitar deadlocks: cartera → orden → reserva → validación de quote/fill y secuencia → registros de movimiento de reserva → fill/evento → ledger e inventario. Cualquier servicio que adquiera más de uno de estos recursos debe respetar el mismo orden. Las lecturas externas/red se realizan antes de locks; al entrar en la transacción se verifica que quote, orden, políticas y versiones siguen siendo exactamente los snapshots validados.
+
+Un único commit debe incluir transición de estado, evento append-only, fill inmutable, movimiento de reserva, posting neto de ledger e inventario. Si cualquiera falla, todo revierte. No se debe crear el fill y luego completar la contabilidad en otra transacción.
+
+### Secuencia de implementación recomendada
+
+1. Añadir pruebas puras de transiciones y cálculo de remanente, sin modificar persistencia.
+2. Definir modelo de eventos de reserva y migración reversible, con constraints de referencias e idempotencia; probar upgrade/downgrade en SQLite y PostgreSQL.
+3. Diseñar la migración de estados de orden con compatibilidad explícita para filas existentes y sin abrir órdenes históricas automáticamente.
+4. Añadir movimientos de inventario y referencia única fill→posting neto; adaptar esquema, servicio de ledger y conciliación en conjunto.
+5. Implementar un servicio transaccional de aplicación de fill con idempotencia por payload, locks, verificación de quote y rollback; probar concurrencia PostgreSQL y fallos inyectados.
+6. Solo después, construir matching PAPER y ciclo de runtime. Política de riesgo no aprobada mantiene el sistema cerrado.
+
+Esta auditoría no autoriza fills ni modifica código operativo. La reserva actual y la cancelación continúan funcionando bajo su alcance actual; no se deben extender a fills parciales hasta completar el diseño anterior.
