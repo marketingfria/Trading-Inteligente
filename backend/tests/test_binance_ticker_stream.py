@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -236,3 +237,38 @@ def test_new_connection_invalidates_previous_session_freshness_until_new_quote()
         assert stream.status().rejected_messages == 1
 
     asyncio.run(scenario())
+
+
+
+def test_status_snapshot_waits_for_atomic_cross_thread_feed_state_update():
+    stream = BinanceTickerStream(["BTCUSDT"], FakeMarketData())
+    accepted_at = datetime.now(timezone.utc)
+    reader_started = threading.Event()
+    reader_finished = threading.Event()
+    snapshots = []
+
+    def read_status():
+        reader_started.set()
+        snapshots.append(stream.status())
+        reader_finished.set()
+
+    with stream._status_lock:
+        # Simulate the writer publishing a new session while a synchronous
+        # FastAPI worker attempts to read the status from another thread.
+        stream.last_message_at = None
+        stream.last_message_at_by_symbol = {}
+        stream.connected = True
+        reader = threading.Thread(target=read_status)
+        reader.start()
+        assert reader_started.wait(timeout=1)
+        assert not reader_finished.wait(timeout=0.02)
+        stream.last_message_at = accepted_at
+        stream.last_message_at_by_symbol = {"BTCUSDT": accepted_at}
+
+    reader.join(timeout=1)
+    assert not reader.is_alive()
+    assert reader_finished.is_set()
+    snapshot = snapshots[0]
+    assert snapshot.connected is True
+    assert snapshot.last_message_at == accepted_at
+    assert snapshot.last_message_at_by_symbol == {"BTCUSDT": accepted_at}
