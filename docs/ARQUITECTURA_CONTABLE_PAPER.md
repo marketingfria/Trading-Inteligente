@@ -700,3 +700,17 @@ La revisión posterior a la especificación BUY/SELL detectó una condición de 
 5. No tocar Android ni APK: el prototipo no ejecuta `PaperServiceRuntime`.
 
 No se modificó código operativo en esta auditoría. Política de riesgo `NOT_APPROVED`; sin matching, fill applier, ejecución PAPER autónoma, Binance privado ni trading real.
+
+
+## 28. Dependencia Android del contrato portable de órdenes — corrección de auditoría — 2026-12-09
+
+Una inspección directa del código de compatibilidad Android corrigió una conclusión de la sección 27: aunque Android no ejecuta `PaperServiceRuntime` ni consume la API de órdenes, sí instancia `CreatePaperOrder` directamente en `android/app/src/main/python/android_smoke.py` como prueba de compatibilidad Chaquopy.
+
+Consecuencias para el cambio BUY/SELL:
+
+- Si `trade_action` se vuelve obligatorio en el contrato portable, el probe Android también debe suministrar una acción explícita (BUY en su caso LONG de prueba), y las pruebas de contrato que construyen órdenes deben actualizarse.
+- Esto no requiere crear endpoints ni conectar Android al runtime PAPER. Es una actualización de compatibilidad del probe, no una integración de trading.
+- El workflow Android vigila `engine/**`, por lo que un cambio en el contrato puede disparar una nueva construcción APK. Esa construcción automática no implica instalarla en el teléfono ni pedir una nueva prueba física.
+- No se debe conservar una acción implícita/default BUY solo para evitar actualizar el probe: eso permitiría crear nuevas intenciones sin expresar la operación Spot y contradice la separación BUY/SELL.
+
+La implementación coordinada debe incluir `android_smoke.py` y tests de motor junto con contrato, adaptador, servicio, evaluador, modelo y migración. No se debe modificar Kotlin ni el identificador de paquete Android, ni solicitar reinstalación. La acción debe aparecer en snapshot de idempotencia y auditoría; las filas históricas permanecen `NULL` y bloqueadas.
