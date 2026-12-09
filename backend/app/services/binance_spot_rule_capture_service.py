@@ -240,6 +240,10 @@ class BinanceSpotRuleCaptureService:
         price = relevant["PRICE_FILTER"]
         lot = relevant["LOT_SIZE"]
         tick_size = cls._positive_decimal(price.get("tickSize"), "tickSize")
+        min_price = cls._positive_decimal(price.get("minPrice"), "minPrice", allow_zero=True)
+        max_price = cls._positive_decimal(price.get("maxPrice"), "maxPrice", allow_zero=True)
+        if max_price > 0 and min_price > max_price:
+            raise BinanceRuleSourceError("PRICE_FILTER contiene límites incoherentes.")
         step_size = cls._positive_decimal(lot.get("stepSize"), "stepSize")
         min_quantity = cls._positive_decimal(lot.get("minQty"), "minQty")
         max_quantity = cls._positive_decimal(lot.get("maxQty"), "maxQty")
@@ -260,7 +264,7 @@ class BinanceSpotRuleCaptureService:
                     "NOTIONAL.maxNotional no está representado por el modelo actual."
                 )
 
-        values = (tick_size, step_size, min_quantity, max_quantity, *minimums)
+        values = (tick_size, min_price, max_price, step_size, min_quantity, max_quantity, *minimums)
         if any(value.as_tuple().exponent < -8 for value in values):
             raise BinanceRuleSourceError("Un filtro supera la precisión decimal soportada (8 decimales).")
 
@@ -286,6 +290,8 @@ class BinanceSpotRuleCaptureService:
 
         return {
             "tick_size": tick_size,
+            "min_price": min_price if min_price > 0 and max_price > 0 else None,
+            "max_price": max_price if min_price > 0 and max_price > 0 else None,
             "step_size": step_size,
             "min_quantity": min_quantity,
             "max_quantity": max_quantity,
