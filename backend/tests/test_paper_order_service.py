@@ -7,7 +7,14 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db.base import Base
-from app.db.models import (\n    PaperCashReservationModel, PaperExecutionEventModel, PaperOrderEventModel,\n    PaperOrderLifecycleModel, PaperOrderModel, PortfolioModel,\n)
+from app.db.models import (
+    PaperCashReservationModel,
+    PaperExecutionEventModel,
+    PaperOrderEventModel,
+    PaperOrderLifecycleModel,
+    PaperOrderModel,
+    PortfolioModel,
+)
 from app.services.paper_order_service import (
     PaperOrderIdempotencyConflictError,
     PaperOrderService,
