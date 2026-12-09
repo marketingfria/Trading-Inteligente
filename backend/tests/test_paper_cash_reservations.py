@@ -31,6 +31,7 @@ def isolated_reservation_state(tmp_path):
                 portfolio_id=portfolio.id,
                 symbol="BTCUSDT",
                 side="LONG",
+                trade_action="BUY",
                 order_type="LIMIT",
                 quantity=Decimal("0.1"),
                 limit_price=Decimal("100"),
