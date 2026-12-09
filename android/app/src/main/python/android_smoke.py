@@ -6,6 +6,7 @@ from decimal import Decimal
 import base64
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import uuid
 
@@ -171,15 +172,44 @@ def run_probe(private_data_dir: str) -> str:
 
         replay_db = root / "replay.sqlite3"
         replay = SQLiteReplayProtectionStore(replay_db)
-        replay.claim(manifest, dataset_sha256="b" * 64)
+        with sqlite3.connect(replay_db) as connection:
+            prior_receipt = connection.execute(
+                """SELECT manifest_id, ingestion_id, key_id
+                   FROM authenticated_source_receipts
+                   ORDER BY accepted_at, manifest_id LIMIT 1"""
+            ).fetchone()
+
+        if prior_receipt is None:
+            replay.claim(manifest, dataset_sha256="b" * 64)
+            prior_manifest = manifest
+        else:
+            # Reconstruct a manifest carrying an identifier already stored by
+            # an earlier app process. The replay registry must reject it.
+            prior_values = {
+                field: getattr(manifest, field)
+                for field in manifest.__dataclass_fields__
+            }
+            prior_values.update(
+                manifest_id=prior_receipt[0],
+                ingestion_id=prior_receipt[1],
+                key_id=prior_receipt[2],
+            )
+            prior_manifest = SourceDatasetManifest(**prior_values)
+
         try:
             SQLiteReplayProtectionStore(replay_db).claim(
-                manifest, dataset_sha256="b" * 64
+                prior_manifest, dataset_sha256="b" * 64
             )
         except ReplayProtectionError:
             result["replay_protection"] = "PASS"
         else:
-            raise RuntimeError("El registro anti-repetición permitió reutilizar el manifiesto.")
+            raise RuntimeError(
+                "El registro anti-repetición permitió reutilizar un identificador persistido."
+            )
+
+        # Store this process's fresh receipt only after checking the prior one.
+        if prior_receipt is not None:
+            replay.claim(manifest, dataset_sha256="b" * 64)
 
         persistence = check_android_persistence(private_data_dir, process_id=_PROCESS_ID)
         result["persistence"] = persistence
