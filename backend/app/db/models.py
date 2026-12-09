@@ -133,6 +133,7 @@ class PaperOrderModel(Base):
     )
     symbol: Mapped[str] = mapped_column(String(32), nullable=False)
     side: Mapped[str] = mapped_column(String(8), nullable=False)
+    trade_action: Mapped[str | None] = mapped_column(String(8), nullable=True)
     order_type: Mapped[str] = mapped_column(String(8), nullable=False)
     quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     limit_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
