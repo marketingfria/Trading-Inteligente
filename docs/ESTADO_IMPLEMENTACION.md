@@ -7,7 +7,7 @@
 
 ## Resumen ejecutivo
 
-El repositorio contiene una API FastAPI, persistencia SQLAlchemy/Alembic validada en CI con SQLite y PostgreSQL 16, servicios de cartera/riesgo/reservas PAPER y un motor Python que permanece detenido. Las entregas 18A–18C incorporan descarga histórica OHLCV Binance Spot de solo lectura, firma Ed25519, persistencia/recuperación verificable y backtesting walk-forward autenticado desde datos persistidos. Estas capacidades son internas y no exponen endpoints de ingestión/backtest ni activan un bot autónomo. El feed en vivo sigue desactivado por defecto; no se ha verificado conectividad real con Binance, no hay matching/fills ni órdenes reales. No existe todavía una aplicación Android ni un despliegue permanente.
+El repositorio contiene una API FastAPI, persistencia SQLAlchemy/Alembic validada en CI con SQLite y PostgreSQL 16, servicios de cartera/riesgo/reservas PAPER y un motor Python que permanece detenido. Las entregas 18A–18C incorporan descarga histórica OHLCV Binance Spot de solo lectura, firma Ed25519, persistencia/recuperación verificable y backtesting walk-forward autenticado desde datos persistidos. Estas capacidades son internas y no exponen endpoints de ingestión/backtest ni activan un bot autónomo. El feed en vivo sigue desactivado por defecto; no se ha verificado conectividad real con Binance, no hay matching/fills ni órdenes reales. Existe un prototipo Android Kotlin + Chaquopy con APK de diagnóstico en una rama de trabajo; no tiene Foreground Service ni ciclo PAPER integrado. No existe un despliegue permanente.
 
 ## Componentes y estado real
 
