@@ -640,3 +640,17 @@ Al retomar el proyecto:
 - Auditoría de integración: `main.py` captura un estado del stream para la API de salud, mientras que `PaperOrderEvaluationService.evaluate()` recibe flags y mapa de frescura como argumentos separados. El evaluador aún no tiene endpoint ni llamador de ciclo de trading. Por tanto, no se debe conectar todavía a un runtime que conserve esos argumentos a través de esperas externas: una desconexión/reconexión concurrente podría invalidar el snapshot mientras la evaluación sigue en curso.
 - Próximo paso seguro: definir un contrato único e inmutable de estado del feed con identificador de sesión/generación y exigir revalidación de esa generación antes de devolver cualquier evaluación utilizable. Implementarlo solo cuando haya un consumidor concreto y pruebas de concurrencia que lo justifiquen; no introducir ahora un ciclo automático.
 - Seguridad sin cambios: evaluación PAPER de solo lectura, política de riesgo `NOT_APPROVED`, sin fills/matching, sin SELL/SHORT ejecutables, sin claves privadas ni trading real. No modificar Android/APK ni fusionar PR #3.
+
+
+## 46. Snapshot coherente del estado del feed entre hilos — 2026-12-09
+
+- Auditoría: los endpoints síncronos de FastAPI pueden ejecutarse en worker threads mientras la tarea asyncio de Binance actualiza el stream. Un snapshot sin sincronización podía combinar valores de momentos distintos, aunque cada asignación individual fuera correcta.
+- Se añadió un `threading.Lock` dedicado al estado observable del stream. `status()` copia bajo el mismo lock conexión, contadores, error y timestamps globales/por símbolo; el mapa de frescura se devuelve como copia independiente.
+- Las publicaciones relacionadas ahora son atómicas para los lectores: apertura de sesión e invalidación de frescura; aceptación de cotización y actualización de timestamps/contador; rechazo y error; desconexión, error de conexión y contador de reconexiones. La ingestión de mercado permanece fuera del lock para no bloquear lectores durante su trabajo.
+- Se añadió una prueba concurrente que retiene el lock durante una publicación y verifica que el lector de estado no termina hasta poder obtener el snapshot completo.
+- Commits de código: `4d0afe48d59cf5e65fbb742483ed1d689061d67c` y `59305d1476f5366f847e1ccd2d13edcf0dc9fbee`.
+- CI exacto del cambio de sincronización: run [48410274002](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48410274002), `completed/success`. CI exacto del commit con prueba: run [48410310239](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48410310239), `completed/success`.
+- PR #3 permanece abierto y draft, sin merge; la rama base `feature/shared-python-persistence-runtime` no se ha cambiado. No se modificó Android/Kotlin/APK.
+- Este cambio solo hace coherente la lectura del estado expuesto. No introduce identificador de sesión/generación ni conecta el evaluador a un ciclo automático; esa integración sigue bloqueada hasta tener un consumidor concreto y revalidación ante desconexiones concurrentes.
+- Seguridad sin cambios: evaluación PAPER de solo lectura, riesgo `NOT_APPROVED`, sin fills/matching, sin SELL/SHORT ejecutables, sin MARKET, claves privadas ni trading real.
+- Próximo paso: mantener separado el evaluador hasta diseñar un contrato de sesión/generación verificable para un consumidor real. Antes de ello, continuar auditoría del feed y sus límites; no crear un runtime automático ni avanzar a fill applier.
