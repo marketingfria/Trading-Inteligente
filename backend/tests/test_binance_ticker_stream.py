@@ -209,3 +209,26 @@ def test_stream_cancels_pending_receive_on_task_shutdown():
         assert stream.connected is False
 
     asyncio.run(scenario())
+
+
+
+def test_new_connection_invalidates_previous_session_freshness_until_new_quote():
+    async def scenario():
+        stop = asyncio.Event()
+        socket = FakeSocket(["{}"], stop)
+        stream = BinanceTickerStream(
+            ["BTCUSDT"],
+            FakeMarketData(),
+            connect_factory=lambda url, **kwargs: FakeConnection(socket),
+        )
+        # Simulate a recently accepted event from the previous connection.
+        stream.last_message_at = datetime.now(timezone.utc)
+
+        await stream.run_forever(stop)
+
+        assert stream.status().connected is False
+        assert stream.status().last_message_at is None
+        assert stream.status().accepted_quotes == 0
+        assert stream.status().rejected_messages == 1
+
+    asyncio.run(scenario())
