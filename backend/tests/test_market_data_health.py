@@ -139,3 +139,36 @@ def test_feed_message_far_in_future_degrades_health():
     assert result["status"] == "DEGRADED"
     assert result["last_message_age_seconds"] == 0
     assert result["execution_authorized"] is False
+
+
+def test_each_symbol_requires_a_quote_accepted_in_current_feed_session():
+    result = MarketDataHealthService(QuoteSource(fresh_quote())).inspect(
+        ["BTCUSDT", "ETHUSDT"],
+        enabled=True,
+        connected=True,
+        feed_active=True,
+        last_message_at=NOW,
+        last_message_at_by_symbol={"BTCUSDT": NOW},
+        now=NOW,
+    )
+
+    assert result["symbols"][0]["status"] == "FRESH"
+    assert result["symbols"][1]["status"] == "WAITING_FOR_DATA"
+    assert result["status"] == "WAITING_FOR_DATA"
+    assert result["execution_authorized"] is False
+
+
+def test_symbol_with_stale_session_message_is_not_reported_fresh():
+    result = MarketDataHealthService(QuoteSource(fresh_quote())).inspect(
+        ["BTCUSDT"],
+        enabled=True,
+        connected=True,
+        feed_active=True,
+        last_message_at=NOW,
+        last_message_at_by_symbol={"BTCUSDT": NOW - timedelta(seconds=10)},
+        now=NOW,
+    )
+
+    assert result["symbols"][0]["status"] == "STALE"
+    assert result["status"] == "DEGRADED"
+    assert result["execution_authorized"] is False
