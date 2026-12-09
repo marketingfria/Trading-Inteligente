@@ -27,6 +27,7 @@ class MarketFeedStatus:
     rejected_messages: int
     reconnects: int
     last_message_at: datetime | None
+    last_message_at_by_symbol: dict[str, datetime]
     last_error: str | None
 
 
@@ -66,6 +67,7 @@ class BinanceTickerStream:
         self.rejected_messages = 0
         self.reconnects = 0
         self.last_message_at: datetime | None = None
+        self.last_message_at_by_symbol: dict[str, datetime] = {}
         self.last_error: str | None = None
 
     @property
@@ -82,6 +84,7 @@ class BinanceTickerStream:
             rejected_messages=self.rejected_messages,
             reconnects=self.reconnects,
             last_message_at=self.last_message_at,
+            last_message_at_by_symbol=dict(self.last_message_at_by_symbol),
             last_error=self.last_error,
         )
 
@@ -102,6 +105,7 @@ class BinanceTickerStream:
                     # A reconnect is a new feed session: require at least one newly
                     # accepted ticker before health/evaluation can trust this session.
                     self.last_message_at = None
+                    self.last_message_at_by_symbol = {}
                     self.last_error = None
                     delay = self._reconnect_initial
                     await self._consume(websocket, stop_event)
@@ -160,8 +164,10 @@ class BinanceTickerStream:
                     raise InvalidMarketQuoteError("Símbolo fuera de la suscripción.")
                 self.market_data.ingest_binance_ticker(payload)
                 self.accepted_quotes += 1
-                # Health freshness tracks accepted market data, not arbitrary socket traffic.
-                self.last_message_at = datetime.now(timezone.utc)
+                # Freshness is tracked globally and per symbol for this connection session.
+                accepted_at = datetime.now(timezone.utc)
+                self.last_message_at = accepted_at
+                self.last_message_at_by_symbol[symbol] = accepted_at
                 self.last_error = None
             except (json.JSONDecodeError, TypeError, MarketQuoteError, ValueError) as exc:
                 self.rejected_messages += 1
