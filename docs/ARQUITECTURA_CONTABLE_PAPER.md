@@ -772,3 +772,17 @@ No se modifica código durante esta auditoría. El defecto de minPrice/maxPrice 
 Antes de habilitar MARKET, deben modelarse y validarse sus filtros propios, incluidos `MARKET_LOT_SIZE` y la semántica de `MIN_NOTIONAL`/`NOTIONAL` para mercado. Antes de admitir cualquier filtro nuevo, se debe capturar/versionar su configuración completa y comprobarla en la misma versión de regla usada por la orden/reserva.
 
 No se habilitan fills, matching, SELL, SHORT ni ejecución autónoma. La política de riesgo sigue `NOT_APPROVED`; PR #3 permanece draft y sin fusionar.
+
+
+### Implementación del soporte PRICE_FILTER — 2026-12-09
+
+La corrección se implementó en la rama sin habilitar ejecución:
+
+- `PaperTradingRuleModel`, `TradingRuleSnapshot` y la aprobación persistente incluyen `min_price` y `max_price`. Ambos valores son obligatorios en nuevas reglas. Los valores cero se conservan literalmente y significan que ese límite está desactivado según Binance; un límite positivo se aplica como cota inclusiva.
+- La captura de `exchangeInfo` exige ambos campos, conserva decimales y rechaza valores negativos, mal formados, incoherentes o con más de ocho decimales.
+- `PaperTradingRuleValidator` falla cerrado cuando una regla histórica no tiene ambos campos y rechaza LIMIT prices por debajo de minPrice o por encima de maxPrice, además de conservar la validación tickSize. No redondea.
+- `PaperCashReservationModel` y `PaperCashReservationSnapshot` congelan ambos límites. La reserva compara la versión y los límites preleídos con la regla bloqueada antes de persistir, y guarda ambos valores en su snapshot.
+- Migración `0026_paper_rule_price_bounds` añade columnas nullable a reglas y reservas para preservar históricos sin inferencias. Triggers SQLite/PostgreSQL exigen límites explícitos en nuevas reglas y snapshots de reserva, y hacen inmutables esos campos. No se asignan límites retrospectivos a filas antiguas.
+- Se añadieron pruebas de captura, límites inferior/superior, límites desactivados, rechazo de reglas legacy y migración reversible.
+
+La primera ejecución CI de esta implementación encontró un argumento duplicado en un fixture de prueba; se corrigió en el commit `1b896f6736a55d31141fb2649f72e0a5457d3486`. La validación completa del SHA corregido queda pendiente. La ejecución sigue siendo read-only/PAPER: sin fills, SELL, SHORT, MARKET ni dinero real.
