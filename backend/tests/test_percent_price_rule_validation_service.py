@@ -50,6 +50,8 @@ def validation_context():
         source_reference="https://api.binance.com/api/v3/exchangeInfo",
         captured_at=now - timedelta(minutes=1),
         tick_size=Decimal("0.01"),
+        min_price=Decimal("0.01"),
+        max_price=Decimal("1000000"),
         step_size=Decimal("0.001"),
         min_quantity=Decimal("0.001"),
         max_quantity=Decimal("10"),
