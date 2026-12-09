@@ -406,6 +406,23 @@ def test_reconciliation_includes_active_reservations():
     assert payload["issues"] == []
 
 
+def test_reconciliation_fails_closed_when_reservation_projection_disagrees_with_movements():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("500"))
+
+    with SessionLocal.begin() as session:
+        state = session.query(PaperCashReservationStateModel).one()
+        state.remaining_amount = Decimal("400")
+
+    payload = client.get("/api/v1/portfolio/reconciliation").json()
+    assert payload["status"] == "INCONSISTENT"
+    assert Decimal(payload["active_reserved_cash"]) == Decimal("500")
+    assert Decimal(payload["available_cash"]) == Decimal("500")
+    assert "RESERVATION_MOVEMENT_MISMATCH" in {
+        issue["code"] for issue in payload["issues"]
+    }
+
+
 def test_reconciliation_detects_reservations_exceeding_ledger_cash():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
     _create_active_reservation(Decimal("1200"))
