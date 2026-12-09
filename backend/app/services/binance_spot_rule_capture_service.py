@@ -132,6 +132,7 @@ class BinanceSpotRuleCaptureService:
             rule = self._approval_service.create_draft(
                 symbol=normalized,
                 quote_currency="USDT",
+                base_asset=symbol_row["baseAsset"],
                 provider="BINANCE_SPOT",
                 source_reference=source_reference,
                 captured_at=captured_at,
@@ -188,8 +189,17 @@ class BinanceSpotRuleCaptureService:
         row = matches[0]
         if row.get("status") != "TRADING":
             raise BinanceRuleSymbolUnavailableError("El símbolo no está en estado TRADING.")
-        if row.get("quoteAsset") != "USDT":
-            raise BinanceRuleSymbolUnavailableError("El símbolo no cotiza en USDT.")
+        base_asset = row.get("baseAsset")
+        quote_asset = row.get("quoteAsset")
+        if (
+            not isinstance(base_asset, str)
+            or not re.fullmatch(r"[A-Z0-9]{2,20}", base_asset)
+            or base_asset == "USDT"
+            or quote_asset != "USDT"
+        ):
+            raise BinanceRuleSymbolUnavailableError(
+                "exchangeInfo no proporciona una identidad base/quote válida para Spot USDT."
+            )
         if row.get("isSpotTradingAllowed") is False:
             raise BinanceRuleSymbolUnavailableError("Binance no permite Spot para este símbolo.")
         permissions = row.get("permissions")
