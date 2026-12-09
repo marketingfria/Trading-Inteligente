@@ -48,6 +48,8 @@ class PaperOrderService:
         self._session_factory = session_factory
 
     def create(self, request: CreatePaperOrder) -> PaperOrderResponse:
+        if request.trade_action != "BUY" or request.side != "LONG":
+            raise ValueError("En esta fase Spot solo se admiten órdenes BUY + LONG; SELL y SHORT están bloqueadas.")
         try:
             with self._session_factory.begin() as session:
                 portfolio = self._locked_portfolio(session)
@@ -74,6 +76,7 @@ class PaperOrderService:
                 order = PaperOrderModel(
                     id=str(uuid4()), portfolio_id=portfolio.id,
                     symbol=request.symbol, side=request.side,
+                    trade_action=request.trade_action,
                     order_type=request.order_type, quantity=request.quantity,
                     limit_price=request.limit_price, stop_price=request.stop_price,
                     status="AWAITING_PRICE", idempotency_key=request.idempotency_key,
@@ -230,6 +233,7 @@ class PaperOrderService:
         return {
             "symbol": request.symbol,
             "side": request.side,
+            "trade_action": request.trade_action,
             "order_type": request.order_type,
             "quantity": str(request.quantity),
             "stop_price": str(request.stop_price),
@@ -249,6 +253,7 @@ class PaperOrderService:
     def _response(order: PaperOrderModel, decision: str) -> PaperOrderResponse:
         return PaperOrderResponse(
             order_id=UUID(order.id), symbol=order.symbol, side=order.side,
+            trade_action=order.trade_action,
             order_type=order.order_type, quantity=order.quantity,
             limit_price=order.limit_price, stop_price=order.stop_price,
             status=order.status, risk_decision="NOT_EVALUATED",
