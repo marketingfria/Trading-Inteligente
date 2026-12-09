@@ -2,8 +2,8 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db.base import Base
@@ -136,7 +136,6 @@ def test_create_paper_order_rejects_reused_key_with_different_payload(paper_orde
         service.create(_order(quantity="0.002"))
 
 
-
 def test_cancel_paper_order_is_idempotent_and_records_one_audit_event(paper_order_runtime):
     factory, service = paper_order_runtime
     created = service.create(_order())
@@ -173,3 +172,45 @@ def test_cancel_paper_order_rejects_reusing_key_for_another_order(paper_order_ru
     service.cancel(first.order_id, CancelPaperOrder(idempotency_key="cancel-order-0001"))
     with pytest.raises(PaperOrderIdempotencyConflictError):
         service.cancel(second.order_id, CancelPaperOrder(idempotency_key="cancel-order-0001"))
+
+
+def test_cancel_paper_order_rolls_back_if_failure_occurs_after_execution_event_insert(paper_order_runtime):
+    factory, service = paper_order_runtime
+    created = service.create(_order())
+    flush_count = 0
+
+    def fail_after_first_flush(_session, _flush_context):
+        nonlocal flush_count
+        flush_count += 1
+        if flush_count == 1:
+            raise RuntimeError("injected failure after cancellation execution event")
+
+    # cancel() flushes its execution event before mutating lifecycle/order and
+    # inserting the audit event. The exception must roll back that first write.
+    event.listen(Session, "after_flush", fail_after_first_flush)
+    try:
+        with pytest.raises(RuntimeError, match="injected failure"):
+            service.cancel(
+                created.order_id,
+                CancelPaperOrder(idempotency_key="cancel-rollback-injected-0001"),
+            )
+    finally:
+        event.remove(Session, "after_flush", fail_after_first_flush)
+
+    with factory() as session:
+        order = session.get(PaperOrderModel, str(created.order_id))
+        lifecycle = session.scalar(select(PaperOrderLifecycleModel).where(
+            PaperOrderLifecycleModel.order_id == str(created.order_id)
+        ))
+        execution_events = session.scalars(select(PaperExecutionEventModel).where(
+            PaperExecutionEventModel.order_id == str(created.order_id)
+        )).all()
+        audit_events = session.scalars(select(PaperOrderEventModel).where(
+            PaperOrderEventModel.order_id == str(created.order_id)
+        )).all()
+        assert order.status == "AWAITING_PRICE"
+        assert order.cancelled_at is None
+        assert lifecycle.status == "AWAITING_PRICE"
+        assert lifecycle.version == 1
+        assert execution_events == []
+        assert [item.action for item in audit_events] == ["CREATED"]
