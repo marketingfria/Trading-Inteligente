@@ -20,6 +20,7 @@ from app.services.paper_trading_rule_approval_service import (
 )
 from app.services.paper_trading_rule_validator import (
     TradingRulePriceTickError,
+    TradingRulePriceBoundsError,
     TradingRuleQuantityBoundsError,
     TradingRuleQuantityStepError,
     TradingRuleMinimumNotionalError,
@@ -90,6 +91,8 @@ def _draft(service=None, *, session_factory=None, **overrides):
         "source_reference": "https://example.invalid/test-fixture",
         "captured_at": datetime.now(timezone.utc),
         "tick_size": Decimal("0.01"),
+        "min_price": Decimal("0.01"),
+        "max_price": Decimal("1000000"),
         "step_size": Decimal("0.001"),
         "min_quantity": Decimal("0.001"),
         "max_quantity": Decimal("10"),
@@ -242,6 +245,7 @@ def test_validator_accepts_exact_decimal_boundaries(isolated_database):
     assert result.base_asset == "TESTBASE"
     assert result.quote_asset == "USDT"
     assert result.rule_version == 1
+    assert result.limit_price == Decimal("100.00")
 
 
 @pytest.mark.parametrize(
@@ -403,3 +407,50 @@ def test_concurrent_rule_approvals_leave_exactly_one_approved_rule(postgres_conc
         retired = [rule for rule in market_rules if rule.status == "RETIRED"]
         assert len(approved) == 1
         assert len(retired) == 1
+
+
+
+@pytest.mark.parametrize(
+    ("price", "min_price", "max_price"),
+    [
+        (Decimal("0.99"), Decimal("1.00"), Decimal("1000")),
+        (Decimal("1000.01"), Decimal("1.00"), Decimal("1000")),
+    ],
+)
+def test_validator_rejects_price_outside_price_filter_bounds(price, min_price, max_price, isolated_database):
+    rule = _draft(
+        session_factory=isolated_database.session_factory,
+        symbol=f"PRICEBOUND{uuid4().hex[:8].upper()}USDT",
+        min_price=min_price,
+        max_price=max_price,
+    )
+    approved = PaperTradingRuleApprovalService(isolated_database.session_factory).approve(
+        rule.id, approved_by="operator", approval_reason="Verified fixture"
+    )
+    order = _order(approved.symbol, price=price)
+    with pytest.raises(TradingRulePriceBoundsError):
+        PaperTradingRuleValidator().validate(order, approved)
+
+
+def test_validator_respects_zero_as_disabled_price_filter_bound(isolated_database):
+    rule = _draft(
+        session_factory=isolated_database.session_factory,
+        symbol=f"PRICEDISABLED{uuid4().hex[:8].upper()}USDT",
+        min_price=Decimal("0"),
+        max_price=Decimal("0"),
+    )
+    approved = PaperTradingRuleApprovalService(isolated_database.session_factory).approve(
+        rule.id, approved_by="operator", approval_reason="Disabled bounds fixture"
+    )
+    order = _order(approved.symbol, price=Decimal("100.00"))
+    assert PaperTradingRuleValidator().validate(order, approved).limit_price == Decimal("100.00")
+
+
+def test_validator_fails_closed_for_legacy_rule_without_price_filter_bounds(isolated_database):
+    rule = _draft(session_factory=isolated_database.session_factory)
+    legacy_snapshot = replace(
+        rule, status="APPROVED", validation_status="VALIDATED",
+        min_price=None, max_price=None,
+    )
+    with pytest.raises(TradingRulePriceBoundsError):
+        PaperTradingRuleValidator().validate(_order(legacy_snapshot.symbol), legacy_snapshot)
