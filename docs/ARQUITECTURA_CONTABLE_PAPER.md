@@ -511,3 +511,17 @@ La revisión de las FKs y restricciones existentes encontró que ampliar directa
 Esta solución evita reconstruir tablas padre y conserva las FKs de órdenes, reservas, eventos, fills y movimientos. La migración debe probar backfill, FKs habilitadas, índices únicos, rollback/downgrade y preservación exacta de todas las filas legacy en SQLite y PostgreSQL. El downgrade elimina solo las dos tablas laterales y sus triggers/índices; no toca tablas antiguas ni movimientos 0022.
 
 **Secuencia:** implementar migración y tests; validar CI exacto; después adaptar servicios de reserva/cancelación a proyecciones y movimientos; por último, implementar el fill applier atómico. La política de riesgo sigue NOT_APPROVED y no se autoriza OPEN, matching ni ejecución.
+
+
+## 20. Proyecciones laterales de ciclo PAPER — implementación inicial
+
+Se implementaron dos tablas laterales sin reconstruir ni ampliar los CHECK de las tablas legacy:
+
+- `paper_order_lifecycle`: una fila por orden, FK RESTRICT, estado de ciclo ampliado y versión positiva.
+- `paper_cash_reservation_state`: una fila por reserva, FK RESTRICT, estado ACTIVE/RESOLVED, remanente no negativo y versión positiva.
+
+La migración Alembic `0023_paper_lifecycle_projections` depende de 0022. El backfill copia los estados AWAITING_PRICE/CANCELLED de órdenes. Para reservas, ACTIVE conserva el importe completo como remanente; RELEASED/CONSUMED se representan como RESOLVED con remanente cero, sin alterar ni reinterpretar las cabeceras históricas o los movimientos económicos.
+
+Las tablas laterales son proyecciones mutables, no historiales ni autorización de ejecución. Los historiales append-only siguen siendo `paper_execution_events` y `paper_cash_reservation_movements`. Los servicios todavía no leen ni escriben estas proyecciones; por tanto, el comportamiento operativo no cambia.
+
+Prueba ampliada para verificar backfill y downgrade a 0021, incluyendo conservación de las cabeceras legacy y eliminación exclusiva de las tablas nuevas. CI del SHA final debe verificarse antes de declarar la migración validada en SQLite/PostgreSQL. No se conectó Binance, no se crearon fills ni se habilitó ejecución.
