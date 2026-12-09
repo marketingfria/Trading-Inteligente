@@ -267,3 +267,18 @@ Al retomar el proyecto:
 - Pruebas: suite existente en `backend/tests/test_risk_api.py` cubre apertura LONG, rechazo SHORT, límite de riesgo, idempotencia, cierre, concurrencia y auditoría. CI Python del commit final [48228250355](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48228250355) terminó `success`. CI Android [48226388076](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48226388076) pasó en el commit previo de contratos; la última corrección solo afectó pruebas backend.
 - No se conectó Binance, no se generaron órdenes, no se integró un ciclo PAPER en Android y no se fusionó el PR.
 - Siguiente paso: auditar el servicio/flujo de fills o ejecución y sus invariantes antes de decidir una migración; no implementar hasta tener cobertura transaccional suficiente.
+
+## 17. Auditoría inicial — autorización de riesgo y límites de PAPER
+
+- Fecha: 2026-12-09.
+- Rama: `feature/platform-neutral-domain-contracts`; PR #3 sigue abierto, draft y sin fusionar.
+- CI documental previo: run [48229529863](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48229529863), SHA `6a5d375f49aa91897d41e695096eb5e2d6ad9f37`, completado con `success`.
+- Resultado: la evaluación de órdenes PAPER es de solo lectura y registra explícitamente `risk_policy=NOT_APPROVED`, `execution_authorized=false`, `fills_created=false`, `positions_changed=false` y `ledger_changed=false`. Las pruebas de evaluación verifican que incluso una orden LIMIT cuyo precio se cumple sigue bloqueada por falta de política de riesgo aprobada.
+- Se confirmó que `RiskAssessmentService` solo genera evaluaciones `INFORMATIONAL_ONLY`; no constituye autorización de ejecución ni crea una política aprobada persistente.
+- `risk_service.py` contiene constantes informativas `RISK_LIMIT_PERCENT=1.00` y `MAX_EXPOSURE_PERCENT=10.00`. No deben interpretarse como parámetros aprobados para operar ni reutilizarse como autorización automática.
+- Las políticas de costes y reglas de mercado sí tienen flujos internos de borrador/aprobación, versiones, responsable/motivo y snapshots en reservas. Sin embargo, esos aprobadores son operaciones internas de confianza y todavía no hay autenticación/autorización de operador expuesta para aprobarlas de forma segura desde una interfaz.
+- La reserva de efectivo comprueba política de costes, regla de mercado, frescura, límites y saldo; no autoriza una ejecución ni crea fills.
+- No se encontró una política de riesgo persistente y versionada equivalente a las políticas de costes/reglas de mercado. Por tanto, no existe todavía una base suficiente para habilitar un ejecutor PAPER.
+- Recomendación: diseñar primero una política de riesgo explícita, versionada e inmutable, con límites configurables y aprobación autenticada, separando evaluación informativa de autorización. Después definir cómo cada evaluación y reserva captura la versión exacta de esa política y cómo el ejecutor verifica que sigue vigente bajo bloqueo transaccional.
+- No se modificó lógica de trading ni se crearon fills. No se conectó Binance, no se habilitó ejecución PAPER/real y no se cambió el APK.
+- Próximo bloque: especificar el contrato/modelo de política de riesgo y sus invariantes, revisar migraciones/constraints y pruebas de concurrencia antes de implementar. Mantener el ejecutor bloqueado hasta que ese control exista.
