@@ -10,9 +10,10 @@ from app.db.base import Base
 from app.db.models import PaperCashReservationModel, PaperOrderEventModel, PaperOrderModel, PortfolioModel
 from app.services.paper_order_service import (
     PaperOrderIdempotencyConflictError,
+    PaperOrderIdempotencyConflictError,
     PaperOrderService,
 )
-from trading_engine.domain_contracts import CreatePaperOrder
+from trading_engine.domain_contracts import CancelPaperOrder, CreatePaperOrder
 
 
 @pytest.fixture
@@ -103,3 +104,33 @@ def test_create_paper_order_rejects_reused_key_with_different_payload(paper_orde
     service.create(_order())
     with pytest.raises(PaperOrderIdempotencyConflictError):
         service.create(_order(quantity="0.002"))
+
+
+
+def test_cancel_paper_order_is_idempotent_and_records_one_audit_event(paper_order_runtime):
+    factory, service = paper_order_runtime
+    created = service.create(_order())
+    command = CancelPaperOrder(idempotency_key="cancel-order-0001")
+
+    cancelled = service.cancel(created.order_id, command)
+    replay = service.cancel(created.order_id, command)
+
+    assert cancelled.status == "CANCELLED"
+    assert cancelled.decision == "CANCELLED"
+    assert replay.status == "CANCELLED"
+    assert replay.decision == "ALREADY_CANCELLED"
+    with factory() as session:
+        events = session.scalars(select(PaperOrderEventModel).where(
+            PaperOrderEventModel.order_id == str(created.order_id)
+        )).all()
+        assert [event.action for event in events].count("CANCELLED") == 1
+
+
+def test_cancel_paper_order_rejects_reusing_key_for_another_order(paper_order_runtime):
+    _factory, service = paper_order_runtime
+    first = service.create(_order(key="paper-create-0001"))
+    second = service.create(_order(key="paper-create-0002"))
+
+    service.cancel(first.order_id, CancelPaperOrder(idempotency_key="cancel-order-0001"))
+    with pytest.raises(PaperOrderIdempotencyConflictError):
+        service.cancel(second.order_id, CancelPaperOrder(idempotency_key="cancel-order-0001"))
