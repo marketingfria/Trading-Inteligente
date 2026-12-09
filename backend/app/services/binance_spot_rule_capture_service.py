@@ -290,8 +290,8 @@ class BinanceSpotRuleCaptureService:
 
         return {
             "tick_size": tick_size,
-            "min_price": min_price if min_price > 0 and max_price > 0 else None,
-            "max_price": max_price if min_price > 0 and max_price > 0 else None,
+            "min_price": min_price,
+            "max_price": max_price,
             "step_size": step_size,
             "min_quantity": min_quantity,
             "max_quantity": max_quantity,
