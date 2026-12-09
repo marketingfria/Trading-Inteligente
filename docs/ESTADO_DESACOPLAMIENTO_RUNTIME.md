@@ -1,5 +1,7 @@
 # Estado del desacoplamiento del runtime
 
+> **Snapshot histórico:** este informe refleja la revisión del 8 de diciembre de 2026. Para el estado vigente y los CI posteriores, consultar `docs/ESTADO_Y_CONTINUIDAD.md`. El runtime desacoplado y su composición de servicios ya tienen pruebas específicas posteriores; no usar los estados `in_progress` de esta captura como estado actual.
+
 Fecha: 2026-12-08
 Rama: `feature/shared-python-persistence-runtime`
 Último cambio documental: `af87da95376ca75ea1912d319e295a8d97ac8538`
