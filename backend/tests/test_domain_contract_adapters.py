@@ -109,3 +109,26 @@ def test_adapters_do_not_mutate_original_pydantic_requests():
     paper_order_to_domain(request)
 
     assert request.model_dump() == before
+
+
+def test_risk_adapter_returns_platform_neutral_contract_without_mutating_request():
+    request = RiskCheckRequest(
+        side="SHORT",
+        entry_price="65000",
+        stop_price="66000",
+        round_trip_fee_bps="1.25",
+        round_trip_spread_bps="2.50",
+        round_trip_slippage_bps="3.75",
+    )
+    before = request.model_dump()
+
+    result = risk_check_to_domain(request)
+
+    assert isinstance(result, RiskCheck)
+    assert result.side == "SHORT"
+    assert result.entry_price == Decimal("65000")
+    assert result.stop_price == Decimal("66000")
+    assert result.round_trip_fee_bps == Decimal("1.25")
+    assert result.round_trip_spread_bps == Decimal("2.50")
+    assert result.round_trip_slippage_bps == Decimal("3.75")
+    assert request.model_dump() == before
