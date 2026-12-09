@@ -16,11 +16,11 @@ Se incorpora `engine/trading_engine/domain_contracts.py` con contratos inmutable
 - Solicitud de cálculo informativo de riesgo (dirección del stop y costes en puntos básicos).
 - Creación de cartera virtual USDT.
 
-Las validaciones se están contrastando con los esquemas Pydantic actuales mediante pruebas de compatibilidad. Los contratos reciben valores ya tipados (por ejemplo, Decimal); el adaptador de entrada será responsable de convertir y validar datos externos. El backend existente no se modifica para consumir estos contratos en esta etapa: primero se verifica la equivalencia y se evita alterar servicios transaccionales que ya están probados.
+Las validaciones se contrastan con los esquemas Pydantic actuales mediante pruebas de compatibilidad. Los contratos reciben valores ya tipados (por ejemplo, Decimal). Ya existen adaptadores de entrada en `backend/app/adapters/domain_contracts.py` y pruebas de equivalencia; estos adaptadores todavía no sustituyen los DTO Pydantic ni están conectados a los servicios transaccionales.
 
 ## Próximas etapas, sujetas a pruebas
 
-1. Añadir adaptadores explícitos Pydantic ↔ contratos de dominio y pruebas de equivalencia de validación.
+1. Migrar un servicio cada vez a contratos portables, sin eliminar Pydantic del adaptador HTTP antes de completar las pruebas de equivalencia.
 2. Migrar un servicio cada vez, conservando sus transacciones, idempotencia, invariantes y auditoría.
 3. Separar modelos SQLAlchemy del paquete backend para que el runtime móvil pueda importar únicamente el modelo compartido necesario.
 4. Incorporar el runtime Android solo cuando sus dependencias estén libres de FastAPI, Pydantic y controladores exclusivos del servidor.
@@ -37,4 +37,4 @@ Las validaciones se están contrastando con los esquemas Pydantic actuales media
 
 ## Criterio de aceptación
 
-Los contratos deben pasar sus pruebas en Python 3.11, importar sin Pydantic y rechazar datos inválidos. La integración con los servicios existentes seguirá bloqueada hasta demostrar equivalencia con los esquemas actuales y mantener todas las pruebas de backend.
+Los contratos y adaptadores tienen pruebas de compatibilidad en Python 3.11; el módulo de dominio importa sin Pydantic. La migración de servicios sigue pendiente. La prueba Android actual valida contratos portables y SQLAlchemy/SQLite por separado, no el runtime de aplicación compartido.
