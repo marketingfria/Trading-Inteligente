@@ -380,3 +380,13 @@ Al retomar el proyecto:
 - Se actualizó también `docs/ARQUITECTURA_CONTABLE_PAPER.md` con secciones 13–14 (auditoría de reserva indivisible y funciones puras). No se modificaron modelos, migraciones, servicios, endpoints ni Android.
 - El contrato no conecta ni crea fills, no mueve efectivo ni inventario y no habilita ejecución. No se conectó Binance.
 - Próximo paso: verificar CI exacto; corregir únicamente fallos reales. Si todo pasa, completar tests puros de consistencia de cantidad ejecutada/remanente y especificar la migración/eventos de reserva antes de persistirlos.
+
+
+## 26. Coherencia de cantidades de fills — 2026-12-09
+
+- Se añadieron `calculate_filled_quantity()` y `validate_paper_fill_progress()` al módulo puro `engine/trading_engine/paper_lifecycle.py`.
+- La suma de cantidades se calcula con `Decimal`, exige valores positivos/finito y hasta 8 decimales, y rechaza sobre-ejecución. No se redondea ni se aplica tolerancia; el `stepSize` se valida por separado contra las reglas de mercado.
+- Se validó la coherencia entre acumulado y estado: OPEN=0; PARTIALLY_FILLED entre 0 y solicitado; FILLED=igualdad exacta; CANCELLED/EXPIRED permiten cero o fills parciales, nunca cantidad completa; AWAITING_PRICE/REJECTED=0.
+- Tests añadidos para sumas exactas, sobre-ejecución, decimales no admitidos y combinaciones estado/cantidad.
+- Este bloque sigue siendo de dominio puro. No se tocaron modelos, migraciones, servicios, endpoints ni Android; no se crean fills ni se habilita ejecución.
+- CI de este cambio debe verificarse por SHA exacto antes de declarar el bloque superado.
