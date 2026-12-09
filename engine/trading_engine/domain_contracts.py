@@ -106,6 +106,44 @@ class RiskCheck:
 
 
 @dataclass(frozen=True, slots=True)
+class OpenPaperPosition:
+    """Validated LONG/SHORT position request; execution policy stays in the service."""
+
+    symbol: str
+    side: Side
+    quantity: Decimal
+    entry_price: Decimal
+    stop_price: Decimal
+    idempotency_key: str
+    round_trip_fee_bps: Decimal = Decimal("0")
+    round_trip_spread_bps: Decimal = Decimal("0")
+    round_trip_slippage_bps: Decimal = Decimal("0")
+
+    def __post_init__(self) -> None:
+        _validate_symbol(self.symbol)
+        if self.side not in ("LONG", "SHORT"):
+            raise ValueError("side debe ser LONG o SHORT.")
+        _positive_decimal("quantity", self.quantity)
+        _validate_idempotency_key(self.idempotency_key)
+        RiskCheck(
+            side=self.side, entry_price=self.entry_price, stop_price=self.stop_price,
+            round_trip_fee_bps=self.round_trip_fee_bps,
+            round_trip_spread_bps=self.round_trip_spread_bps,
+            round_trip_slippage_bps=self.round_trip_slippage_bps,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ClosePaperPosition:
+    """Validated command to close a PAPER position."""
+
+    idempotency_key: str
+
+    def __post_init__(self) -> None:
+        _validate_idempotency_key(self.idempotency_key)
+
+
+@dataclass(frozen=True, slots=True)
 class LedgerMovement:
     """Validated virtual-ledger deposit or withdrawal command."""
 
