@@ -163,7 +163,7 @@ def test_internal_guard_rejects_short_position_before_writing_anything():
         entry_price="100", stop_price="105", idempotency_key="short-blocked-key-001",
     )
     with pytest.raises(UnsupportedPaperPositionSideError):
-        PaperPositionService(SessionLocal).open_position(request)
+        PaperPositionService(SessionLocal).open_position(open_paper_position_to_domain(request))
     with SessionLocal() as session:
         assert session.query(PaperPositionModel).count() == 0
 
@@ -208,7 +208,7 @@ def test_close_position_removes_exposure_and_is_idempotent():
     service = PaperPositionService(SessionLocal)
     opened = service.open_position(open_paper_position_to_domain(_open_request("open-to-close-key-001", "0.5")))
     close_request = close_paper_position_to_domain(ClosePaperPositionRequest(idempotency_key="close-position-key-01"))
-    closed = service.close_position(opened.position_id, close_request)
+    closed = service.close_position(opened.position_id, close_paper_position_to_domain(close_request))
     repeated = service.close_position(opened.position_id, close_request)
     assert closed.status == "CLOSED"
     assert repeated.decision == "ALREADY_CLOSED"
@@ -242,7 +242,7 @@ def test_concurrent_position_opens_serialize_risk_capacity():
         service = PaperPositionService(SessionLocal)
         barrier.wait()
         try:
-            return service.open_position(_open_request(key, "0.6"))
+            return service.open_position(open_paper_position_to_domain(_open_request(key, "0.6")))
         except PositionRiskRejectedError:
             return "REJECTED"
 
