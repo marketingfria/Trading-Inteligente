@@ -16,7 +16,7 @@ Se incorpora `engine/trading_engine/domain_contracts.py` con contratos inmutable
 - Solicitud de cálculo informativo de riesgo (dirección del stop y costes en puntos básicos).
 - Creación de cartera virtual USDT.
 
-Las reglas de validación se mantienen alineadas con los esquemas Pydantic actuales. El backend existente no se modifica para consumir estos contratos en esta etapa: primero se verifica el contrato independiente y se evita alterar servicios transaccionales que ya están probados.
+Las validaciones se están contrastando con los esquemas Pydantic actuales mediante pruebas de compatibilidad. Los contratos reciben valores ya tipados (por ejemplo, Decimal); el adaptador de entrada será responsable de convertir y validar datos externos. El backend existente no se modifica para consumir estos contratos en esta etapa: primero se verifica la equivalencia y se evita alterar servicios transaccionales que ya están probados.
 
 ## Próximas etapas, sujetas a pruebas
 
