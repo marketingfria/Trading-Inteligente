@@ -32,6 +32,7 @@ def postgres_order_context():
     order = order_service.create(CreatePaperOrderRequest(
         symbol="BTCUSDT",
         side="LONG",
+        trade_action="BUY",
         order_type="MARKET",
         quantity=Decimal("0.001"),
         stop_price=Decimal("64000"),
