@@ -237,3 +237,88 @@ La reserva debe seguir separada del ledger: crearla no mueve efectivo. Al aplica
 ### Decisión de implementación
 
 No modificar aún el modelo de ledger ni crear tipos PAPER en esta etapa. Primero definir el contrato portable del fill y los estados válidos de orden/reserva; luego diseñar la migración que añade referencia única al fill y el movimiento de inventario. La implementación debe preservar los endpoints actuales de depósito/retiro y sus respuestas.
+
+
+## 11. Contrato portable de fill y máquina de estados de órdenes
+
+La inspección de `CreatePaperOrder`, `PaperOrderService`, `PaperOrderModel`, `PaperOrderEventModel`, `PaperExecutionEventModel`, `PaperFillModel` y migraciones 0005/0021 confirma:
+
+- `CreatePaperOrder` permite crear intenciones MARKET y LIMIT, LONG y SHORT. Esto no es permiso para ejecutarlas.
+- La primera ruta de liquidación seguirá admitiendo exclusivamente LONG LIMIT Spot USDT.
+- `PaperOrderModel.status` hoy solo admite `AWAITING_PRICE` y `CANCELLED`.
+- `PaperOrderService.cancel()` solo cancela `AWAITING_PRICE`; bloquea cualquier otro estado y libera la reserva completa si está ACTIVE.
+- `PaperExecutionEventModel` ya enumera eventos `ORDER_OPENED`, `PARTIALLY_FILLED`, `FILLED`, `CANCELLED`, `EXPIRED`, validaciones y bloqueos, pero la orden no tiene estados equivalentes.
+- `PaperFillModel` guarda secuencia única por orden y cantidad/precio/fee, pero no actualiza la orden, la reserva, el ledger ni el inventario.
+- `PaperOrderEventModel` registra CREATION/CANCELLATION de la intención; `PaperExecutionEventModel` debe representar el ciclo de ejecución. No mezclar ambos historiales ni reutilizar una misma clave idempotente para operaciones distintas.
+
+### Estados propuestos
+
+| Estado | Significado | Reserva esperada |
+|---|---|---|
+| `AWAITING_PRICE` | Intención creada, aún no abierta para matching | Ninguna |
+| `OPEN` | Validada, autorizada por controles PAPER vigentes y con reserva activa | ACTIVE |
+| `PARTIALLY_FILLED` | Tiene fills contabilizados y cantidad pendiente | ACTIVE por el remanente |
+| `FILLED` | Cantidad acumulada de fills = cantidad solicitada | Sin remanente; reserva resuelta |
+| `CANCELLED` | Cancelada; puede conservar fills parciales ya liquidados | Sin remanente; resto liberado |
+| `EXPIRED` | Caducada; puede conservar fills parciales previos | Sin remanente; resto liberado |
+| `REJECTED` | Validación/controles no superados antes de abrir | Ninguna |
+
+Transiciones permitidas:
+
+- AWAITING_PRICE → OPEN o REJECTED.
+- OPEN → PARTIALLY_FILLED, FILLED, CANCELLED o EXPIRED.
+- PARTIALLY_FILLED → PARTIALLY_FILLED (nuevo fill parcial), FILLED, CANCELLED o EXPIRED.
+- Estados FILLED, CANCELLED, EXPIRED y REJECTED son terminales.
+- Ningún evento puede reabrir una orden terminal ni reducir la cantidad acumulada de fills.
+
+La transición a OPEN solo se permite para LONG LIMIT Spot USDT después de una evaluación positiva, validación de mercado/costes, política de riesgo aprobada cuando exista y reserva creada en la misma transacción o en una secuencia controlada que nunca deje orden OPEN sin reserva. Hasta completar estos controles, el evaluador mantiene `execution_authorized=false`.
+
+### Contrato portable de aplicación de fill
+
+Definir un contrato inmutable independiente de Pydantic (por ejemplo `ApplyPaperFill`) con campos mínimos:
+
+- `order_id`, `fill_sequence`, `idempotency_key`;
+- `quantity`, `price`, `quote_quantity` como Decimal;
+- `fee_amount`, `fee_currency`;
+- `source_quote_id`, `executed_at`;
+- `expected_order_version` o precondición equivalente si se añade control optimista.
+
+Validaciones del contrato:
+
+- IDs y clave idempotente con formato/longitud válidos.
+- Cantidad, precio y nominal estrictamente positivos; fee no negativo.
+- `quote_quantity == quantity × price` después de aplicar una regla de redondeo explícita y documentada; no confiar en un nominal arbitrario del llamador.
+- Moneda de comisión USDT para la primera versión.
+- El contrato describe una intención de aplicar un fill simulado; no autoriza por sí solo el fill. El servicio vuelve a validar todo bajo locks.
+- El precio no se considera fiable solo por llegar en el contrato: el servicio verifica el quote persistido, símbolo, bid/ask, origen y frescura.
+
+### Cantidades y reservas parciales
+
+La cantidad ejecutada acumulada debe derivarse de `SUM(PaperFillModel.quantity)` bajo lock de orden. Puede existir una proyección `filled_quantity` para eficiencia, pero la conciliación debe exigir igualdad con la suma inmutable de fills. La cantidad restante es `order.quantity - filled_quantity`; debe ser positiva para OPEN/PARTIALLY_FILLED y cero para FILLED/CANCELLED/EXPIRED/REJECTED, con excepción de CANCELLED/EXPIRED que pueden tener cantidad previamente ejecutada y resto cancelado.
+
+La reserva actual es indivisible: un único `amount` y estado ACTIVE/RELEASED/CONSUMED. No puede representar correctamente consumo parcial ni la combinación de parte consumida y resto liberado. No actualizar el importe original ni sobrescribir su historia.
+
+Diseño preferido: añadir eventos append-only de reserva (RESERVED, CONSUMED, RELEASED) con importe, moneda, fill/orden y clave idempotente. El remanente activo se calcula como importe reservado menos importes consumidos y liberados. Mantener el estado de la reserva como proyección (ACTIVE/RESOLVED) o ampliar estados con semántica inequívoca; no forzar CONSUMED/RELEASED para representar una mezcla. La conciliación verifica que consumo + liberación nunca exceda el importe reservado.
+
+En un fill parcial, el importe consumido se calcula desde el efectivo neto requerido para ese fill, con comisión real y reglas de redondeo; la parte de provisión de fee/slippage no utilizada se mantiene para la cantidad pendiente o se libera al terminar/cancelar. No usar una resta proporcional ciega si el coste real del fill difiere de la estimación: recalcular el remanente a partir de cantidad pendiente y snapshot original de política.
+
+### Cancelación después de fills parciales
+
+Cancelar OPEN libera la reserva pendiente completa. Cancelar PARTIALLY_FILLED conserva los fills y movimientos contables ya confirmados, libera solo el remanente y cambia el estado a CANCELLED. No cerrar ni revertir la posición resultante de fills previos. La idempotencia de cancelación debe distinguirse de la idempotencia de cada fill.
+
+### Requisitos de prueba antes de implementación
+
+- Transiciones válidas e inválidas de todos los estados.
+- MARKET/SHORT no pueden alcanzar OPEN ni producir fill en el primer alcance.
+- Una orden OPEN/PARTIALLY_FILLED siempre tiene reserva activa positiva y snapshots compatibles.
+- FILLED implica suma de fills exactamente igual a cantidad solicitada y reserva sin remanente.
+- CANCELLED/EXPIRED con fills parciales conserva inventario/ledger de fills ya liquidados y libera únicamente el remanente.
+- Duplicar una clave de fill devuelve el resultado previo solo si el payload completo coincide; si difiere, conflicto.
+- Secuencias repetidas, saltadas o desordenadas se rechazan.
+- Dos fills concurrentes no pueden exceder la cantidad de la orden ni consumir dos veces la reserva.
+- Fallo entre cualquier paso revierte fill, evento, ledger, inventario, proyección y eventos de reserva.
+- Pruebas equivalentes SQLite y PostgreSQL; concurrencia real se valida en PostgreSQL.
+
+## 12. Decisión de secuencia
+
+El próximo cambio de código, cuando se autorice internamente por suficiencia técnica, debe ser pequeño y aislado: añadir primero el contrato portable `ApplyPaperFill` y sus pruebas puras de validación, sin conectarlo a servicios ni persistir fills. Luego se diseñará la migración de estados, movimientos de activos y eventos de reserva. No implementar un ejecutor todavía.
