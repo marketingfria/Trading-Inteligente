@@ -106,6 +106,7 @@ def _order(symbol, *, quantity=Decimal("0.100"), price=Decimal("100.00")):
         portfolio_id=str(uuid4()),
         symbol=symbol,
         side="LONG",
+        trade_action="BUY",
         order_type="LIMIT",
         quantity=quantity,
         limit_price=price,
