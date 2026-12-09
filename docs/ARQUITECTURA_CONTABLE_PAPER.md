@@ -610,3 +610,41 @@ Siguiente etapa: diseñar y probar consumo parcial de reserva bajo el futuro ser
 - La reserva idempotente y la cancelación implementada siguen limitadas a reserva íntegra y órdenes no ejecutadas. No deben interpretarse como soporte de consumo parcial.
 - Próximo bloque técnico: diseñar, sin implementar todavía, el libro append-only de movimientos de activo base/inventario Spot y sus invariantes por fill. Debe resolver compras, ventas, comisiones USDT, prevención de inventario negativo, claves idempotentes, FKs por orden/fill y conciliación; después se definirá el servicio atómico de aplicación de fills que coordine reserva, ledger, inventario, posición y evento.
 - Bloqueos de seguridad sin cambios: riesgo `NOT_APPROVED`; no abrir órdenes, matching, fills, ciclo PAPER autónomo, Binance privado ni trading real. No modificar Android ni pedir nueva prueba física.
+
+
+## 24. Diseño del libro de inventario Spot y liquidación de fills — 2026-12-09
+
+### Hallazgos del código actual
+
+- `PaperTradingRuleModel` conserva `symbol` y `quote_currency`, pero no identifica explícitamente el activo base. `create_draft()` comprueba que el símbolo termine en USDT; esa comprobación no constituye una fuente fiable del activo base.
+- `PaperFillModel` conserva cantidad, precio, nominal, comisión y moneda de comisión, pero no conserva explícitamente base/quote ni la versión de la regla de mercado que dio identidad a esos activos.
+- `PaperOrderModel.side` solo distingue LONG/SHORT. No representa explícitamente la acción Spot BUY/SELL. No se debe sobrecargar LONG para inferir la acción de exchange: LONG describe dirección/exposición, mientras BUY y SELL son movimientos de inventario.
+- `PaperPositionService.close_position()` cambia el estado de una posición y crea auditoría, pero no crea fill, movimiento de inventario ni liquidación de efectivo. No puede tratarse como una venta Spot liquidada.
+- No existe actualmente un libro de activo base. Las posiciones manuales actuales no están respaldadas por fills y no son prueba de inventario disponible.
+
+### Decisiones de diseño (todavía no implementadas)
+
+1. **Identidad explícita de activos:** ampliar la regla de mercado versionada con `base_asset` y conservar `quote_asset` (o el actual `quote_currency` normalizado) en su snapshot. Ambos valores deben venir de metadatos de mercado de fuente autorizada, validarse y aprobarse con la misma versión. Prohibido derivar base_asset separando o recortando `symbol`.
+2. **Identidad en la orden y fill:** introducir una acción Spot explícita `BUY`/`SELL` separada de `side=LONG/SHORT`. El fill debe congelar `trade_action`, `base_asset`, `quote_asset`, `trading_rule_id` y `trading_rule_version`. La orden y el fill deben coincidir con la regla aprobada capturada; un cambio posterior de regla no reinterpreta fills antiguos.
+3. **Libro append-only de activo base:** nueva tabla conceptual `paper_asset_movements`, una fila por fill y activo base, con `id`, `portfolio_id`, `order_id`, `fill_id`, `asset`, `movement_sequence`, `movement_type` (BUY/SELL), `quantity_delta` firmado, `idempotency_key` y `created_at`. BUY exige delta positivo; SELL exige delta negativo. Cantidad decimal finita, positiva en magnitud y dentro de Numeric(24,8). FKs compuestas fill/orden, unicidad de fill y clave idempotente, secuencia única por cartera+activo, índices de consulta y triggers append-only SQLite/PostgreSQL.
+4. **No duplicar efectivo:** el libro de activo registra el activo base. El ledger existente sigue siendo el libro de efectivo quote USDT. Cada fill crea exactamente un movimiento de base y un posting neto de USDT, ambos enlazados al fill y dentro de la misma transacción.
+5. **Signos y liquidación USDT inicial:** BUY: base (+quantity), ledger USDT ( -(quote\_quantity + fee\_amount) ). SELL: base ( -quantity), ledger USDT ( +(quote\_quantity - fee\_amount) ). Rechazar si la comisión supera el cobro de venta. En esta primera etapa `fee_currency` debe ser exactamente USDT; cualquier comisión en base, BNB u otro activo se rechaza sin escribir nada. No descontar dos veces la comisión.
+6. **Reserva de compra:** el movimiento CONSUMED de reserva enlazado al fill debe equivaler al débito real USDT del BUY (nominal más comisión). La reserva restante se mantiene para la cantidad no ejecutada; al completar, cancelar o expirar se libera solo el remanente. Si el coste real excede lo reservado, rollback y rechazo; nunca tomar efectivo no reservado. SELL no consume reserva de compra: exige inventario base disponible suficiente.
+7. **Prevención de inventario negativo y concurrencia:** la aplicación de un fill bloquea la cartera y orden, lee el saldo base como suma exacta de movimientos, y valida `saldo_actual + delta >= 0` dentro de la misma transacción que inserta el movimiento. La serialización inicial por bloqueo de cartera evita dos ventas concurrentes gastando el mismo inventario. No usar balances cacheados como fuente de verdad.
+8. **Idempotencia y atomicidad:** la clave idempotente del fill, secuencia por orden, referencia de evento y unicidad de movimiento/ledger deben impedir doble aplicación. Una sola transacción debe insertar fill, evento, movimiento de reserva (si BUY), posting USDT, movimiento base, actualizar lifecycle/proyecciones y posición fill-backed. Cualquier fallo revierte todas las escrituras.
+9. **Posiciones:** las posiciones de estrategia serán proyecciones respaldadas por fills, no una fuente independiente de inventario. La apertura se apoya en BUY contabilizados; el cierre/reducción se apoya en SELL contabilizados. Una posición no puede marcarse CLOSED solo por una llamada que no haya liquidado un fill. La cantidad abierta debe conciliar con BUY menos SELL atribuibles a esa posición.
+10. **Sin backfill ficticio:** la migración inicial crea el libro vacío. No convertir posiciones manuales existentes en movimientos BUY porque no hay fills ni liquidaciones que prueben esos activos. Deben marcarse como legacy/no conciliadas y quedar fuera del inventario vendible hasta una reconciliación explícita y auditada.
+11. **Conciliación:** por cartera+activo, saldo = suma de `quantity_delta`; saldo nunca negativo. Por fill debe existir exactamente un movimiento base y un posting quote neto, y para BUY un CONSUMED de reserva del importe real; comisiones y nominal deben coincidir con el snapshot del fill. Diferencias generan INCONSISTENT y bloquean nuevas ventas/fills de esa cartera, sin corregir silenciosamente el historial.
+12. **Pruebas obligatorias:** compra completa/parcial, venta completa/parcial, venta superior al inventario, dos ventas concurrentes, comisión USDT, comisión en activo no permitido, comisión superior al ingreso, quote/base incorrectos, fill duplicado, secuencia duplicada, error a mitad de transacción/rollback, consumo y liberación parcial de reserva, conciliación de saldos, migración/backfill vacío, triggers append-only, FKs y downgrade en SQLite y PostgreSQL.
+
+### Orden de implementación recomendado
+
+A. Añadir identidad base/quote a la captura y aprobación de reglas; validar fuente y snapshot, sin habilitar fills.
+B. Añadir acción Spot explícita BUY/SELL a la intención de orden, manteniendo LONG/SHORT como dirección y rechazando SHORT.
+C. Crear migración aditiva para identidad de activos, snapshots de fill y tabla append-only de movimientos base; no reconstruir tablas legacy ni fabricar backfill.
+D. Implementar funciones puras de cálculo/signos y pruebas.
+E. Diseñar/implementar el fill applier atómico solo cuando exista una política de riesgo versionada y aprobada y los contratos anteriores estén validados.
+
+### Bloqueos de seguridad
+
+Todo lo anterior es diseño. No se añadieron columnas, tablas, migraciones ni servicios en este bloque. Riesgo continúa `NOT_APPROVED`; no se abre lifecycle, no se crea fill, no hay matching ni ejecución autónoma. Binance privado y trading real permanecen deshabilitados.
