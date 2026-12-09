@@ -494,3 +494,20 @@ CI del SHA final `fe16af10fdeea10e03688ab3dad78584708c892c` quedó `completed/su
 6. Antes de tocar el servicio, añadir pruebas de migración SQLite/PostgreSQL para CHECK ampliado, upgrade/downgrade y preservación de estados históricos; pruebas de transición/idempotencia para cancelación de AWAITING_PRICE, OPEN y PARTIALLY_FILLED; concurrencia PostgreSQL y rollback ante fallo.
 
 **Bloqueo de seguridad:** no implementar matching ni el fill applier en esta etapa. La política de riesgo sigue NOT_APPROVED; el evaluador pre-trade sigue read-only; ninguna orden debe pasar a OPEN hasta que la política esté aprobada y el fill applier pueda conciliar reserva, ledger e inventario atómicamente. No conectar Binance ni activar ejecución.
+
+
+## 19. Corrección del diseño de estados persistidos — migración aditiva SQLite/PostgreSQL
+
+La revisión de las FKs y restricciones existentes encontró que ampliar directamente paper_orders.status y paper_cash_reservations.status obligaría a reconstruir tablas referenciadas y a sustituir triggers históricos de inmutabilidad. En SQLite, una reconstrucción de una tabla padre puede ejecutar acciones FK al hacer DROP aunque se difiera la comprobación; no se debe asumir que PRAGMA defer_foreign_keys vuelve inocua esa operación.
+
+**Se descarta por ahora la ampliación destructiva de los CHECK existentes.** Se adopta una proyección lateral aditiva:
+
+1. Crear paper_order_lifecycle, con una fila por orden, FK RESTRICT a paper_orders, estado CHECK limitado a AWAITING_PRICE/OPEN/PARTIALLY_FILLED/FILLED/CANCELLED/EXPIRED/REJECTED, versión positiva y updated_at. La fila es una proyección mutable; paper_execution_events sigue siendo el historial append-only autoritativo de transiciones.
+2. Backfill determinista: órdenes heredadas AWAITING_PRICE/CANCELLED se copian con el mismo estado. No se promueven órdenes ni se infiere que estén abiertas.
+3. Crear paper_cash_reservation_state, una fila por reserva, FK RESTRICT, estado ACTIVE/RESOLVED, remaining_amount >= 0 y versión. Backfill: ACTIVE hereda importe completo como remanente; RELEASED/CONSUMED históricos quedan RESOLVED con remanente cero, sin reinterpretar su significado económico.
+4. La tabla paper_cash_reservation_movements sigue siendo la fuente de verdad económica. En cada transacción, el servicio calcula y concilia remaining_amount contra RESERVED menos CONSUMED/RELEASED/LEGACY_CLOSED. La fila de estado es una proyección de lectura/locking, no sustituye los movimientos.
+5. Los campos legacy paper_orders.status y paper_cash_reservations.status no se amplían ni se reescriben en esta migración. Los servicios/API se migrarán explícitamente a las nuevas proyecciones en un bloque posterior; hasta entonces el comportamiento operativo no cambia.
+
+Esta solución evita reconstruir tablas padre y conserva las FKs de órdenes, reservas, eventos, fills y movimientos. La migración debe probar backfill, FKs habilitadas, índices únicos, rollback/downgrade y preservación exacta de todas las filas legacy en SQLite y PostgreSQL. El downgrade elimina solo las dos tablas laterales y sus triggers/índices; no toca tablas antiguas ni movimientos 0022.
+
+**Secuencia:** implementar migración y tests; validar CI exacto; después adaptar servicios de reserva/cancelación a proyecciones y movimientos; por último, implementar el fill applier atómico. La política de riesgo sigue NOT_APPROVED y no se autoriza OPEN, matching ni ejecución.
