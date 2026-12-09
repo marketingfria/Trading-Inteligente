@@ -225,6 +225,7 @@ def test_order_contract_and_api_reject_the_same_invalid_inputs(change):
     payload = {
         "symbol": "BTCUSDT",
         "side": "LONG",
+        "trade_action": "BUY",
         "order_type": "LIMIT",
         "quantity": "0.001",
         "stop_price": "60000",
