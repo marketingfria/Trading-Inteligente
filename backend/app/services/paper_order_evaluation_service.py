@@ -65,11 +65,16 @@ class PaperOrderEvaluationService:
         feed_enabled: bool,
         feed_active: bool,
         connected: bool,
-        last_message_at: datetime | None = None,
+        last_message_at_by_symbol: dict[str, datetime],
         now: datetime | None = None,
     ) -> dict:
         current = self._utc(now or datetime.now(timezone.utc))
-        last_message = self._utc(last_message_at) if last_message_at is not None else None
+        if not isinstance(last_message_at_by_symbol, dict):
+            raise ValueError("Se requiere la frescura del feed por símbolo.")
+        symbol_message_at = last_message_at_by_symbol.get(initial_order.symbol)
+        last_message = (
+            self._utc(symbol_message_at) if symbol_message_at is not None else None
+        )
 
         # Phase 1: take detached snapshots. Never perform network I/O while holding
         # a transaction or row lock.
