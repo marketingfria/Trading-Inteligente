@@ -74,7 +74,7 @@ def test_market_long_uses_ask_and_is_blocked_without_approved_policy(evaluation_
     engine, factory, market, service, order_id, now = evaluation_context
     add_quote(market, now)
     result = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at=now, now=now
+        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
     )
     assert result["decision"] == "BLOCKED_RISK_POLICY"
     assert result["reference_price"] == "65001.00000000"
@@ -100,7 +100,7 @@ def test_short_is_blocked_and_never_uses_bid(evaluation_context):
         order.limit_price = Decimal("101")
         order.stop_price = Decimal("102")
     result = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at=now, now=now
+        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
     )
     assert result["decision"] == "BLOCKED_RISK_POLICY"
     assert "SHORT" in result["reason"]
@@ -114,7 +114,7 @@ def test_legacy_order_without_trade_action_is_blocked_without_market_price(evalu
         session.get(PaperOrderModel, order_id).trade_action = None
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True,
-        last_message_at=now, now=now,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
     )
     assert result["decision"] == "BLOCKED_RISK_POLICY"
     assert "TRADE_ACTION_UNRESOLVED" in result["reason"]
@@ -130,7 +130,7 @@ def test_sell_order_is_blocked_and_never_uses_bid(evaluation_context):
         order.trade_action = "SELL"
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True,
-        last_message_at=now, now=now,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
     )
     assert result["decision"] == "BLOCKED_RISK_POLICY"
     assert "SELL" in result["reason"]
@@ -146,7 +146,7 @@ def test_limit_long_met_is_still_blocked_by_risk_policy(evaluation_context):
         order.order_type = "LIMIT"
         order.limit_price = Decimal("100")
     result = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at=now, now=now
+        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
     )
     assert result["decision"] == "BLOCKED_RISK_POLICY"
     assert result["reference_price"] == "100.00000000"
@@ -170,10 +170,26 @@ def test_feed_or_price_unavailable_fails_closed(
         feed_enabled=enabled,
         feed_active=active,
         connected=connected,
-        last_message_at=now,
+        last_message_at_by_symbol={"BTCUSDT": now},
         now=now,
     )
     assert result["decision"] == expected
+    assert result["execution_authorized"] is False
+
+
+def test_other_symbol_message_cannot_freshen_order_symbol(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    add_quote(market, now)
+    result = service.evaluate(
+        order_id,
+        feed_enabled=True,
+        feed_active=True,
+        connected=True,
+        last_message_at_by_symbol={"ETHUSDT": now},
+        now=now,
+    )
+    assert result["decision"] == "WAITING_FOR_FEED"
+    assert result["feed_last_message_at"] is None
     assert result["execution_authorized"] is False
 
 
@@ -196,7 +212,7 @@ def test_stale_feed_message_fails_closed_even_with_recent_quote(evaluation_conte
         feed_enabled=True,
         feed_active=True,
         connected=True,
-        last_message_at=now - timedelta(seconds=11),
+        last_message_at_by_symbol={"BTCUSDT": now - timedelta(seconds=11)},
         now=now,
     )
     assert result["decision"] == "WAITING_FOR_FEED"
@@ -211,7 +227,7 @@ def test_future_feed_message_outside_tolerance_fails_closed(evaluation_context):
         feed_enabled=True,
         feed_active=True,
         connected=True,
-        last_message_at=now + timedelta(seconds=3),
+        last_message_at_by_symbol={"BTCUSDT": now + timedelta(seconds=3)},
         now=now,
     )
     assert result["decision"] == "WAITING_FOR_FEED"
@@ -222,10 +238,10 @@ def test_same_order_and_quote_event_is_idempotent(evaluation_context):
     engine, factory, market, service, order_id, now = evaluation_context
     add_quote(market, now)
     first = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at=now, now=now
+        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
     )
     second = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at=now, now=now
+        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
     )
     assert first["evaluation_id"] == second["evaluation_id"]
     with factory() as session:
@@ -239,7 +255,7 @@ def test_cancelled_order_is_recorded_without_market_evaluation(evaluation_contex
     with factory.begin() as session:
         session.get(PaperOrderModel, order_id).status = "CANCELLED"
     result = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at=now, now=now
+        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
     )
     assert result["decision"] == "CANCELLED"
     assert result["execution_authorized"] is False
@@ -315,7 +331,7 @@ def test_limit_evaluation_records_accepted_percent_price_evidence(evaluation_con
 
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True,
-        last_message_at=now, now=now,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
     )
 
     assert result["decision"] == "BLOCKED_RISK_POLICY"
@@ -346,7 +362,7 @@ def test_limit_evaluation_blocks_percent_price_outside_dynamic_bounds(evaluation
 
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True,
-        last_message_at=now, now=now,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
     )
 
     assert result["decision"] == "BLOCKED_RISK_POLICY"
@@ -375,7 +391,7 @@ def test_limit_evaluation_fails_closed_when_percent_price_reference_is_unavailab
     )
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True,
-        last_message_at=now, now=now,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
     )
 
     assert result["decision"] == "BLOCKED_RISK_POLICY"
@@ -412,7 +428,7 @@ def test_newly_approved_percent_price_rule_during_evaluation_fails_closed(evalua
 
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True,
-        last_message_at=now, now=now,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
     )
 
     assert result["decision"] == "BLOCKED_RISK_POLICY"
@@ -453,7 +469,7 @@ def test_slow_percent_reference_lookup_rechecks_feed_at_decision_time(
 
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True,
-        last_message_at=now,
+        last_message_at_by_symbol={"BTCUSDT": now},
     )
 
     assert result["decision"] == "WAITING_FOR_FEED"
