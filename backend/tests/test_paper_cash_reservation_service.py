@@ -596,6 +596,7 @@ def _enable_percent_price_rule(session_factory, symbol, rule_id):
             id=str(uuid4()),
             symbol=symbol,
             quote_currency="USDT",
+            base_asset=previous.base_asset,
             version=previous.version + 1,
             provider="BINANCE",
             source_reference="https://data-api.binance.vision",
@@ -731,6 +732,7 @@ def _replace_approved_percent_price_rule(session_factory, symbol):
         session.flush()
         session.add(PaperTradingRuleModel(
             id=str(uuid4()), symbol=symbol, quote_currency="USDT",
+            base_asset=previous.base_asset,
             version=next_version, provider="BINANCE",
             source_reference="https://data-api.binance.vision",
             captured_at=now, tick_size=Decimal("0.01"),
@@ -902,6 +904,7 @@ def test_reservation_fails_closed_when_approval_replaces_rule_during_reference_l
     replacement_draft = rule_service.create_draft(
         symbol=symbol,
         quote_currency="USDT",
+        base_asset="BTC",
         provider="TEST_FIXTURE",
         source_reference="https://example.invalid/replacement-rule",
         captured_at=datetime.now(timezone.utc),
