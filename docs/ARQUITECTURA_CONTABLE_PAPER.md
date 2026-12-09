@@ -471,3 +471,26 @@ Commits de esta etapa:
 - Corrección de upgrade/downgrade de prueba: `fe16af10fdeea10e03688ab3dad78584708c892c`.
 
 CI del SHA final `fe16af10fdeea10e03688ab3dad78584708c892c` quedó `completed/success` (run [48295210029](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48295210029)). Pasaron validación de migración SQLite y PostgreSQL, build de imagen, runtime smoke tests, pruebas PostgreSQL y backup bundle. Esto valida el cambio automatizado; no significa que la migración se haya desplegado en una base activa. PR #3 sigue draft y sin fusionar.
+
+
+## 18. Auditoría de estados persistidos y cancelación — 2026-12-09
+
+### Hechos verificados en el código
+
+- `PaperOrderModel.status` tiene un CHECK que solo permite `AWAITING_PRICE` y `CANCELLED`. No puede persistir todavía OPEN, PARTIALLY_FILLED, FILLED, EXPIRED ni REJECTED.
+- `PaperOrderService.cancel()` solo acepta `AWAITING_PRICE`. Bloquea cartera y orden, después reserva; si existe reserva ACTIVE cambia la cabecera completa a RELEASED y la orden a CANCELLED en la misma transacción. No registra movimiento en `paper_cash_reservation_movements`.
+- La cancelación actual registra `PaperOrderEventModel(action='CANCELLED')`; esa tabla limita action a CREATED/CANCELLED y el evento es append-only por la arquitectura existente.
+- `PaperExecutionEventModel` ya tiene eventos `VALIDATION_PASSED`, `VALIDATION_REJECTED`, `ORDER_OPENED`, `PARTIALLY_FILLED`, `FILLED`, `CANCELLED`, `EXPIRED` y `EXECUTION_BLOCKED`, además de from_status/to_status. Su CHECK actual no necesita inventar nuevos tipos para la máquina de estados propuesta, pero sí requiere verificar que cada evento refleje una transición válida.
+- `PaperFillModel` es append-only y tiene secuencia única por orden; la tabla no actualiza por sí misma estado, efectivo, inventario ni reserva.
+- La migración 0022 ya creó el libro append-only de movimientos y el backfill, pero los servicios no lo utilizan todavía.
+
+### Decisión para la siguiente migración (diseño, no ejecución)
+
+1. Ampliar de forma aditiva el CHECK de `paper_orders.status` a AWAITING_PRICE, OPEN, PARTIALLY_FILLED, FILLED, CANCELLED, EXPIRED y REJECTED. Mantener todos los registros existentes exactamente como están; ninguna orden histórica se promueve automáticamente a OPEN.
+2. Mantener `PaperOrderEventModel` como registro histórico de creación/cancelación heredado. Para nuevas transiciones del ciclo de ejecución usar `PaperExecutionEventModel` con from_status/to_status, clave idempotente y payload completo. La capa de servicio debe consultar ambos historiales al resolver reintentos de cancelación para no duplicar acciones antiguas.
+3. Definir cancelación según estado: AWAITING_PRICE se cancela sin reserva o con liberación completa si la reserva ACTIVE existe; OPEN libera todo el remanente; PARTIALLY_FILLED conserva fills/ledger/inventario ya confirmados y libera exclusivamente el remanente. FILLED/CANCELLED/EXPIRED/REJECTED son terminales y no se reabren.
+4. No actualizar cabecera de reserva a RELEASED/CONSUMED por una cancelación parcial. La cabecera debe representar la reserva original y su resolución solo puede reflejarse después de conciliar movimientos append-only; si el esquema actual no representa mezcla de consumo y liberación, añadir una proyección inequívoca (por ejemplo ACTIVE/RESOLVED) en una migración coordinada, sin reinterpretar estados históricos.
+5. En una misma transacción y bajo el orden de locks cartera → orden → reserva → eventos/movimientos, escribir evento, movimiento RELEASED, proyección de orden y resolución de reserva. La cancelación no crea ni modifica fills y nunca revierte fills previos.
+6. Antes de tocar el servicio, añadir pruebas de migración SQLite/PostgreSQL para CHECK ampliado, upgrade/downgrade y preservación de estados históricos; pruebas de transición/idempotencia para cancelación de AWAITING_PRICE, OPEN y PARTIALLY_FILLED; concurrencia PostgreSQL y rollback ante fallo.
+
+**Bloqueo de seguridad:** no implementar matching ni el fill applier en esta etapa. La política de riesgo sigue NOT_APPROVED; el evaluador pre-trade sigue read-only; ninguna orden debe pasar a OPEN hasta que la política esté aprobada y el fill applier pueda conciliar reserva, ledger e inventario atómicamente. No conectar Binance ni activar ejecución.
