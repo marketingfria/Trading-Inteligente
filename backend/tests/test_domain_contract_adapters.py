@@ -48,7 +48,7 @@ def test_paper_order_adapter_preserves_every_validated_field():
 def test_paper_order_adapter_preserves_market_order_without_limit_price():
     request = CreatePaperOrderRequest(
         symbol="ETHUSDT",
-        side="SHORT",
+        side="LONG",
         trade_action="BUY",
         order_type="MARKET",
         quantity="0.01",
@@ -61,7 +61,7 @@ def test_paper_order_adapter_preserves_market_order_without_limit_price():
 
     assert result.order_type == "MARKET"
     assert result.limit_price is None
-    assert result.side == "SHORT"
+    assert result.side == "LONG"
 
 
 def test_risk_adapter_preserves_all_cost_inputs_and_is_informational():
