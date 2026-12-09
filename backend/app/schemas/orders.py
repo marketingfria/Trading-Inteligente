@@ -19,6 +19,8 @@ class CreatePaperOrderRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_order_prices(self):
+        if self.trade_action != "BUY" or self.side != "LONG":
+            raise ValueError("En esta fase Spot solo se admiten órdenes BUY + LONG.")
         if self.order_type == "LIMIT" and self.limit_price is None:
             raise ValueError("Una orden LIMIT requiere limit_price.")
         if self.order_type == "MARKET" and self.limit_price is not None:
