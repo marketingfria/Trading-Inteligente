@@ -2,7 +2,9 @@ name: Android prototype checks
 
 on:
   push:
-    branches: [feature/shared-python-persistence-runtime]
+    branches:
+      - feature/shared-python-persistence-runtime
+      - feature/platform-neutral-domain-contracts
     paths:
       - "android/**"
       - "engine/**"
