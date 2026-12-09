@@ -346,7 +346,7 @@ No reutilizar la fila de reserva actual como libro de consumo parcial ni sobresc
 - `CONSUMED`: importe de efectivo asignado a un fill liquidado, con FK a reserva, fill y orden.
 - `RELEASED`: importe devuelto al efectivo disponible al cancelar, expirar o completar, con motivo y referencia al evento causante.
 
-Invariantes obligatorias: suma(CONSU­MED) + suma(RELEASED) no puede superar RESERVED; remanente = RESERVED − CONSUMED − RELEASED; remanente nunca negativo; una reserva resuelta no admite nuevos movimientos; idempotencia única por movimiento y referencia económica; el mismo fill no puede consumir dos veces. El estado ACTIVE/RESOLVED de la cabecera se deriva de si el remanente es positivo y se actualiza en la misma transacción que el evento.
+Invariantes obligatorias: suma(CONSUMED) + suma(RELEASED) no puede superar RESERVED; remanente = RESERVED − CONSUMED − RELEASED; remanente nunca negativo; una reserva resuelta no admite nuevos movimientos; idempotencia única por movimiento y referencia económica; el mismo fill no puede consumir dos veces. El estado ACTIVE/RESOLVED de la cabecera se deriva de si el remanente es positivo y se actualiza en la misma transacción que el evento.
 
 El consumo de un fill debe usar el importe real de liquidación (nominal + fee USDT en compra), no una proporción ciega del importe original. El remanente debe cubrir las cantidades pendientes según el snapshot original y las provisiones que sigan vigentes; cualquier exceso se libera explícitamente. En una orden parcialmente llenada y luego cancelada, los fills y sus postings permanecen; solo se libera el remanente.
 
