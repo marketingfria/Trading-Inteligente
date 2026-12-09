@@ -23,6 +23,7 @@ def test_paper_order_adapter_preserves_every_validated_field():
     request = CreatePaperOrderRequest(
         symbol="BTCUSDT",
         side="LONG",
+        trade_action="BUY",
         order_type="LIMIT",
         quantity="0.00100000",
         stop_price="60000.00",
@@ -35,6 +36,7 @@ def test_paper_order_adapter_preserves_every_validated_field():
     assert result == CreatePaperOrder(
         symbol="BTCUSDT",
         side="LONG",
+        trade_action="BUY",
         order_type="LIMIT",
         quantity=Decimal("0.00100000"),
         stop_price=Decimal("60000.00"),
@@ -47,6 +49,7 @@ def test_paper_order_adapter_preserves_market_order_without_limit_price():
     request = CreatePaperOrderRequest(
         symbol="ETHUSDT",
         side="SHORT",
+        trade_action="BUY",
         order_type="MARKET",
         quantity="0.01",
         stop_price="3500",
