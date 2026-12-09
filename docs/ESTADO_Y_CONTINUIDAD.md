@@ -6,7 +6,7 @@
 
 **Última actualización:** 2026-12-09  
 **Rama de trabajo documentada:** `feature/platform-neutral-domain-contracts`  
-**Última referencia CI verificada:** [run 48414543461 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48414543461), sobre el commit `657fff615d571f4f606c41a5aa9d19993e03864e`.  
+**Última referencia CI verificada:** [run 48416808453 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48416808453), sobre el commit `9038bc06afcc6f14997c21e0be3d1db00068caf6`.  
 **HEAD de la rama:** consultar GitHub al retomar; no usar hashes históricos de esta cabecera como HEAD vigente.  
 **PR asociado:** [#3 — Extract platform-neutral trading domain contracts](https://github.com/marketingfria/Trading-Inteligente/pull/3) (abierto, draft; no fusionado).
 
@@ -682,3 +682,19 @@ Al retomar el proyecto:
 - Decisión: mantener cualquier resultado como parcial e informativo; no aprobar la política de riesgo ni usar `equity_used` como equity total. La implementación de política versionada sigue pausada hasta disponer de efectivo conciliado, inventario derivado de fills, valoración fresca, PnL/comisiones sin duplicación y exposición que incluya reservas sin doble contabilización.
 - No se conectó el evaluador al runtime; no se habilitaron matching/fills, SELL, SHORT, MARKET ni órdenes reales. No se modificó Android/Kotlin/APK.
 - Siguiente paso: continuar auditoría de la integridad del ciclo de reservas y sus snapshots frente a reglas de mercado y costes; no avanzar a fill applier ni a ejecución hasta resolver política de riesgo y contabilidad.
+
+
+## 49. Auditoría del ciclo de reservas y snapshots — 2026-12-09
+
+- HEAD comprobado en GitHub: `9038bc06afcc6f14997c21e0be3d1db00068caf6`, rama `feature/platform-neutral-domain-contracts`.
+- CI exacto: run [48416808453](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48416808453), `completed/success`; job `tests` completado.
+- PR #3 permanece abierto, draft y sin fusionar. Base `feature/shared-python-persistence-runtime` sin cambios.
+- Auditoría de solo lectura: `PaperCashReservationService.reserve()`, `PaperOrderService.cancel()`, `PortfolioService._active_reserved_cash()`, `PortfolioService.reconcile()`, modelos, migraciones 0013/0017/0022/0026 y pruebas de reservas.
+- Confirmado: reservar bloquea primero la cartera y después la orden; cancela con el mismo orden de locks. La reserva, movimiento inicial `RESERVED`, proyección ACTIVE y snapshot de costes/reglas se crean en una transacción. La cancelación íntegra sin fills registra evento, movimiento `RELEASED`, resuelve la proyección, cierra la reserva y cancela la orden en una única transacción.
+- Confirmado: los movimientos de reserva son append-only; la secuencia es única por reserva, el movimiento inicial es único, y referencias de fill/evento están ligadas a la misma orden mediante claves foráneas compuestas. La migración 0022 conserva cierres legacy como `LEGACY_CLOSED` sin inventar fills, postings ni liberaciones históricas.
+- Confirmado: el cálculo de efectivo reservado deriva el remanente de movimientos `RESERVED - CONSUMED - RELEASED` y lo compara con la proyección mutable; inconsistencias bloquean el cálculo de efectivo disponible. La conciliación conserva el importe original como retención conservadora si falla la comprobación de reservas activas.
+- Pruebas existentes cubren: idempotencia, claves reutilizadas entre órdenes, reserva duplicada, fondos insuficientes, snapshots inmutables, cambios de regla durante consulta externa, cancelación durante consulta PERCENT_PRICE, sobre-reserva concurrente, doble reserva concurrente, cancelaciones concurrentes y cancelación aunque el ledger esté corrupto.
+- No se encontró una divergencia activa que justifique cambiar el código. Los límites de alcance permanecen explícitos: no existe consumo parcial ni fill applier; la conciliación actual valida reservas activas y el ledger, no pretende ser todavía una conciliación histórica integral de fills/inventario.
+- No se modificó código operativo, Android/Kotlin/APK, reglas, políticas ni PR. No se conectó el evaluador al runtime ni se habilitó ejecución.
+- Seguridad: PAPER continúa sin ejecución; riesgo `NOT_APPROVED`; sin fills/matching, SELL/SHORT/MARKET ejecutables, Binance privado, claves ni dinero real.
+- Siguiente paso: auditar la frontera de cambios de estado de orden y reserva para asegurar que ningún estado legacy o ruta interna pueda dejar una reserva ACTIVE sin orden elegible, o cerrar una reserva sin movimiento correspondiente. Mantener el fill applier bloqueado hasta cerrar política de riesgo y contabilidad/inventario.
