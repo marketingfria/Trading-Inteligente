@@ -6,6 +6,7 @@ import asyncio
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from threading import Lock
 from typing import Any, Callable
 from urllib.parse import quote
 
@@ -61,6 +62,7 @@ class BinanceTickerStream:
         self._reconnect_initial = reconnect_initial
         self._reconnect_max = reconnect_max
         self._message_timeout = message_timeout
+        self._status_lock = Lock()
         self.connected = False
         self.received_messages = 0
         self.accepted_quotes = 0
@@ -76,17 +78,21 @@ class BinanceTickerStream:
         return self.BASE_URL + quote(streams, safe="/@")
 
     def status(self) -> MarketFeedStatus:
-        return MarketFeedStatus(
-            connected=self.connected,
-            subscribed_symbols=self.symbols,
-            received_messages=self.received_messages,
-            accepted_quotes=self.accepted_quotes,
-            rejected_messages=self.rejected_messages,
-            reconnects=self.reconnects,
-            last_message_at=self.last_message_at,
-            last_message_at_by_symbol=dict(self.last_message_at_by_symbol),
-            last_error=self.last_error,
-        )
+        # The FastAPI status/health routes are synchronous and may run in a
+        # worker thread while the asyncio stream task updates these fields.
+        # Take one coherent snapshot rather than reading a mixture of states.
+        with self._status_lock:
+            return MarketFeedStatus(
+                connected=self.connected,
+                subscribed_symbols=self.symbols,
+                received_messages=self.received_messages,
+                accepted_quotes=self.accepted_quotes,
+                rejected_messages=self.rejected_messages,
+                reconnects=self.reconnects,
+                last_message_at=self.last_message_at,
+                last_message_at_by_symbol=dict(self.last_message_at_by_symbol),
+                last_error=self.last_error,
+            )
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:
         """Run until stop_event is set; failures trigger bounded exponential retry."""
@@ -104,22 +110,26 @@ class BinanceTickerStream:
                     # Invalidate the previous session before publishing the new
                     # connection as active; health readers must never see connected
                     # together with the prior session's freshness timestamps.
-                    self.last_message_at = None
-                    self.last_message_at_by_symbol = {}
-                    self.connected = True
-                    self.last_error = None
+                    with self._status_lock:
+                        self.last_message_at = None
+                        self.last_message_at_by_symbol = {}
+                        self.connected = True
+                        self.last_error = None
                     delay = self._reconnect_initial
                     await self._consume(websocket, stop_event)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self.last_error = f"{type(exc).__name__}: {exc}"[:300]
+                with self._status_lock:
+                    self.last_error = f"{type(exc).__name__}: {exc}"[:300]
             finally:
-                self.connected = False
+                with self._status_lock:
+                    self.connected = False
 
             if stop_event.is_set():
                 break
-            self.reconnects += 1
+            with self._status_lock:
+                self.reconnects += 1
             try:
                 await asyncio.wait_for(stop_event.wait(), timeout=delay)
             except asyncio.TimeoutError:
@@ -152,7 +162,8 @@ class BinanceTickerStream:
                 return
 
             raw_message = receive_task.result()
-            self.received_messages += 1
+            with self._status_lock:
+                self.received_messages += 1
             try:
                 envelope = json.loads(raw_message)
                 if not isinstance(envelope, dict):
@@ -164,12 +175,15 @@ class BinanceTickerStream:
                 if symbol not in self.symbols:
                     raise InvalidMarketQuoteError("Símbolo fuera de la suscripción.")
                 self.market_data.ingest_binance_ticker(payload)
-                self.accepted_quotes += 1
-                # Freshness is tracked globally and per symbol for this connection session.
+                # Publish acceptance and its freshness marker together so a
+                # concurrent health reader cannot observe a partial update.
                 accepted_at = datetime.now(timezone.utc)
-                self.last_message_at = accepted_at
-                self.last_message_at_by_symbol[symbol] = accepted_at
-                self.last_error = None
+                with self._status_lock:
+                    self.accepted_quotes += 1
+                    self.last_message_at = accepted_at
+                    self.last_message_at_by_symbol[symbol] = accepted_at
+                    self.last_error = None
             except (json.JSONDecodeError, TypeError, MarketQuoteError, ValueError) as exc:
-                self.rejected_messages += 1
-                self.last_error = f"{type(exc).__name__}: {exc}"[:300]
+                with self._status_lock:
+                    self.rejected_messages += 1
+                    self.last_error = f"{type(exc).__name__}: {exc}"[:300]
