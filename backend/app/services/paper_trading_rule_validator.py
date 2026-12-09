@@ -34,6 +34,8 @@ class TradingRulePercentPriceNotIntegratedError(TradingRuleValidationError):
 @dataclass(frozen=True)
 class TradingRuleValidationResult:
     symbol: str
+    base_asset: str
+    quote_asset: str
     rule_version: int
     quantity: Decimal
     limit_price: Decimal
@@ -52,9 +54,10 @@ class PaperTradingRuleValidator:
             or order.order_type != "LIMIT"
             or order.status != "AWAITING_PRICE"
             or order.limit_price is None
-            or not order.symbol.endswith("USDT")
             or order.symbol != rule.symbol
             or rule.quote_currency != "USDT"
+            or not rule.base_asset
+            or rule.base_asset == rule.quote_currency
             or rule.status != "APPROVED"
             or rule.validation_status != "VALIDATED"
         ):
@@ -94,6 +97,8 @@ class PaperTradingRuleValidator:
 
         return TradingRuleValidationResult(
             symbol=order.symbol,
+            base_asset=rule.base_asset,
+            quote_asset=rule.quote_currency,
             rule_version=rule.version,
             quantity=quantity,
             limit_price=price,
