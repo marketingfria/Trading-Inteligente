@@ -3,15 +3,21 @@
 Keep this module in the backend adapter layer. The domain package must not
 import this module, FastAPI, or Pydantic.
 """
-from app.schemas.orders import CreatePaperOrderRequest
+from app.schemas.orders import CancelPaperOrderRequest, CreatePaperOrderRequest
 from app.schemas.portfolio import CreatePortfolioRequest, LedgerMovementRequest
 from app.schemas.risk import RiskCheckRequest
 from trading_engine.domain_contracts import (
+    CancelPaperOrder,
     CreatePaperOrder,
     CreateVirtualPortfolio,
     LedgerMovement,
     RiskCheck,
 )
+
+
+def cancel_paper_order_to_domain(request: CancelPaperOrderRequest) -> CancelPaperOrder:
+    """Convert a validated HTTP cancellation request into a domain command."""
+    return CancelPaperOrder(idempotency_key=request.idempotency_key)
 
 
 def paper_order_to_domain(request: CreatePaperOrderRequest) -> CreatePaperOrder:
