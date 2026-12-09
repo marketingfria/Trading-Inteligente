@@ -6,7 +6,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import LedgerEntryModel, PaperPositionModel, PortfolioModel, RiskAssessmentModel
-from app.schemas.risk import RiskAssessmentHistoryResponse, RiskAssessmentSummary, RiskCheckRequest, RiskCheckResponse
+from app.schemas.risk import RiskAssessmentHistoryResponse, RiskAssessmentSummary, RiskCheckResponse
+from trading_engine.domain_contracts import RiskCheck
 
 RISK_LIMIT_PERCENT = Decimal("1.00")
 MAX_EXPOSURE_PERCENT = Decimal("10.00")
@@ -29,7 +30,7 @@ def _ceil(value: Decimal, precision: Decimal) -> Decimal:
 
 
 def calculate_position_size(
-    request: RiskCheckRequest, *, equity: Decimal, existing_exposure: Decimal
+    request: RiskCheck, *, equity: Decimal, existing_exposure: Decimal
 ) -> RiskCheckResponse:
     """Pure informational calculation using equity/exposure supplied by the trusted service layer."""
     risk_per_unit = abs(request.entry_price - request.stop_price)
@@ -72,7 +73,7 @@ class RiskAssessmentService:
             raise ValueError("session_factory es obligatorio para RiskAssessmentService.")
         self._session_factory = session_factory
 
-    def assess(self, request: RiskCheckRequest) -> RiskCheckResponse:
+    def assess(self, request: RiskCheck) -> RiskCheckResponse:
         assessment_id = uuid4()
         created_at = datetime.now(timezone.utc)
         with self._session_factory.begin() as session:
@@ -102,7 +103,12 @@ class RiskAssessmentService:
                 request, equity=equity, existing_exposure=existing_exposure
             )
             audit_request = {
-                **request.model_dump(mode="json"),
+                "side": request.side,
+                "entry_price": str(request.entry_price),
+                "stop_price": str(request.stop_price),
+                "round_trip_fee_bps": str(request.round_trip_fee_bps),
+                "round_trip_spread_bps": str(request.round_trip_spread_bps),
+                "round_trip_slippage_bps": str(request.round_trip_slippage_bps),
                 "equity_used": str(equity),
                 "existing_exposure": str(existing_exposure),
             }
