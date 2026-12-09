@@ -164,3 +164,28 @@ def test_apply_paper_fill_contract_rejects_naive_execution_time():
             idempotency_key="paper-fill-0001",
             executed_at=datetime(2026, 12, 9),
         )
+
+
+def test_apply_paper_fill_contract_rejects_timezone_without_utc_offset():
+    from datetime import datetime, tzinfo
+    from uuid import uuid4
+
+    from trading_engine.domain_contracts import ApplyPaperFill
+
+    class InvalidTimezone(tzinfo):
+        def utcoffset(self, dt):
+            return None
+
+    with pytest.raises(ValueError, match="zona horaria válida"):
+        ApplyPaperFill(
+            order_id=str(uuid4()),
+            source_quote_id=str(uuid4()),
+            fill_sequence=1,
+            quantity=Decimal("0.001"),
+            price=Decimal("60000"),
+            quote_quantity=Decimal("60"),
+            fee_amount=Decimal("0.06"),
+            fee_currency="USDT",
+            idempotency_key="paper-fill-0001",
+            executed_at=datetime(2026, 12, 9, tzinfo=InvalidTimezone()),
+        )
