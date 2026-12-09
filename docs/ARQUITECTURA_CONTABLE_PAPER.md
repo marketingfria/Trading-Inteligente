@@ -559,3 +559,42 @@ Esto es una brecha de integración pendiente, no un fallo de la migración: 0022
 6. Añadir pruebas de servicio para transacción completa, idempotencia, secuencias, remanente, rollback y concurrencia PostgreSQL; conservar pruebas de migración SQLite/PostgreSQL y downgrade.
 
 No se habilita matching, fill applier, ejecución automática, conexión Binance ni trading real. La siguiente etapa es únicamente integrar correctamente los movimientos y proyecciones en los servicios existentes.
+
+
+## 22. Integración transaccional inicial de orden, reserva y cancelación — 2026-12-09
+
+### Implementación
+
+Se conectaron las proyecciones laterales y movimientos append-only a los servicios existentes, sin ampliar ni modificar los CHECK legacy:
+
+1. **Creación de orden:** `PaperOrderService.create()` inserta `paper_order_lifecycle` con `AWAITING_PRICE`, versión 1, dentro de la misma transacción que la orden y su evento CREATED. Reintentos idempotentes no duplican la proyección.
+2. **Reserva:** `PaperCashReservationService.reserve()` crea, en la transacción de la reserva:
+   - movimiento `RESERVED`, secuencia 1, por el importe total y moneda de la reserva;
+   - proyección `paper_cash_reservation_state`, `ACTIVE`, remanente igual al importe original y versión 1.
+   - La orden continúa en `AWAITING_PRICE`: reservar efectivo no equivale a aprobar riesgo ni abrir una orden para matching.
+3. **Cancelación sin fills:** `PaperOrderService.cancel()` bloquea cartera, orden, ciclo de vida, reserva y estado lateral. Comprueba que la reserva tenga exactamente el movimiento inicial y que su proyección conserve el importe íntegro. En una sola transacción escribe evento de ejecución `CANCELLED`, movimiento `RELEASED` secuencia 2, resuelve el estado lateral (remanente cero, versión incrementada), actualiza ciclo de vida a CANCELLED y conserva la actualización/auditoría legacy.
+4. **Idempotencia:** el evento legacy de cancelación sigue siendo la clave de repetición de la operación. Repetir una cancelación no genera otro evento de ejecución ni otro movimiento de liberación.
+5. **Conciliación de efectivo:** `PortfolioService._active_reserved_cash()` deja de sumar ciegamente el importe original. Verifica proyección, secuencias, moneda, movimiento RESERVED y suma de CONSUMED/RELEASED; devuelve el remanente calculado desde los movimientos. Si la conciliación detecta deriva, el cálculo de disponibilidad falla cerrado.
+6. **Reconciliación diagnóstica:** ante discrepancia entre proyección y movimientos, la respuesta queda INCONSISTENT y conserva el importe original completo como reserva conservadora; nunca reduce artificialmente el efectivo retenido.
+7. **Reset exclusivo de pruebas:** `reset_for_tests()` usa TRUNCATE en el esquema PostgreSQL aislado y, en SQLite, retira y restaura temporalmente los triggers append-only alrededor de la limpieza. No debilita los triggers en ejecución normal.
+
+### Validación
+
+CI Python del SHA `50212206cd3c3094f71a6b6bd8b4ee302a92586f`: [run 48303141090](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48303141090), `completed / success`.
+
+Pasaron instalación, migración SQLite, migración PostgreSQL, configuración Docker Compose, construcción de imagen, runtime smoke tests, suite completa contra PostgreSQL y validación del backup completo.
+
+Los fallos intermedios de la integración revelaron dos defectos reales y ya corregidos:
+- Importaciones de modelos incompletas durante la primera edición de servicios/pruebas.
+- El reset de pruebas intentaba borrar órdenes mientras eventos de ejecución append-only seguían referenciándolas. Se corrigió el orden y se hizo el reset compatible con triggers/FKs en ambos motores.
+
+### Límites que permanecen
+
+- No se crea transición a OPEN; la política de riesgo continúa NOT_APPROVED.
+- No hay consumo parcial de reservas ni fills aplicados.
+- No se actualizan inventario, posiciones, comisiones ni ledger por ejecución.
+- No existe matching ni ciclo PAPER autónomo.
+- No hay conexión Binance ni órdenes reales.
+- La cancelación implementada es únicamente para órdenes no ejecutadas con una reserva íntegra; cualquier estado parcial/inconsistente se rechaza.
+
+Siguiente etapa: diseñar y probar consumo parcial de reserva bajo el futuro servicio de aplicación de fills, pero solo después de cerrar la integración de estados y eventos con las transiciones de ejecución y la política de riesgo aprobada.
