@@ -127,6 +127,16 @@ class LedgerMovement:
 
 
 @dataclass(frozen=True, slots=True)
+class CancelPaperOrder:
+    """Validated request to cancel a pending PAPER order."""
+
+    idempotency_key: str
+
+    def __post_init__(self) -> None:
+        _validate_idempotency_key(self.idempotency_key)
+
+
+@dataclass(frozen=True, slots=True)
 class CreateVirtualPortfolio:
     """Initial virtual portfolio configuration; no real funds are represented."""
 
