@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import base64
 import json
 from pathlib import Path
@@ -13,6 +14,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from trading_engine.android_persistence import (
     PERSISTENCE_PASS,
     check_android_persistence,
+)
+from trading_engine.domain_contracts import (
+    CreatePaperOrder,
+    CreateVirtualPortfolio,
+    RiskCheck,
 )
 from trading_engine.replay_protection import (
     ReplayProtectionError,
@@ -40,6 +46,7 @@ def run_probe(private_data_dir: str) -> str:
         "ed25519": "NOT_TESTED",
         "trusted_keys": "NOT_TESTED",
         "replay_protection": "NOT_TESTED",
+        "domain_contracts": "NOT_TESTED",
         "persistence": "NOT_TESTED",
         "message": "",
     }
@@ -48,6 +55,41 @@ def run_probe(private_data_dir: str) -> str:
         snapshot = TradingEngine().snapshot()
         if snapshot.live_trading_enabled or snapshot.connected:
             raise RuntimeError("El motor no está en estado seguro inicial.")
+
+        # Verify the extracted contracts execute inside Chaquopy without
+        # Pydantic/FastAPI and reject an invalid risk direction.
+        order = CreatePaperOrder(
+            symbol="BTCUSDT",
+            side="LONG",
+            order_type="LIMIT",
+            quantity=Decimal("0.001"),
+            stop_price=Decimal("60000"),
+            limit_price=Decimal("65000"),
+            idempotency_key="android-contract-0001",
+        )
+        risk = RiskCheck(
+            side="LONG",
+            entry_price=Decimal("65000"),
+            stop_price=Decimal("64000"),
+        )
+        portfolio = CreateVirtualPortfolio()
+        if (
+            order.symbol != "BTCUSDT"
+            or risk.entry_price != Decimal("65000")
+            or portfolio.currency != "USDT"
+        ):
+            raise RuntimeError("Los contratos de dominio no preservaron sus valores.")
+        try:
+            RiskCheck(
+                side="LONG",
+                entry_price=Decimal("65000"),
+                stop_price=Decimal("66000"),
+            )
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("El contrato de riesgo aceptó un stop LONG inválido.")
+        result["domain_contracts"] = "PASS"
 
         private_key = Ed25519PrivateKey.generate()
         public_key = private_key.public_key()
@@ -113,11 +155,14 @@ def run_probe(private_data_dir: str) -> str:
         result["ok"] = True
         if persistence == PERSISTENCE_PASS:
             result["message"] = (
-                "Prueba local y persistencia entre procesos superadas. No se conectó a Binance ni se generaron órdenes."
+                "Prueba local, contratos de dominio y persistencia entre procesos superadas. "
+                "No se conectó a Binance ni se generaron órdenes."
             )
         else:
             result["message"] = (
-                "Prueba local superada. Fuerza la detención de la app y vuelve a abrirla para verificar persistencia. No se conectó a Binance ni se generaron órdenes."
+                "Prueba local y contratos de dominio superados. Fuerza la detención de la app "
+                "y vuelve a abrirla para verificar persistencia. No se conectó a Binance ni "
+                "se generaron órdenes."
             )
     except Exception as exc:
         result["message"] = f"{type(exc).__name__}: {exc}"
