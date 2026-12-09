@@ -455,3 +455,22 @@ Al retomar el proyecto:
 - Los servicios no consumen todavía estas proyecciones; no cambia el comportamiento de reserva/cancelación. No se crean fills, no se habilita matching ni ejecución.
 - Commits de implementación: modelos aa364676da068b88031c69ee4cc5bc2650a4d7f4; migración 27ced5028ce191c3532b3bac1cf2a1cf043dc5c0; backfill test edba6c6581c65ca7961b61102be237356a5493c6; downgrade assertion 8d65427d590afb8201bdde267935d8bcdbecd375.
 - CI pendiente de verificación para el SHA final. Deben pasar migraciones SQLite/PostgreSQL, runtime y pruebas de integridad. No fusionar PR #3.
+
+
+## 32. Historial de continuidad — CI de proyecciones laterales aprobado y auditoría de servicios
+
+- Fecha: 2026-12-09.
+- Rama: `feature/platform-neutral-domain-contracts`.
+- HEAD comprobado antes de esta actualización documental: `0de55b63b82131176602b02482479a89093a4c5f`.
+- PR #3: abierto, draft, `merged=false`; base `feature/shared-python-persistence-runtime`. No se fusionó ni se cambió la base.
+- Migración 0023: CI Python del SHA exacto [48299728654](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48299728654), `completed/success`. Pasaron SQLite, PostgreSQL, Docker Compose, build, runtime smoke tests, suite PostgreSQL y backup bundle.
+- Fallo previo [48299719570](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48299719570): PostgreSQL rechazó el nombre largo de FK. Corrección aplicada en modelo y migración con nombre corto `fk_pcr_state_reservation`; el CI del SHA final pasó.
+- Auditoría de servicios:
+  - `PaperCashReservationService.reserve()` todavía crea solo la cabecera ACTIVE; no escribe RESERVED ni `paper_cash_reservation_state`.
+  - `PaperOrderService.create()` todavía no crea `paper_order_lifecycle`.
+  - `PaperOrderService.cancel()` todavía resuelve solo cabecera legacy y evento `PaperOrderEventModel`; no escribe RELEASED ni actualiza las proyecciones.
+  - No hay consumo parcial de reservas ni fill applier contable.
+- Decisión: el siguiente bloque será integrar orden/reserva/cancelación con las proyecciones laterales y movimientos append-only, con locks, idempotencia, secuencias, conciliación y rollback. No se debe pasar la orden a OPEN por reservar efectivo: la política de riesgo continúa NOT_APPROVED.
+- Seguridad: no se habilita matching, fills, ciclo PAPER autónomo, conexión Binance ni órdenes reales. No se modifica APK ni se pide repetir pruebas físicas del teléfono.
+- Commits documentales: la actualización de arquitectura y esta entrada de continuidad se registran en los commits generados por esta actualización.
+- Siguiente paso: implementar primero el ciclo transaccional de creación/reserva/cancelación sin ejecución; validar SQLite y PostgreSQL antes de avanzar al diseño de fills.
