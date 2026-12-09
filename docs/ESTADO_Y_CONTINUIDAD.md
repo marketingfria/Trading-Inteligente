@@ -321,3 +321,16 @@ Al retomar el proyecto:
 - Se detectó además que la reserva actual no representa consumo parcial y que el estado de orden actual solo admite `AWAITING_PRICE/CANCELLED`; ambos deben diseñarse antes de permitir fills parciales.
 - No se modificó código operativo, modelos, migraciones, APK ni pruebas Android. No se crearon fills ni se conectó Binance ni se habilitó ejecución.
 - Siguiente paso: auditar la semántica exacta de signos/tipos del ledger y diseñar el contrato/máquina de estados de fill con pruebas, antes de modificar tablas o servicios.
+
+
+## 21. Auditoría de semántica del ledger y contrato de liquidación — 2026-12-09
+
+- CI del commit documental `5f57c65c962a6b2521e697364d4dc544fdcc30f8`: run [48288669319](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48288669319), `completed/success` (evento push, SHA exacto).
+- PR #3 verificado: abierto, draft, sin fusionar; rama `feature/platform-neutral-domain-contracts`.
+- Inspeccionados `0001_create_portfolio_ledger.py`, `PortfolioService`, esquemas HTTP y `test_portfolio_api.py`.
+- Semántica confirmada: INITIAL_DEPOSIT y DEPOSIT positivos; WITHDRAWAL negativo; el cliente envía monto positivo y el servicio aplica el signo; saldo = suma del ledger; retiros restan reservas ACTIVE; lock raíz de cartera, idempotencia única, validación de saldo y conciliación de signos/tipos.
+- Hallazgo: la base de datos no impone CHECK de tipo/signo y el esquema HTTP limita los tipos a INITIAL_DEPOSIT/DEPOSIT/WITHDRAWAL. El servicio y la conciliación rechazan cualquier tipo/signo no reconocido. Cualquier nuevo tipo PAPER exige migración/constraint, esquema, validadores, conciliación y pruebas coordinadas.
+- Refinamiento recomendado para primera versión: una línea neta de efectivo por fill (compra = -(nominal + fee USDT); venta = +(nominal - fee USDT)), con fee bruto separado en el fill y referencia única al fill. Así se evita doble cargo y orden ambiguo de múltiples postings. Comisión no USDT bloqueada en el alcance inicial.
+- La reserva no es un movimiento de ledger. Consumo parcial de reserva y posting de fill deben ocurrir atómicamente; no descontar reserva y fill dos veces. Para fills parciales se necesita remanente explícito y secuencia determinista.
+- No se modificó código, modelo, migración, endpoints ni Android. No se crearon fills ni se habilitó ejecución.
+- Próximo bloque: especificar contrato portable del fill, máquina de estados de órdenes y libro de movimientos de activos; revisar migración y rollback antes de implementar.
