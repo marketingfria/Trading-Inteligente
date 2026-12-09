@@ -525,3 +525,37 @@ La migración Alembic `0023_paper_lifecycle_projections` depende de 0022. El bac
 Las tablas laterales son proyecciones mutables, no historiales ni autorización de ejecución. Los historiales append-only siguen siendo `paper_execution_events` y `paper_cash_reservation_movements`. Los servicios todavía no leen ni escriben estas proyecciones; por tanto, el comportamiento operativo no cambia.
 
 Prueba ampliada para verificar backfill y downgrade a 0021, incluyendo conservación de las cabeceras legacy y eliminación exclusiva de las tablas nuevas. CI del SHA final debe verificarse antes de declarar la migración validada en SQLite/PostgreSQL. No se conectó Binance, no se crearon fills ni se habilitó ejecución.
+
+
+## 21. Migración 0023 validada y auditoría previa a adaptar servicios — 2026-12-09
+
+### Resultado exacto de CI
+
+La rama `feature/platform-neutral-domain-contracts` quedó en el commit `0de55b63b82131176602b02482479a89093a4c5f`. La migración `0023_paper_lifecycle_projections` y la corrección del nombre de FK `fk_pcr_state_reservation` quedaron cubiertas por el CI Python del SHA exacto: [run 48299728654](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48299728654), `completed / success`.
+
+Pasaron todas las etapas del job `tests`: inicialización de contenedores, instalación, migración SQLite, migración PostgreSQL, validación Docker Compose, construcción de imagen, runtime smoke tests, suite PostgreSQL y validación del backup completo.
+
+La ejecución anterior [48299719570](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48299719570) falló en `Validate PostgreSQL migration` porque el nombre generado de FK excedía el límite de identificadores de PostgreSQL. Se acortó explícitamente en modelo y migración; el run del SHA final pasó. No se debe registrar el fallo anterior como fallo pendiente.
+
+### Auditoría de los servicios contra las nuevas tablas
+
+La inspección de `paper_cash_reservation_service.py` y `paper_order_service.py` confirma que todavía operan sobre las cabeceras legacy:
+
+- `PaperCashReservationService.reserve()` crea la cabecera ACTIVE y valida reglas/costes/efectivo, pero no inserta el movimiento append-only RESERVED ni la fila `paper_cash_reservation_state`.
+- `PaperOrderService.cancel()` cambia la cabecera completa a RELEASED y la orden legacy a CANCELLED, pero no añade movimiento RELEASED ni actualiza `paper_cash_reservation_state` o `paper_order_lifecycle`.
+- `PaperOrderService.create()` crea la orden legacy AWAITING_PRICE y su `PaperOrderEventModel(CREATED)`, pero aún no crea la proyección `paper_order_lifecycle`.
+- Los servicios consultan `paper_orders.status` y `paper_cash_reservations.status`; las proyecciones laterales nuevas todavía no son fuente de lectura ni de bloqueo.
+- No existe todavía consumo parcial de reserva. No hay un servicio de aplicación de fills que contabilice ledger e inventario.
+
+Esto es una brecha de integración pendiente, no un fallo de la migración: 0022/0023 crean y rellenan correctamente las estructuras, pero no cambian deliberadamente el comportamiento operativo de los servicios.
+
+### Decisiones para la siguiente implementación
+
+1. Migrar de forma coordinada creación de orden, reserva y cancelación para mantener cabeceras legacy compatibles y escribir las proyecciones/movimientos laterales en la misma transacción.
+2. Al crear una orden, insertar lifecycle AWAITING_PRICE con versión inicial. En reserva, insertar RESERVED y estado lateral ACTIVE con remanente original; conciliar siempre el remanente contra los movimientos bajo locks.
+3. No promover la orden a OPEN por el solo hecho de reservar efectivo. La aprobación de reglas de mercado y costes no equivale a aprobación de riesgo. Mientras la política de riesgo siga NOT_APPROVED, la orden no puede abrirse para matching ni recibir fills.
+4. Cancelar una orden aún no ejecutada debe registrar RELEASED por el remanente total y resolver la proyección de reserva de forma atómica; la cancelación repetida debe resolver por clave idempotente sin duplicar movimientos.
+5. Antes de ampliar cancelación a órdenes parciales, diseñar la transición con fills ya liquidados; conservar fills y postings y liberar solo el remanente. No simular parcialmente con la cabecera legacy.
+6. Añadir pruebas de servicio para transacción completa, idempotencia, secuencias, remanente, rollback y concurrencia PostgreSQL; conservar pruebas de migración SQLite/PostgreSQL y downgrade.
+
+No se habilita matching, fill applier, ejecución automática, conexión Binance ni trading real. La siguiente etapa es únicamente integrar correctamente los movimientos y proyecciones en los servicios existentes.
