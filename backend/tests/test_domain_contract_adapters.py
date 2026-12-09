@@ -1,15 +1,17 @@
 from decimal import Decimal
 
 from app.adapters.domain_contracts import (
+    cancel_paper_order_to_domain,
     ledger_movement_to_domain,
     paper_order_to_domain,
     risk_check_to_domain,
     virtual_portfolio_to_domain,
 )
-from app.schemas.orders import CreatePaperOrderRequest
+from app.schemas.orders import CancelPaperOrderRequest, CreatePaperOrderRequest
 from app.schemas.portfolio import CreatePortfolioRequest, LedgerMovementRequest
 from app.schemas.risk import RiskCheckRequest
 from trading_engine.domain_contracts import (
+    CancelPaperOrder,
     CreatePaperOrder,
     CreateVirtualPortfolio,
     RiskCheck,
@@ -152,4 +154,14 @@ def test_ledger_movement_adapter_preserves_amount_key_description_and_request():
         idempotency_key="ledger-movement-0001",
         description="Aporte de prueba",
     )
+    assert request.model_dump() == before
+
+
+def test_cancel_paper_order_adapter_preserves_idempotency_key_without_mutation():
+    request = CancelPaperOrderRequest(idempotency_key="cancel-order-0001")
+    before = request.model_dump()
+
+    result = cancel_paper_order_to_domain(request)
+
+    assert result == CancelPaperOrder(idempotency_key="cancel-order-0001")
     assert request.model_dump() == before
