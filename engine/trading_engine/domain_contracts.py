@@ -7,6 +7,7 @@ Android; HTTP/Pydantic adapters remain outside this package.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 import re
 from typing import Literal
@@ -192,3 +193,67 @@ class CreateVirtualPortfolio:
             raise ValueError("initial_balance supera el máximo permitido.")
         if self.currency != "USDT":
             raise ValueError("La cartera inicial solo admite USDT.")
+
+
+@dataclass(frozen=True, slots=True)
+class ApplyPaperFill:
+    """Validated PAPER fill intent; service-side authorization is still mandatory."""
+
+    order_id: str
+    source_quote_id: str
+    fill_sequence: int
+    quantity: Decimal
+    price: Decimal
+    quote_quantity: Decimal
+    fee_amount: Decimal
+    fee_currency: Literal["USDT"]
+    idempotency_key: str
+    executed_at: datetime
+
+    def __post_init__(self) -> None:
+        from uuid import UUID
+
+        for name, value in (
+            ("order_id", self.order_id),
+            ("source_quote_id", self.source_quote_id),
+        ):
+            if not isinstance(value, str) or len(value) != 36:
+                raise ValueError(f"{name} debe ser un UUID válido.")
+            try:
+                UUID(value)
+            except (ValueError, AttributeError, TypeError) as exc:
+                raise ValueError(f"{name} debe ser un UUID válido.") from exc
+
+        if (
+            not isinstance(self.fill_sequence, int)
+            or isinstance(self.fill_sequence, bool)
+            or self.fill_sequence <= 0
+        ):
+            raise ValueError("fill_sequence debe ser un entero positivo.")
+
+        _positive_decimal("quantity", self.quantity)
+        _positive_decimal("price", self.price)
+        _positive_decimal("quote_quantity", self.quote_quantity)
+
+        if (
+            not isinstance(self.fee_amount, Decimal)
+            or not self.fee_amount.is_finite()
+            or self.fee_amount < 0
+            or self.fee_amount > _MAX_DECIMAL
+            or max(0, -self.fee_amount.as_tuple().exponent) > 8
+        ):
+            raise ValueError("fee_amount debe ser un Decimal finito no negativo con máximo 8 decimales.")
+
+        if self.fee_currency != "USDT":
+            raise ValueError("La primera versión PAPER solo admite comisión en USDT.")
+
+        expected_quote_quantity = self.quantity * self.price
+        if self.quote_quantity != expected_quote_quantity:
+            raise ValueError("quote_quantity debe coincidir exactamente con quantity × price.")
+
+        _validate_idempotency_key(self.idempotency_key)
+        if re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", self.idempotency_key) is None:
+            raise ValueError("idempotency_key contiene caracteres no admitidos.")
+
+        if not isinstance(self.executed_at, datetime) or self.executed_at.tzinfo is None:
+            raise ValueError("executed_at debe ser una fecha/hora con zona horaria.")
