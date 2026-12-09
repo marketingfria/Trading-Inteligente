@@ -2,15 +2,17 @@ name: Android prototype checks
 
 on:
   push:
-    branches: [feature/shared-python-persistence-runtime]
+    branches: [feature/shared-python-persistence-runtime, fix/android-persistence-fingerprint, feature/android-runtime-dependency-probe]
     paths:
       - "android/**"
+      - "backend/**"
       - "engine/**"
       - ".github/workflows/android-build.yml"
   pull_request:
     branches: [main]
     paths:
       - "android/**"
+      - "backend/**"
       - "engine/**"
       - ".github/workflows/android-build.yml"
 
@@ -46,14 +48,37 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      - name: Build ARM64 debug APK
+      - name: Restore persistent Android debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: trading-inteligente-android-debug-keystore-v1
+
+      - name: Ensure persistent Android debug signing key exists
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          test -s "$HOME/.android/debug.keystore"
+
+      - name: Build ARM debug APK
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: trading-inteligente-android-debug
+          name: trading-inteligente-android-runtime-probe
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7

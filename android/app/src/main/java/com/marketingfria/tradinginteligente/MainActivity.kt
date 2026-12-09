@@ -8,9 +8,12 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.chaquo.python.Python
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private lateinit var statusText: TextView
+    private lateinit var testButton: Button
+    private val probeExecutor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,7 +25,7 @@ class MainActivity : Activity() {
             setPadding(32, 32, 32, 32)
         }
 
-        val testButton = Button(this).apply {
+        testButton = Button(this).apply {
             text = "Comprobar motor Python"
             setOnClickListener { runCompatibilityProbe() }
         }
@@ -38,35 +41,57 @@ class MainActivity : Activity() {
     }
 
     private fun runCompatibilityProbe() {
-        statusText.text = "Comprobando Python, Ed25519 y SQLite…"
-        try {
-            val module = Python.getInstance().getModule("android_smoke")
-            val raw = module.callAttr("run_probe", filesDir.absolutePath).toString()
-            val result = JSONObject(raw)
-            val ok = result.optBoolean("ok", false)
-            statusText.text = buildString {
-                append(if (ok) "PRUEBA SUPERADA" else "PRUEBA FALLIDA")
-                append("\n")
-                append("Python: ").append(result.optString("python"))
-                append("\n")
-                append("Ed25519: ").append(result.optString("ed25519"))
-                append("\n")
-                append("Claves SQLite: ").append(result.optString("trusted_keys"))
-                append("\n")
-                append("Anti-repetición: ").append(result.optString("replay_protection"))
-                append("\n")
-                append("Persistencia tras reinicio: ").append(
-                    when (result.optString("persistence")) {
-                        "PASS" -> "PASS"
-                        "PENDING_RESTART" -> "PENDIENTE · requiere reiniciar la app"
-                        else -> result.optString("persistence")
-                    }
-                )
-                append("\n\n")
-                append(result.optString("message"))
+        testButton.isEnabled = false
+        statusText.text = "Comprobando motor, servicios PAPER y persistencia…"
+
+        probeExecutor.execute {
+            val output = try {
+                val module = Python.getInstance().getModule("android_smoke")
+                val raw = module.callAttr("run_probe", filesDir.absolutePath).toString()
+                val result = JSONObject(raw)
+                val ok = result.optBoolean("ok", false)
+
+                buildString {
+                    append(if (ok) "PRUEBA SUPERADA" else "PRUEBA FALLIDA")
+                    append("\n")
+                    append("Python: ").append(result.optString("python"))
+                    append("\n")
+                    append("Ed25519: ").append(result.optString("ed25519"))
+                    append("\n")
+                    append("SQLAlchemy SQLite: ").append(result.optString("sqlalchemy_sqlite"))
+                    append("\n")
+                    append("Runtime compartido: ").append(result.optString("application_runtime"))
+                    append("\n")
+                    append("Claves SQLite: ").append(result.optString("trusted_keys"))
+                    append("\n")
+                    append("Anti-repetición: ").append(result.optString("replay_protection"))
+                    append("\n")
+                    append("Persistencia tras reinicio: ")
+                    append(
+                        when (result.optString("persistence")) {
+                            "PASS" -> "PASS"
+                            "PENDING_RESTART" -> "PENDIENTE · requiere reiniciar la app"
+                            else -> result.optString("persistence")
+                        }
+                    )
+                    append("\n\n")
+                    append(result.optString("message"))
+                }
+            } catch (error: Exception) {
+                "Error de compatibilidad\n${error.javaClass.simpleName}: ${error.message}"
             }
-        } catch (error: Exception) {
-            statusText.text = "Error de compatibilidad\n${error.javaClass.simpleName}: ${error.message}"
+
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    statusText.text = output
+                    testButton.isEnabled = true
+                }
+            }
         }
+    }
+
+    override fun onDestroy() {
+        probeExecutor.shutdownNow()
+        super.onDestroy()
     }
 }

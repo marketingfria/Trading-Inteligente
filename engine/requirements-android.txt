@@ -1,5 +1,10 @@
 # Android embedded-Python dependency set for Chaquopy + CPython 3.11.
-# Keep separate from engine/pyproject.toml: backend/server installs use the
-# normal platform-specific cryptography release range.
+# Keep separate from backend/server dependencies: no FastAPI, Uvicorn,
+# Alembic, PostgreSQL driver, or exchange-private client is packaged here.
 cryptography==42.0.8
 cffi==1.17.1
+SQLAlchemy==2.0.59
+
+# Backend service DTOs currently use Pydantic v2. This dependency is included
+# only to verify whether its native core is available for Chaquopy/Android.
+pydantic==2.11.7
