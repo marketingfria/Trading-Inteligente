@@ -13,6 +13,8 @@ from sqlalchemy.orm import sessionmaker
 from app.db.models import (
     PaperCashReservationModel,
     PaperCashReservationMovementModel,
+    PaperCashReservationStateModel,
+    PaperOrderLifecycleModel,
     PaperOrderModel,
     PortfolioModel,
 )
@@ -98,6 +100,26 @@ def test_reservation_movement_migration_backfills_legacy_rows_and_is_reversible(
 
         migrate("head")
         with factory() as session:
+            order_states = {
+                row.order_id: row.status
+                for row in session.scalars(select(PaperOrderLifecycleModel)).all()
+            }
+            reservation_states = {
+                row.reservation_id: (row.status, row.remaining_amount)
+                for row in session.scalars(select(PaperCashReservationStateModel)).all()
+            }
+            assert len(order_states) == 3
+            assert set(order_states.values()) == {"AWAITING_PRICE"}
+            assert reservation_states[reservation_ids["ACTIVE"]] == (
+                "ACTIVE",
+                Decimal("100.00000000"),
+            )
+            for legacy_status in ("RELEASED", "CONSUMED"):
+                assert reservation_states[reservation_ids[legacy_status]] == (
+                    "RESOLVED",
+                    Decimal("0E-8"),
+                )
+
             rows = session.scalars(
                 select(PaperCashReservationMovementModel).order_by(
                     PaperCashReservationMovementModel.reservation_id,
