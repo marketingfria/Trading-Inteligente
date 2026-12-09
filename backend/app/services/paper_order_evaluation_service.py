@@ -79,8 +79,8 @@ class PaperOrderEvaluationService:
                 raise EvaluationOrderNotFoundError
             order_snapshot = (
                 initial_order.id, initial_order.portfolio_id, initial_order.symbol,
-                initial_order.side, initial_order.order_type, initial_order.limit_price,
-                initial_order.status,
+                initial_order.side, initial_order.trade_action, initial_order.order_type,
+                initial_order.limit_price, initial_order.status,
             )
             rule_row = session.scalar(
                 select(PaperTradingRuleModel).where(
@@ -153,7 +153,7 @@ class PaperOrderEvaluationService:
 
             current_order_snapshot = (
                 order.id, order.portfolio_id, order.symbol, order.side,
-                order.order_type, order.limit_price, order.status,
+                order.trade_action, order.order_type, order.limit_price, order.status,
             )
             order_changed = current_order_snapshot != order_snapshot
 
@@ -207,6 +207,15 @@ class PaperOrderEvaluationService:
             elif order_changed:
                 decision = "BLOCKED_RISK_POLICY"
                 reason = "La orden cambió durante la evaluación; se requiere una nueva evaluación."
+            elif order.trade_action is None:
+                decision = "BLOCKED_RISK_POLICY"
+                reason = "TRADE_ACTION_UNRESOLVED: la orden histórica no tiene BUY/SELL explícito."
+            elif order.trade_action != "BUY":
+                decision = "BLOCKED_RISK_POLICY"
+                reason = "TRADE_ACTION_NOT_ENABLED: SELL no está habilitada en esta fase Spot."
+            elif order.side != "LONG":
+                decision = "BLOCKED_RISK_POLICY"
+                reason = "STRATEGY_SIDE_NOT_ENABLED: SHORT no está habilitado para ejecución Spot."
             elif (
                 not feed_enabled or not feed_active or not connected or last_message is None
                 or current - last_message > self._feed_message_max_age
@@ -226,13 +235,9 @@ class PaperOrderEvaluationService:
                     decision = "WAITING_FOR_PRICE"
                     reason = "No hay una cotización vigente y válida para el símbolo."
                 else:
-                    reference_price = quote.ask_price if order.side == "LONG" else quote.bid_price
+                    reference_price = quote.ask_price
                     if order.order_type == "LIMIT":
-                        limit_met = (
-                            reference_price <= order.limit_price
-                            if order.side == "LONG"
-                            else reference_price >= order.limit_price
-                        )
+                        limit_met = reference_price <= order.limit_price
                         if not limit_met:
                             decision = "LIMIT_NOT_MET"
                             reason = "El precio de referencia aún no satisface el límite."
@@ -268,7 +273,7 @@ class PaperOrderEvaluationService:
                 if percent_reference is not None and rule_snapshot is not None
                 else f"PERCENT_PRICE:{percent_error or 'NOT_APPLICABLE'}"
             )
-            raw_key = f"{order.id}|{quote_key}|{percent_key}|{decision}"
+            raw_key = f"{order.id}|{order.trade_action}|{order.side}|{quote_key}|{percent_key}|{decision}"
             idempotency_key = "eval-" + sha256(raw_key.encode("utf-8")).hexdigest()
             prior = session.scalar(
                 select(PaperOrderEvaluationModel).where(
@@ -280,9 +285,7 @@ class PaperOrderEvaluationService:
 
             market_reference_price = None
             if quote is not None:
-                market_reference_price = (
-                    quote.ask_price if order.side == "LONG" else quote.bid_price
-                )
+                market_reference_price = quote.ask_price if order.trade_action == "BUY" else None
 
             evaluation_id = str(uuid4())
             payload = {
@@ -290,6 +293,7 @@ class PaperOrderEvaluationService:
                 "order_id": order.id,
                 "symbol": order.symbol,
                 "side": order.side,
+                "trade_action": order.trade_action,
                 "order_type": order.order_type,
                 "decision": decision,
                 "reason": reason,
