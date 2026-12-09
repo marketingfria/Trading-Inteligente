@@ -410,6 +410,15 @@ Al retomar el proyecto:
 - El backfill crea RESERVED para cada cabecera antigua; las ya RELEASED/CONSUMED reciben LEGACY_CLOSED por el importe completo. No se deduce que hubo fill, liquidación, asiento de ledger ni inventario.
 - Se añadió `backend/tests/test_paper_reservation_movement_migration.py` para backfill ACTIVE/RELEASED/CONSUMED, inmutabilidad y reversibilidad. Se corrigió el helper para ejecutar downgrade explícito.
 - Commits: modelo `db82a181477112807c5cf5596e1b1b610e826d09`; migración `3fe276b918ec5ee50e5dbc9bdac7e3d23be6b4cf`; prueba `189e2a75cae99438ce99227edd7f6321b99e46f0`; corrección `fe16af10fdeea10e03688ab3dad78584708c892c`.
-- CI para SHA final `fe16af10...` (run 48295210029) sigue en curso al registrar esta entrada. Verificar resultado exacto antes de cerrar.
+- CI para SHA final `fe16af10fdeea10e03688ab3dad78584708c892c`: **completed/success**, run [48295210029](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48295210029). Pasaron instalación backend/engine, migración SQLite, validación de migración PostgreSQL, configuración Docker Compose, construcción de imagen, smoke tests de runtime Docker Compose, pruebas PostgreSQL y validación del paquete completo de backup.
 - Los servicios actuales siguen sin escribir movimientos nuevos. No se modificaron estados de órdenes, ledger, inventario, API, matching ni Android. No se habilitó ejecución ni se conectó Binance.
 - Rama `feature/platform-neutral-domain-contracts`; PR #3 sigue abierto, draft y sin fusionar.
+
+
+## 29. Validación final de movimientos de reserva — 2026-12-09
+
+- El CI exacto del commit `fe16af10fdeea10e03688ab3dad78584708c892c` terminó `completed/success` (run [48295210029](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48295210029)). Todos los pasos del job `tests` finalizaron correctamente: instalación, migración de base de datos, validación PostgreSQL, Docker Compose, construcción de imagen, smoke tests, suite PostgreSQL y backup bundle.
+- También quedó en `completed/success` el CI del commit documental `db66d3ed260920fcb27870ac666fdbfa63289617` (run [48295349285](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48295349285)).
+- PR #3 permanece `open`, `draft=true`, `merged=false`; rama `feature/platform-neutral-domain-contracts`, HEAD `db66d3ed260920fcb27870ac666fdbfa63289617`. No se fusionó ni desplegó la migración en una base activa.
+- La migración 0022 y su prueba están validadas por CI, pero los movimientos solo contienen backfill histórico. Los servicios no emiten aún CONSUMED/RELEASED nuevos y no existe todavía fill applier transaccional.
+- Próximo bloque: diseñar y probar la ampliación compatible de estados de orden y cancelación parcial; después coordinar fill, movimiento de reserva, ledger e inventario en una única transacción. Mantener política de riesgo y ejecución cerradas.
