@@ -6,8 +6,8 @@
 
 **Última actualización:** 2026-12-09  
 **Rama de trabajo documentada:** `feature/platform-neutral-domain-contracts`  
-**Último commit de código revisado:** `08fd396cb9e3972d6d17b103038e1e905fa92685`  
-**Último commit de documentación:** `1f25a8c7bd78809cc38498b13f8f731b923f819f`  
+**Último commit de código revisado:** `2cbc2ccef43048b14e879dd09fcbe5ddee552f19`  
+**Último commit de documentación revisado:** `8be3e8d2cba38e2be41ad81cf4445de35f8f1c6e`  
 **PR asociado:** [#3 — Extract platform-neutral trading domain contracts](https://github.com/marketingfria/Trading-Inteligente/pull/3) (abierto, draft; no fusionado).
 
 ## 1. Objetivo y límites de seguridad
@@ -37,7 +37,7 @@ Trading Inteligente es un sistema de trading algorítmico para criptomonedas, in
 
 ### CI de la revisión actual
 
-La compilación previa del commit `1949a0860acad26db87fc51215ad81599c65d98d` terminó correctamente, pero las correcciones de la auditoría generaron una build nueva. Para el último commit de código `08fd396cb9e3972d6d17b103038e1e905fa92685`, los runs pendientes son [Android 48217271757](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271757) y [Python 48217271823](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271823). No reutilizar el APK anterior como si incluyera estas correcciones.
+La compilación previa del commit `1949a0860acad26db87fc51215ad81599c65d98d` terminó correctamente, pero las correcciones de la auditoría generaron una build nueva. Para el commit `08fd396cb9e3972d6d17b103038e1e905fa92685`, CI Android [48217271757](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271757) y Python [48217271823](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271823) terminaron `success`. El último cambio de código (`2cbc2ccef43048b14e879dd09fcbe5ddee552f19`) añade verificación de clave asociada al recibo anti-replay y un test host de dos procesos; sus runs Android [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905) y Python [48217747949](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747949) están pendientes. No reutilizar el APK anterior como si incluyera este último cambio.
 
 La auditoría completa está en [AUDITORIA_CONTINUIDAD_2026-12-09.md](AUDITORIA_CONTINUIDAD_2026-12-09.md).
 
