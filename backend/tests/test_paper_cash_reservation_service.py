@@ -128,6 +128,10 @@ def reservation_context(tmp_path):
             )
             session.add(order)
             session.flush()
+            session.add(PaperOrderLifecycleModel(
+                id=str(uuid4()), order_id=order.id,
+                status="AWAITING_PRICE", version=1, updated_at=now,
+            ))
             order_id = order.id
 
         policy_service = PaperCostPolicyApprovalService(runtime.session_factory)
@@ -191,6 +195,11 @@ def _add_order(
                 created_at=datetime.now(timezone.utc),
             )
         )
+        session.flush()
+        session.add(PaperOrderLifecycleModel(
+            id=str(uuid4()), order_id=order_id,
+            status=status, version=1, updated_at=datetime.now(timezone.utc),
+        ))
     return order_id
 
 
@@ -221,6 +230,22 @@ def test_reserve_uses_approved_policy_and_persists_exact_cost_snapshot(reservati
     assert reservation.min_quantity == Decimal("0.00100000")
     assert reservation.max_quantity == Decimal("100.00000000")
     assert reservation.min_notional == Decimal("5.00000000")
+
+    with reservation_context.session_factory() as session:
+        movement = session.scalar(select(PaperCashReservationMovementModel).where(
+            PaperCashReservationMovementModel.reservation_id == str(reservation.id)
+        ))
+        state = session.scalar(select(PaperCashReservationStateModel).where(
+            PaperCashReservationStateModel.reservation_id == str(reservation.id)
+        ))
+        assert movement is not None
+        assert movement.movement_type == "RESERVED"
+        assert movement.movement_sequence == 1
+        assert movement.amount == reservation.amount
+        assert state is not None
+        assert state.status == "ACTIVE"
+        assert state.remaining_amount == reservation.amount
+        assert state.version == 1
 
     portfolio = PortfolioService(reservation_context.session_factory).get()
     assert portfolio.ledger_balance == Decimal("1000.00000000")
@@ -842,6 +867,23 @@ def test_cancel_releases_percent_price_reservation_without_changing_evidence(res
         assert saved.resolved_at is not None
         assert saved.percent_price_evidence == original_evidence
         assert saved.percent_price_evidence["accepted"] is True
+        state = session.scalar(select(PaperCashReservationStateModel).where(
+            PaperCashReservationStateModel.reservation_id == str(reservation.id)
+        ))
+        movements = session.scalars(select(PaperCashReservationMovementModel).where(
+            PaperCashReservationMovementModel.reservation_id == str(reservation.id)
+        ).order_by(PaperCashReservationMovementModel.movement_sequence)).all()
+        assert state.status == "RESOLVED"
+        assert state.remaining_amount == Decimal("0")
+        assert state.version == 2
+        assert [movement.movement_type for movement in movements] == ["RESERVED", "RELEASED"]
+        assert [movement.amount for movement in movements] == [
+            reservation.amount, reservation.amount
+        ]
+        execution_event = session.scalar(select(PaperExecutionEventModel).where(
+            PaperExecutionEventModel.order_id == str(order_id)
+        ))
+        assert execution_event.event_type == "CANCELLED"
 
     assert PortfolioService(reservation_context.session_factory).get().reserved_cash == Decimal("0")
 
