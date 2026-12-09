@@ -115,9 +115,13 @@ Para el commit `08fd396cb9e3972d6d17b103038e1e905fa92685`, CI terminó correctam
 - Android run: [48217271757](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271757) — `success`.
 - Python run: [48217271823](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271823) — `success`.
 
-Después se añadió la comprobación de que el recibo anti-replay persistido conserva su clave pública confiable y un test host de dos procesos. Para el commit `2cbc2ccef43048b14e879dd09fcbe5ddee552f19`, los runs nuevos son Android [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905) y Python [48217747949](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747949); ambos seguían `in_progress` al actualizar esta auditoría. No marcar el último cambio como validado hasta que terminen.
+Después se añadió la comprobación de que el recibo anti-replay persistido conserva su clave pública confiable y un test host de dos procesos. Para el commit `2cbc2ccef43048b14e879dd09fcbe5ddee552f19`, ambos CI terminaron correctamente:
+- Android run: [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905) — `success`.
+- Python run: [48217747949](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747949) — `success`.
 
-Un run intermedio [48217260980](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217260980) falló al resolver el plugin de Chaquopy desde los repositorios Gradle, antes de compilar el código. Un run posterior para el commit `08fd396...` sí terminó correctamente. Si el fallo se repite en el último run, revisar primero disponibilidad/resolución del plugin antes de modificar código.
+El run Android publicó el artefacto ID `16242794523` (ZIP de 26,344,303 bytes; SHA-256 `81f6bd50d1f63a52319ea80d0701c8d2b629f29ec74c43fccb577fed013ebe10`). El APK extraído pesa 39,958,117 bytes y su SHA-256 es `7a5647e1c035ddc0d71b3ff250cc1fd6f357ce250be779f7f33e16222a996ca8`. La inspección del APK confirmó `classes.dex`, CPython 3.11 y bibliotecas nativas para `arm64-v8a` y `armeabi-v7a`. El build.gradle de la rama configura el paquete paralelo `.test3` y la versión `0.1.2-diagnostic`. La instalación y prueba en el teléfono todavía no están verificadas.
+
+Un run intermedio [48217260980](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217260980) falló al resolver el plugin de Chaquopy desde los repositorios Gradle, antes de compilar el código. Los runs posteriores terminaron correctamente; ese fallo intermedio no fue una regresión del código.
 
 ## 9. Próximo paso recomendado
 
