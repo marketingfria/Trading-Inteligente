@@ -14,11 +14,11 @@ android {
         applicationId = "com.marketingfria.tradinginteligente"
         minSdk = 24
         targetSdk = 35
-        // Previous .test2 APK used versionCode 2; increment to allow an update.
-        versionCode = 3
+        versionCode = 1
         versionName = "0.1.2"
-        // Keep this diagnostic build separate from any installed stable app.
-        applicationIdSuffix = ".test2"
+        // Use a fresh diagnostic package ID so the old .test2 installation
+        // and its private data remain untouched despite its prior signing key.
+        applicationIdSuffix = ".test3"
         versionNameSuffix = "-diagnostic"
 
         // Python 3.11 supports both ARM ABIs. Include both so the APK can
