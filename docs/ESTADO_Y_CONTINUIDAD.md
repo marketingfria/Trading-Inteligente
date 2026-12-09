@@ -236,3 +236,17 @@ Al retomar el proyecto:
 - CI de esta migración: [48223941375](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48223941375) en curso al registrar.
 - No se alteró la lógica transaccional, los signos contables, reservas, locks, conciliación ni idempotencia. No se conectó Binance ni se habilitó ejecución real.
 - Siguiente paso: esperar CI; si pasa, revisar contratos de cancelación PAPER y su auditoría, sin mezclarlo con fills ni liquidaciones.
+
+
+## 15. Historial de continuidad — cancelación PAPER usa contrato portable
+
+- Fecha: 2026-12-09.
+- Rama: `feature/platform-neutral-domain-contracts`.
+- Commits de código: `262be2bdbaad570d28b848adff829a922cf20e89` (contrato), `9aced4822cfaeb4c2fcfa929bb1f06667c608b56` (adaptador), `19a6650c26ef24fc41826e31c771afad38f3b0d8` (servicio), `edf221ff3fe8bcdd3438c84d054e9f66b77d1790` (prueba de adaptador), `ab47827d01fc3242856eac2819ccb1e06f8f5fd6` (pruebas de servicio), `d4dc92042791b08e226a3f2a9a7baca03d914098` (corrección de import duplicado).
+- Archivos modificados: `engine/trading_engine/domain_contracts.py`, `backend/app/adapters/domain_contracts.py`, `backend/app/services/paper_order_service.py`, `backend/tests/test_domain_contract_adapters.py`, `backend/tests/test_paper_order_service.py`.
+- Cambio: se creó el contrato inmutable `CancelPaperOrder`; el adaptador convierte el DTO Pydantic validado; `PaperOrderService.cancel()` recibe ahora el contrato portable. La respuesta continúa siendo `PaperOrderResponse`.
+- Compatibilidad y seguridad: se conserva la validación de longitud de la clave (8–128), los bloqueos transaccionales, la idempotencia, el estado pendiente requerido, la liberación de reservas activas y el evento de auditoría de cancelación. No se creó endpoint HTTP de cancelación.
+- Pruebas nuevas: adaptador conserva la clave y no modifica la solicitud original; cancelar dos veces con la misma clave produce un solo evento; reutilizar la clave para otra orden se rechaza.
+- CI Python del commit exacto `d4dc92042791b08e226a3f2a9a7baca03d914098`: [run 48224639991](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48224639991), completado con `success`.
+- No se reservaron fondos, no se generaron fills, no se alteraron posiciones y no se habilitó ejecución PAPER ni real.
+- Siguiente paso: auditar el próximo servicio de ejecución/mercado y sus contratos de entrada, pero no migrar fills/liquidaciones sin revisar primero sus invariantes y pruebas transaccionales.
