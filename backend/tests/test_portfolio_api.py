@@ -585,3 +585,41 @@ def test_deposit_rolls_back_if_failure_occurs_after_ledger_entry_insert():
     portfolio = PortfolioService(SessionLocal).get()
     assert portfolio.ledger_balance == Decimal("1000.00000000")
     assert portfolio.available_balance == Decimal("1000.00000000")
+
+
+def test_withdrawal_rolls_back_if_failure_occurs_after_ledger_entry_insert():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    flush_count = 0
+
+    def fail_after_first_flush(_session, _flush_context):
+        nonlocal flush_count
+        flush_count += 1
+        if flush_count == 1:
+            raise RuntimeError("injected failure after withdrawal ledger insert")
+
+    # The withdrawal is inserted and flushed inside _record_movement's transaction.
+    # An exception at this point must leave the initial deposit and balance untouched.
+    event.listen(Session, "after_flush", fail_after_first_flush)
+    try:
+        with pytest.raises(RuntimeError, match="injected failure"):
+            PortfolioService(SessionLocal).withdraw(
+                LedgerMovement(
+                    amount=Decimal("125"),
+                    idempotency_key="withdrawal-rollback-injected-0001",
+                    description="Retiro con fallo inyectado",
+                )
+            )
+    finally:
+        event.remove(Session, "after_flush", fail_after_first_flush)
+
+    with SessionLocal() as session:
+        entries = session.scalars(
+            select(LedgerEntryModel).order_by(LedgerEntryModel.created_at)
+        ).all()
+        assert len(entries) == 1
+        assert entries[0].entry_type == "INITIAL_DEPOSIT"
+        assert entries[0].amount == Decimal("1000")
+
+    portfolio = PortfolioService(SessionLocal).get()
+    assert portfolio.ledger_balance == Decimal("1000.00000000")
+    assert portfolio.available_balance == Decimal("1000.00000000")
