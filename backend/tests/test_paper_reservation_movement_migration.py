@@ -40,9 +40,10 @@ def test_reservation_movement_migration_backfills_legacy_rows_and_is_reversible(
         config.set_main_option("sqlalchemy.url", database_url)
         with engine.begin() as connection:
             config.attributes["connection"] = connection
-            command.upgrade(config, revision) if revision == "0021_paper_execution_records" else command.downgrade(
-                config, revision
-            )
+            if revision in {"0021_paper_execution_records", "head"}:
+                command.upgrade(config, revision)
+            else:
+                command.downgrade(config, revision)
 
     try:
         migrate("0021_paper_execution_records")
