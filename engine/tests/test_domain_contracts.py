@@ -14,6 +14,7 @@ def test_paper_limit_long_contract_accepts_valid_intent():
     request = CreatePaperOrder(
         symbol="BTCUSDT",
         side="LONG",
+        trade_action="BUY",
         order_type="LIMIT",
         quantity=Decimal("0.001"),
         stop_price=Decimal("60000"),
@@ -37,6 +38,7 @@ def test_paper_order_contract_rejects_invalid_values(changes):
     values = {
         "symbol": "BTCUSDT",
         "side": "LONG",
+        "trade_action": "BUY",
         "order_type": "LIMIT",
         "quantity": Decimal("0.001"),
         "stop_price": Decimal("60000"),
