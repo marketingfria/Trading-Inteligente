@@ -305,6 +305,8 @@ def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
                 tick_size=rule.tick_size, step_size=rule.step_size,
                 min_quantity=rule.min_quantity, max_quantity=rule.max_quantity,
                 min_notional=rule.min_notional,
+                min_price=rule.min_price,
+                max_price=rule.max_price,
                 amount=amount,
                 currency=currency,
                 status="ACTIVE",
