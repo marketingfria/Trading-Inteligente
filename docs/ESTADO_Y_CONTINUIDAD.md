@@ -135,7 +135,7 @@ No repetir estas pruebas sin una razón técnica concreta. En `.test3`, el usuar
 3. Conservar `.test2` y sus datos; no es necesario desinstalarla.
 4. Primera migración implementada y validada: `PortfolioService.create()` recibe `CreateVirtualPortfolio`; FastAPI conserva `CreatePortfolioRequest` y aplica `virtual_portfolio_to_domain()`. CI Python [48222305889](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48222305889) pasó. Se mantienen transacción, asiento inicial, respuesta HTTP y rechazo de duplicados.
 5. Segunda migración implementada: `RiskAssessmentService.assess()` y `calculate_position_size()` reciben `RiskCheck`; FastAPI conserva `RiskCheckRequest` y aplica `risk_check_to_domain()`. La auditoría serializa explícitamente los seis campos del contrato más equity y exposición. Se añadió una prueba del adaptador que verifica valores exactos y no mutación de la solicitud. CI del commit `0d01fbcc06280ef599bdba1ed81fa804052c0912` está en curso [48222800826](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48222800826).
-6. Próximo candidato, todavía no iniciado: revisar `PaperOrderService.create()` y sus contratos existentes. No migrar hasta que CI de riesgo pase. Preservar idempotencia, validación de cartera, estado de orden, eventos y la regla de que crear una orden PAPER no equivale a aprobación de riesgo ni a un fill.
+6. Tercera migración implementada: `PaperOrderService.create()` recibe `CreatePaperOrder` portable. La cancelación mantiene `CancelPaperOrderRequest` y no se modificó. El snapshot JSON de idempotencia conserva las mismas claves y representación decimal para que los eventos existentes sigan comparando correctamente. Se añadió `backend/tests/test_paper_order_service.py` con pruebas de creación pendiente sin aprobación/reserva, repetición idempotente y conflicto de clave con payload diferente. CI Python [48223411818](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48223411818) está en curso. No se conectó ningún endpoint nuevo ni se habilitó ejecución.
 6. No integrar todavía un ciclo PAPER automático. Primero deben estar integrados y probados los servicios de cartera, riesgo, datos de mercado, reservas, ejecución, fills, posiciones y conciliación.
 
 ## 8. Auditoría de continuidad
@@ -209,3 +209,17 @@ Al retomar el proyecto:
 - CI: [48222800826](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48222800826) en curso al registrar.
 - No se alteraron límites, cálculos, posiciones, órdenes, aprobaciones ni ejecución.
 - Siguiente paso: esperar CI; después evaluar el servicio de órdenes PAPER.
+
+
+## 13. Historial de continuidad — creación de orden PAPER usa contrato portable
+
+- Fecha: 2026-12-09.
+- Rama: `feature/platform-neutral-domain-contracts`.
+- Commit: `a6f71ca3fe0e5e11822e5e41cd8c9a2066221070`.
+- Archivo de servicio: `backend/app/services/paper_order_service.py`; nueva suite: `backend/tests/test_paper_order_service.py`.
+- Cambio: `PaperOrderService.create()` recibe `CreatePaperOrder`, sin importar `CreatePaperOrderRequest` ni usar `model_dump()` del DTO HTTP. La respuesta `PaperOrderResponse` sigue siendo Pydantic para la capa backend; cancelación sin cambios.
+- Compatibilidad: se conserva el snapshot de idempotencia con claves y decimales como cadenas, compatible con los eventos `CREATED` ya persistidos. No se cambió la transacción, bloqueo de cartera, estado `AWAITING_PRICE`, evento de auditoría ni manejo de colisiones.
+- Pruebas nuevas: creación no evaluada ni reservada, repetición de la misma clave devuelve la orden existente y reutilización de clave con datos diferentes falla.
+- CI Python: [48223411818](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48223411818), en curso al registrar.
+- No se migró cancelación, no se creó una ruta HTTP, no se reservaron fondos, no se generaron fills y no se ejecutó una orden.
+- Próximo paso: esperar CI; después revisar depósitos/retiros del libro mayor y decidir si sus comandos deben pasar a contratos portables, preservando invariantes contables e idempotencia.
