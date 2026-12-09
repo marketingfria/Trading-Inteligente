@@ -449,7 +449,7 @@ Para nuevos movimientos:
 La política de riesgo continúa sin aprobación. Esta especificación no autoriza reservas nuevas, fills, matching ni ejecución.
 
 
-## 17. Primera migración de movimientos de reserva implementada — validación pendiente
+## 17. Primera migración de movimientos de reserva implementada — CI superado
 
 Se añadió el modelo `PaperCashReservationMovementModel` y la migración `0022_paper_reservation_movements`:
 
@@ -470,4 +470,4 @@ Commits de esta etapa:
 - Prueba: `189e2a75cae99438ce99227edd7f6321b99e46f0`.
 - Corrección de upgrade/downgrade de prueba: `fe16af10fdeea10e03688ab3dad78584708c892c`.
 
-CI del SHA final `fe16af10...` está en curso; no declarar la migración aprobada hasta comprobar todos los pasos Python y PostgreSQL. No fusionar PR ni desplegar la migración en una base activa antes de esa validación.
+CI del SHA final `fe16af10fdeea10e03688ab3dad78584708c892c` quedó `completed/success` (run [48295210029](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48295210029)). Pasaron validación de migración SQLite y PostgreSQL, build de imagen, runtime smoke tests, pruebas PostgreSQL y backup bundle. Esto valida el cambio automatizado; no significa que la migración se haya desplegado en una base activa. PR #3 sigue draft y sin fusionar.
