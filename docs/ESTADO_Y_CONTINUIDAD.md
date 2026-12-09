@@ -747,3 +747,18 @@ Al retomar el proyecto:
 - Decisión: no añadir ahora cambios de locking específicos de SQLite ni introducir infraestructura de rollback sin un fallo reproducible. Antes del fill applier, añadir pruebas de fallo inducido que verifiquen atomicidad de orden, reserva, cancelación y ledger en SQLite y PostgreSQL; conservar pruebas de concurrencia reales PostgreSQL.
 - Seguridad: PAPER sigue sin ejecución; riesgo `NOT_APPROVED`; sin fill applier, matching, SELL/SHORT/MARKET ejecutables, Binance privado, claves ni dinero real.
 - Siguiente paso: auditar la atomicidad de las operaciones de ledger y posición y la integridad de las transacciones de migración/constraints; después consolidar un contrato de rollback para el futuro fill applier. No implementar ejecución ni modificar la base del PR.
+
+
+
+## 53. Auditoría de atomicidad del ledger, evaluación de riesgo y posiciones internas — 2026-12-09
+
+- HEAD al iniciar este bloque: `5ea817812995fd02712d2c9425409dd91f91f0ac`; rama `feature/platform-neutral-domain-contracts`.
+- `PortfolioService.create()` inserta cartera y asiento `INITIAL_DEPOSIT` en la misma transacción. `deposit()`/`withdraw()` validan idempotencia, integridad del ledger, reservas activas y efectivo disponible bajo bloqueo de cartera; el asiento firmado se inserta en la misma transacción.
+- `RiskAssessmentService.assess()` obtiene bloqueo de cartera, lee ledger y posiciones OPEN, calcula el resultado informativo e inserta `RiskAssessmentModel` dentro de una transacción. La decisión persistida continúa siendo `INFORMATIONAL_ONLY`; el endpoint no aprueba órdenes.
+- `PaperPositionService.open_position()` bloquea cartera, comprueba clave idempotente y capacidad informativa, y escribe posición + auditoría OPEN en la misma transacción. `close_position()` bloquea cartera y posición y actualiza estado + auditoría CLOSE en la misma transacción. Las pruebas existentes cubren repetición idempotente, payload conflictivo, cierre repetido, rechazo de SHORT y aperturas concurrentes.
+- Las pruebas de ledger cubren depósito/retiro, saldo negativo, repetición idempotente, clave conflictiva, reservas que no se pueden retirar, ledger corrupto y concurrencia PostgreSQL. Las restricciones de FK impiden borrar una posición con historial de auditoría.
+- No se encontró una ruta parcial activa ni una inconsistencia reproducible que justifique cambiar estos servicios. La carencia de pruebas de fallo inducido a mitad de transacción identificada en la sección 52 también aplica aquí; se conserva como requisito de cobertura antes de integrar operaciones compuestas futuras.
+- Límite de alcance: las posiciones internas no son fills ni inventario liquidado, no tienen endpoint de ejecución y no se conectan a órdenes PAPER. El cálculo de riesgo sigue usando ledger cash y nominal de posiciones internas como métricas parciales; no equivale a equity total ni a política de riesgo aprobada.
+- Resultado: auditoría sin cambios de código operativo. No se modificó Android/Kotlin/APK, reglas ni PR. No se conectó el evaluador al runtime ni se habilitó ejecución.
+- Seguridad: PAPER sin ejecución; riesgo `NOT_APPROVED`; sin fill applier, matching, SELL/SHORT/MARKET ejecutables, Binance privado, claves ni dinero real.
+- Siguiente paso: auditar la cadena de migraciones y restricciones SQLite/PostgreSQL que protegen estos límites, especialmente diferencias de triggers, FKs, índices parciales y comportamiento de rollback. No implementar el fill applier ni alterar la base del PR.
