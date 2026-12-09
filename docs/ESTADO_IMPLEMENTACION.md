@@ -1,6 +1,6 @@
 # Estado de implementación — Trading Inteligente
 
-**Actualizado:** 7 de diciembre de 2026  
+**Snapshot histórico:** 7 de diciembre de 2026. Para el estado posterior de Android, runtime compartido y contratos portables, consultar `docs/ESTADO_Y_CONTINUIDAD.md` y `docs/AUDITORIA_CONTINUIDAD_2026-12-09.md`.  
 **Rama:** feature/market-data-health-monitoring (PR #1; pendiente de integración en main)  
 **Plataforma objetivo inicial:** Android + backend Python  
 **Modo permitido en esta fase:** PAPER (simulación), sin dinero real.
@@ -23,7 +23,7 @@ El repositorio contiene una API FastAPI, persistencia SQLAlchemy/Alembic validad
 | Datos de mercado | Adaptador integrado, activación opt-in | Binance Spot público; desactivado por defecto. Sin conexión real verificada ni integración con órdenes. |
 | Registro de posiciones paper | Servicio interno inicial | Apertura/cierre transaccional, idempotencia y auditoría; sin endpoints públicos, sin órdenes ni integración con el motor. |
 | Órdenes paper | Intenciones internas iniciales | Registra MARKET/LIMIT como `AWAITING_PRICE` y permite cancelación local; no evalúa riesgo, no reserva exposición ni ejecuta/fill. |
-| Android | Pendiente | No se ha creado el proyecto móvil. |
+| Android | Prototipo de diagnóstico | Kotlin + Chaquopy y APK de diagnóstico existen en rama de trabajo; no hay Foreground Service ni ciclo PAPER integrado. Ver bitácora actualizada. |
 
 | Proveedores de referencia PERCENT_PRICE | Implementados de forma aislada | Referencia Binance, promedio exacto, última operación y VWAP exacto; todavía sin integración en evaluación ni aprobación. |
 | Selector de referencia PERCENT_PRICE | Implementado; CI #332 success | Aplica precedencia de referencia primaria, promedio exacto, VWAP exacto por ventana y última operación cuando avgPriceMins=0. Fail-closed ante fuentes inválidas. |
