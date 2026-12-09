@@ -8,6 +8,9 @@ from sqlalchemy.orm import Session, selectinload, sessionmaker
 from app.db.models import (
     LedgerEntryModel,
     PaperCashReservationModel,
+    PaperCashReservationMovementModel,
+    PaperCashReservationStateModel,
+    PaperOrderLifecycleModel,
     PaperCostPolicyModel,
     PaperOrderEventModel,
     PaperOrderEvaluationModel,
@@ -264,7 +267,70 @@ class PortfolioService:
                     "Existe una reserva activa incompatible con la cartera o su orden; "
                     "se bloquea el cálculo de efectivo disponible."
                 )
-            reserved_cash += reservation.amount
+            lifecycle = session.scalar(
+                select(PaperOrderLifecycleModel).where(
+                    PaperOrderLifecycleModel.order_id == order.id
+                )
+            )
+            reservation_state = session.scalar(
+                select(PaperCashReservationStateModel).where(
+                    PaperCashReservationStateModel.reservation_id == reservation.id
+                )
+            )
+            movements = session.scalars(
+                select(PaperCashReservationMovementModel)
+                .where(PaperCashReservationMovementModel.reservation_id == reservation.id)
+                .order_by(PaperCashReservationMovementModel.movement_sequence)
+            ).all()
+            if (
+                lifecycle is None
+                or lifecycle.status != "AWAITING_PRICE"
+                or reservation_state is None
+                or reservation_state.status != "ACTIVE"
+                or not movements
+                or movements[0].movement_type != "RESERVED"
+                or movements[0].movement_sequence != 1
+                or movements[0].amount != reservation.amount
+                or movements[0].currency != reservation.currency
+            ):
+                raise PortfolioReservationInvariantError(
+                    "La proyección o el movimiento inicial de una reserva activa no concuerda."
+                )
+            if any(
+                movement.movement_sequence != index
+                or movement.currency != reservation.currency
+                or movement.amount <= 0
+                for index, movement in enumerate(movements, start=1)
+            ):
+                raise PortfolioReservationInvariantError(
+                    "La secuencia o moneda de movimientos de reserva es inválida."
+                )
+            consumed = sum(
+                (movement.amount for movement in movements if movement.movement_type == "CONSUMED"),
+                Decimal("0"),
+            )
+            released = sum(
+                (movement.amount for movement in movements if movement.movement_type == "RELEASED"),
+                Decimal("0"),
+            )
+            if any(
+                movement.movement_type not in {"RESERVED", "CONSUMED", "RELEASED"}
+                for movement in movements
+            ):
+                raise PortfolioReservationInvariantError(
+                    "Una reserva activa contiene un movimiento de cierre legacy inesperado."
+                )
+            expected_remaining = reservation.amount - consumed - released
+            if (
+                expected_remaining <= 0
+                or reservation_state.remaining_amount != expected_remaining
+                or reservation_state.status != "ACTIVE"
+                or consumed + released >= reservation.amount
+            ):
+                raise PortfolioReservationInvariantError(
+                    "El remanente proyectado no concuerda con los movimientos append-only."
+                )
+            reserved_cash += expected_remaining
         return reserved_cash
 
     def _response_from_session(
