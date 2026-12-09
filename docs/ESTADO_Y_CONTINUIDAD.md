@@ -6,7 +6,7 @@
 
 **Última actualización:** 2026-12-09  
 **Rama de trabajo documentada:** `feature/platform-neutral-domain-contracts`  
-**Commit de referencia:** `1949a0860acad26db87fc51215ad81599c65d98d`  
+**Commit de código descrito (antes de añadir esta bitácora):** `1949a0860acad26db87fc51215ad81599c65d98d`  
 **PR asociado:** [#3 — Extract platform-neutral trading domain contracts](https://github.com/marketingfria/Trading-Inteligente/pull/3) (abierto, draft; no fusionado).
 
 ## 1. Objetivo y límites de seguridad
