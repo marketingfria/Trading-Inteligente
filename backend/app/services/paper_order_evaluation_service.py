@@ -71,10 +71,6 @@ class PaperOrderEvaluationService:
         current = self._utc(now or datetime.now(timezone.utc))
         if not isinstance(last_message_at_by_symbol, dict):
             raise ValueError("Se requiere la frescura del feed por símbolo.")
-        symbol_message_at = last_message_at_by_symbol.get(initial_order.symbol)
-        last_message = (
-            self._utc(symbol_message_at) if symbol_message_at is not None else None
-        )
 
         # Phase 1: take detached snapshots. Never perform network I/O while holding
         # a transaction or row lock.
@@ -98,7 +94,11 @@ class PaperOrderEvaluationService:
                 PaperTradingRuleApprovalService._snapshot(rule_row)
                 if rule_row is not None else None
             )
+            symbol_message_at = last_message_at_by_symbol.get(initial_order.symbol)
 
+        last_message = (
+            self._utc(symbol_message_at) if symbol_message_at is not None else None
+        )
         percent_reference = None
         percent_result = None
         percent_error = None
