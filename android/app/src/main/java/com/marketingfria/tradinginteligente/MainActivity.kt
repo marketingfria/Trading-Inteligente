@@ -53,19 +53,19 @@ class MainActivity : Activity() {
 
                 buildString {
                     append(if (ok) "PRUEBA SUPERADA" else "PRUEBA FALLIDA")
-                    append("\\n")
+                    append("\n")
                     append("Python: ").append(result.optString("python"))
-                    append("\\n")
+                    append("\n")
                     append("Contratos dominio: ").append(result.optString("domain_contracts"))
-                    append("\\n")
+                    append("\n")
                     append("SQLAlchemy SQLite: ").append(result.optString("sqlalchemy_sqlite"))
-                    append("\\n")
+                    append("\n")
                     append("Ed25519: ").append(result.optString("ed25519"))
-                    append("\\n")
+                    append("\n")
                     append("Claves SQLite: ").append(result.optString("trusted_keys"))
-                    append("\\n")
+                    append("\n")
                     append("Anti-repetición: ").append(result.optString("replay_protection"))
-                    append("\\n")
+                    append("\n")
                     append("Persistencia tras reinicio: ").append(
                         when (result.optString("persistence")) {
                             "PASS" -> "PASS"
@@ -73,7 +73,7 @@ class MainActivity : Activity() {
                             else -> result.optString("persistence")
                         }
                     )
-                    append("\\n\\n")
+                    append("\n\n")
                     append(result.optString("message"))
                 }
             } catch (error: Exception) {
