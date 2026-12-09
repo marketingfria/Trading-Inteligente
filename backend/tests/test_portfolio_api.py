@@ -12,7 +12,7 @@ from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.main import app
 from app.db.models import LedgerEntryModel, PaperCashReservationModel, PaperCostPolicyModel, PaperOrderModel, PaperTradingRuleModel, PortfolioModel
-from app.schemas.portfolio import LedgerMovementRequest
+from trading_engine.domain_contracts import LedgerMovement
 from app.services.portfolio_service import (
     InsufficientBalanceError,
     PortfolioLedgerInvariantError,
@@ -181,7 +181,7 @@ def test_concurrent_withdrawals_cannot_overdraw_postgresql():
     def withdraw(key: str):
         barrier.wait(timeout=10)
         return PortfolioService(SessionLocal).withdraw(
-            LedgerMovementRequest(
+            LedgerMovement(
                 amount=Decimal("1000"),
                 idempotency_key=key,
                 description="Retiro concurrente de prueba",
@@ -213,7 +213,7 @@ def test_concurrent_withdrawals_cannot_overdraw_postgresql():
 def test_concurrent_duplicate_deposits_are_recorded_once_postgresql():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
     barrier = Barrier(2)
-    request = LedgerMovementRequest(
+    request = LedgerMovement(
         amount=Decimal("125"),
         idempotency_key="concurrent-deposit-same-key",
         description="Depósito concurrente idempotente",
@@ -343,7 +343,7 @@ def test_concurrent_withdrawals_cannot_consume_active_reservations_postgresql():
     def withdraw(key: str):
         barrier.wait(timeout=10)
         return PortfolioService(SessionLocal).withdraw(
-            LedgerMovementRequest(
+            LedgerMovement(
                 amount=Decimal("300"),
                 idempotency_key=key,
                 description="Retiro concurrente con efectivo reservado",
@@ -427,7 +427,7 @@ def test_cash_movements_fail_closed_when_ledger_initial_snapshot_is_corrupt(
         portfolio = session.query(PortfolioModel).one()
         portfolio.initial_balance = Decimal("1200")
 
-    request = LedgerMovementRequest(
+    request = LedgerMovement(
         amount=Decimal("10"),
         idempotency_key=f"corrupt-ledger-{movement_type}-0001",
         description="Must not change an inconsistent ledger",
