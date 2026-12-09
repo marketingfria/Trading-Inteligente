@@ -5,7 +5,16 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.models import (\n    PaperCashReservationModel, PaperCashReservationMovementModel,\n    PaperCashReservationStateModel, PaperExecutionEventModel, PaperOrderEventModel,\n    PaperOrderLifecycleModel, PaperOrderModel, PortfolioModel,\n)
+from app.db.models import (
+    PaperCashReservationModel,
+    PaperCashReservationMovementModel,
+    PaperCashReservationStateModel,
+    PaperExecutionEventModel,
+    PaperOrderEventModel,
+    PaperOrderLifecycleModel,
+    PaperOrderModel,
+    PortfolioModel,
+)
 from app.schemas.orders import PaperOrderResponse
 from trading_engine.domain_contracts import CancelPaperOrder, CreatePaperOrder
 
@@ -175,6 +184,7 @@ class PaperOrderService:
                         "Los movimientos no concuerdan con la reserva inicial; se bloquea la cancelación."
                     )
 
+                release_amount = reservation_state.remaining_amount
                 reservation.status = "RELEASED"
                 reservation.resolved_at = now
                 reservation_state.status = "RESOLVED"
@@ -184,7 +194,7 @@ class PaperOrderService:
                 session.add(PaperCashReservationMovementModel(
                     id=str(uuid4()), reservation_id=reservation.id, order_id=order.id,
                     movement_sequence=2, movement_type="RELEASED",
-                    amount=reservation_state.remaining_amount + reservation.amount,
+                    amount=release_amount,
                     currency=reservation.currency, fill_id=None,
                     execution_event_id=execution_event.id,
                     idempotency_key=f"release:{uuid4()}",
