@@ -401,3 +401,15 @@ Al retomar el proyecto:
 - No se ejecutó migración ni se modificaron modelos/servicios/endpoints/Android. No se crearon fills ni se conectó Binance.
 - Próximo paso: revisión de la especificación y pruebas de migración/downgrade antes de crear tablas. Después, diseñar de forma coordinada estados de orden, movimientos, ledger e inventario para que el fill sea atómico.
 - CI documental debe verificarse por SHA exacto antes de dar el bloque por cerrado.
+
+
+## 28. Movimientos append-only de reserva — implementación inicial — 2026-12-09
+
+- Se añadió `PaperCashReservationMovementModel` en `backend/app/db/models.py` y migración Alembic `0022_paper_reservation_movements`.
+- La tabla conserva movimientos RESERVED/CONSUMED/RELEASED y marcador exclusivo de backfill LEGACY_CLOSED. Tiene secuencia/idempotencia, FKs compuestas para asegurar la misma orden, índices parciales de unicidad y triggers append-only SQLite/PostgreSQL.
+- El backfill crea RESERVED para cada cabecera antigua; las ya RELEASED/CONSUMED reciben LEGACY_CLOSED por el importe completo. No se deduce que hubo fill, liquidación, asiento de ledger ni inventario.
+- Se añadió `backend/tests/test_paper_reservation_movement_migration.py` para backfill ACTIVE/RELEASED/CONSUMED, inmutabilidad y reversibilidad. Se corrigió el helper para ejecutar downgrade explícito.
+- Commits: modelo `db82a181477112807c5cf5596e1b1b610e826d09`; migración `3fe276b918ec5ee50e5dbc9bdac7e3d23be6b4cf`; prueba `189e2a75cae99438ce99227edd7f6321b99e46f0`; corrección `fe16af10fdeea10e03688ab3dad78584708c892c`.
+- CI para SHA final `fe16af10...` (run 48295210029) sigue en curso al registrar esta entrada. Verificar resultado exacto antes de cerrar.
+- Los servicios actuales siguen sin escribir movimientos nuevos. No se modificaron estados de órdenes, ledger, inventario, API, matching ni Android. No se habilitó ejecución ni se conectó Binance.
+- Rama `feature/platform-neutral-domain-contracts`; PR #3 sigue abierto, draft y sin fusionar.
