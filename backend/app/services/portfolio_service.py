@@ -20,10 +20,9 @@ from app.db.models import (
 from app.schemas.reconciliation import ReconciliationIssue, ReconciliationResponse
 from app.schemas.portfolio import (
     LedgerEntry,
-    LedgerMovementRequest,
     PortfolioResponse,
 )
-from trading_engine.domain_contracts import CreateVirtualPortfolio
+from trading_engine.domain_contracts import CreateVirtualPortfolio, LedgerMovement
 
 
 class PortfolioAlreadyExistsError(Exception):
@@ -85,14 +84,14 @@ class PortfolioService:
             raise PortfolioAlreadyExistsError from exc
         return self.get()
 
-    def deposit(self, request: LedgerMovementRequest) -> PortfolioResponse:
+    def deposit(self, request: LedgerMovement) -> PortfolioResponse:
         return self._record_movement("DEPOSIT", request)
 
-    def withdraw(self, request: LedgerMovementRequest) -> PortfolioResponse:
+    def withdraw(self, request: LedgerMovement) -> PortfolioResponse:
         return self._record_movement("WITHDRAWAL", request)
 
     def _record_movement(
-        self, entry_type: str, request: LedgerMovementRequest
+        self, entry_type: str, request: LedgerMovement
     ) -> PortfolioResponse:
         try:
             with self._session_factory.begin() as session:
