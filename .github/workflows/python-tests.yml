@@ -2,7 +2,7 @@ name: Python checks
 
 on:
   push:
-    branches: [main, feature/paper-execution-orchestration, feature/shared-python-persistence-runtime]
+    branches: [main, feature/paper-execution-orchestration, feature/shared-python-persistence-runtime, feature/platform-neutral-domain-contracts]
   pull_request:
     branches: [main]
 
