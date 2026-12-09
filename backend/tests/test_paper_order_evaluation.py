@@ -424,3 +424,41 @@ def test_newly_approved_percent_price_rule_during_evaluation_fails_closed(evalua
     assert result["fills_created"] is False
     assert result["positions_changed"] is False
     assert result["ledger_changed"] is False
+
+
+
+def test_slow_percent_reference_lookup_rechecks_feed_at_decision_time(
+    evaluation_context, monkeypatch
+):
+    import app.services.paper_order_evaluation_service as evaluation_module
+
+    engine, factory, market, _service, order_id, now = evaluation_context
+    add_quote(market, now)
+    _add_approved_percent_price_rule(factory, now)
+    selector = _FixedPercentPriceSelector(_percent_reference(now))
+
+    class AdvancingDateTime(datetime):
+        calls = 0
+
+        @classmethod
+        def now(cls, tz=None):
+            cls.calls += 1
+            value = now if cls.calls == 1 else now + timedelta(seconds=11)
+            return value if tz is None else value.astimezone(tz)
+
+    monkeypatch.setattr(evaluation_module, "datetime", AdvancingDateTime)
+    service = PaperOrderEvaluationService(
+        market, factory, percent_price_selector=selector
+    )
+
+    result = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at=now,
+    )
+
+    assert result["decision"] == "WAITING_FOR_FEED"
+    assert result["evaluated_at"] == (now + timedelta(seconds=11)).isoformat()
+    assert result["execution_authorized"] is False
+    assert result["fills_created"] is False
+    assert result["positions_changed"] is False
+    assert result["ledger_changed"] is False
