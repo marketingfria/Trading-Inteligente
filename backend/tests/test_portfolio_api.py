@@ -11,7 +11,11 @@ from fastapi.testclient import TestClient
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.main import app
-from app.db.models import LedgerEntryModel, PaperCashReservationModel, PaperCostPolicyModel, PaperOrderModel, PaperTradingRuleModel, PortfolioModel
+from app.db.models import (
+    LedgerEntryModel, PaperCashReservationModel, PaperCashReservationMovementModel,
+    PaperCashReservationStateModel, PaperCostPolicyModel, PaperOrderLifecycleModel,
+    PaperOrderModel, PaperTradingRuleModel, PortfolioModel,
+)
 from trading_engine.domain_contracts import LedgerMovement
 from app.services.portfolio_service import (
     InsufficientBalanceError,
@@ -279,9 +283,14 @@ def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
         )
         session.add_all([policy, rule, order])
         session.flush()
+        session.add(PaperOrderLifecycleModel(
+            id=str(uuid4()), order_id=order_id,
+            status="AWAITING_PRICE", version=1, updated_at=now,
+        ))
+        reservation_id = str(uuid4())
         session.add(
             PaperCashReservationModel(
-                id=str(uuid4()),
+                id=reservation_id,
                 portfolio_id=portfolio.id,
                 order_id=order_id,
                 cost_policy_id=policy_id,
@@ -302,6 +311,19 @@ def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
             )
         )
         session.flush()
+        session.add_all([
+            PaperCashReservationMovementModel(
+                id=str(uuid4()), reservation_id=reservation_id, order_id=order_id,
+                movement_sequence=1, movement_type="RESERVED", amount=amount,
+                currency=currency, fill_id=None, execution_event_id=None,
+                idempotency_key=f"test-reserved-{uuid4()}",
+                reason="Reserva inicial de fixture de cartera.", created_at=now,
+            ),
+            PaperCashReservationStateModel(
+                id=str(uuid4()), reservation_id=reservation_id,
+                status="ACTIVE", remaining_amount=amount, version=1, updated_at=now,
+            ),
+        ])
 
 def test_portfolio_separates_ledger_reserved_and_available_cash():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
