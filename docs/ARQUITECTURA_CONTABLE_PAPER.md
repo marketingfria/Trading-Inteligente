@@ -183,3 +183,57 @@ La conciliación debe devolver discrepancias estructuradas, no repararlas silenc
 Este documento es arquitectura y no implementación. No se modifican modelos, migraciones, servicios, endpoints ni Android en esta etapa. No se crean fills, no se autoriza ejecución PAPER, no se conecta Binance privado y no se fusiona el PR.
 
 Próximo bloque recomendado: inspeccionar y documentar los signos/tipos exactos del ledger y diseñar el contrato/máquina de estados de fill, con los tests que demuestren las invariantes antes de tocar tablas existentes.
+
+
+## 10. Auditoría de semántica real del ledger y refinamiento del contrato
+
+Inspección de `0001_create_portfolio_ledger.py`, `PortfolioService`, esquemas HTTP y pruebas existentes:
+
+### Semántica comprobada hoy
+
+- La cartera es única (`singleton_key=1`) y su moneda HTTP está limitada a USDT.
+- El asiento inicial `INITIAL_DEPOSIT` se crea positivo y debe existir exactamente una vez, coincidiendo con `PortfolioModel.initial_balance`.
+- `DEPOSIT` se registra positivo.
+- `WITHDRAWAL` se registra negativo.
+- El cliente envía importes positivos; el servicio decide el signo según el tipo.
+- El saldo de efectivo se calcula como suma de `LedgerEntryModel.amount`; no se mantiene como saldo mutable.
+- El retiro valida efectivo disponible = saldo del ledger menos reservas ACTIVE.
+- El servicio bloquea primero la fila de cartera con `with_for_update()`, comprueba idempotencia y valida invariantes antes de insertar.
+- La clave idempotente es única globalmente en `ledger_entries`.
+- La conciliación actual comprueba asiento inicial, moneda, tipos/signos, saldo acumulado no negativo, reservas activas y compatibilidad de las snapshots de coste/reglas.
+- La tabla SQL no tiene CHECK constraint para `entry_type` ni para signo; la validación de tipos/signos está en el servicio y en la respuesta Pydantic. El esquema HTTP `LedgerEntry.entry_type` acepta solo INITIAL_DEPOSIT/DEPOSIT/WITHDRAWAL.
+- Las pruebas existentes cubren creación, depósito, retiro, idempotencia, duplicados, saldo insuficiente, concurrencia PostgreSQL, reservas y conciliación.
+
+### Consecuencia: no ampliar el enum a ciegas
+
+Añadir tipos PAPER exige cambiar conjuntamente:
+1. modelo/constraint de base de datos y migración reversible;
+2. esquema de respuesta Pydantic;
+3. validación de tipos y signos en `PortfolioService`;
+4. conciliación y sus códigos de incidencia;
+5. pruebas de SQLite y PostgreSQL, incluyendo orden de postings, idempotencia y rollback.
+
+No se deben etiquetar movimientos de compra/venta como DEPÓSITO/RETIRO; eso falsearía la auditoría.
+
+### Contrato contable recomendado para la primera versión
+
+Limitar inicialmente la comisión del fill a USDT y registrar un único movimiento neto de efectivo por fill, referenciado de forma única al fill:
+
+- Compra LONG: `PAPER_BUY_SETTLEMENT`, importe negativo = nominal bruto + comisión USDT.
+- Venta LONG: `PAPER_SELL_SETTLEMENT`, importe positivo = nominal bruto − comisión USDT.
+- El fill conserva por separado `quote_quantity`, `fee_amount` y `fee_currency`; por tanto, el cálculo de PnL puede reconstruir el coste/ingreso bruto y la comisión sin registrar dos veces el mismo cargo en el ledger.
+- El movimiento de inventario base es positivo en compra y negativo en venta; la cantidad vendida no puede superar inventario disponible.
+- El movimiento neto de efectivo debe permanecer no negativo en todo momento. La compra exige efectivo libre suficiente y consume la reserva correspondiente.
+- Si la comisión no es USDT, se rechaza la aplicación del fill en esta primera versión; no se convierte ni se descuenta de una moneda no contabilizada.
+
+La fila del ledger deberá tener referencia al fill (FK con RESTRICT y unicidad por fill/tipo) o una tabla de postings dedicada. Se recomienda una FK explícita `paper_fill_id` para que conciliación pueda demostrar que cada fill contabilizable tiene exactamente un posting de efectivo, y que ningún posting apunte a un fill inexistente.
+
+### Precisión adicional de conciliación
+
+La conciliación actual ordena movimientos por `created_at, id` y comprueba saldo acumulado. Cuando un fill genere varias líneas contables, la secuencia económica no debe depender del orden lexicográfico de UUID ni de timestamps iguales. Por eso el contrato recomendado usa un único posting neto de efectivo por fill en la primera versión. Si en el futuro se adopta doble partida con varias líneas, será necesario un `journal_transaction_id` y `posting_sequence` deterministas, y validar que cada grupo esté balanceado.
+
+La reserva debe seguir separada del ledger: crearla no mueve efectivo. Al aplicar un fill, el posting neto y el consumo de la parte correspondiente de la reserva ocurren en la misma transacción; no se registra una segunda salida por la reserva. La parte no utilizada se mantiene reservada para la cantidad pendiente o se libera al cancelar/completar.
+
+### Decisión de implementación
+
+No modificar aún el modelo de ledger ni crear tipos PAPER en esta etapa. Primero definir el contrato portable del fill y los estados válidos de orden/reserva; luego diseñar la migración que añade referencia única al fill y el movimiento de inventario. La implementación debe preservar los endpoints actuales de depósito/retiro y sus respuestas.
