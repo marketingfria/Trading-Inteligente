@@ -474,3 +474,21 @@ Al retomar el proyecto:
 - Seguridad: no se habilita matching, fills, ciclo PAPER autónomo, conexión Binance ni órdenes reales. No se modifica APK ni se pide repetir pruebas físicas del teléfono.
 - Commits documentales: la actualización de arquitectura y esta entrada de continuidad se registran en los commits generados por esta actualización.
 - Siguiente paso: implementar primero el ciclo transaccional de creación/reserva/cancelación sin ejecución; validar SQLite y PostgreSQL antes de avanzar al diseño de fills.
+
+
+## 33. Continuidad — integración inicial de proyecciones y movimientos validada
+
+- Fecha: 2026-12-09.
+- Rama: `feature/platform-neutral-domain-contracts`.
+- HEAD validado: `50212206cd3c3094f71a6b6bd8b4ee302a92586f`.
+- CI exacto [48303141090](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48303141090): `completed/success`. Migraciones SQLite/PostgreSQL, Docker Compose, build, runtime smoke tests, pruebas PostgreSQL y backup bundle: PASS.
+- `PaperOrderService.create()`: crea lifecycle AWAITING_PRICE v1 en la transacción de creación.
+- `PaperCashReservationService.reserve()`: registra RESERVED seq. 1 y estado ACTIVE con remanente original en la misma transacción de reserva.
+- `PaperOrderService.cancel()`: solo cancela órdenes aún no ejecutadas; comprueba estado y movimiento inicial, registra evento CANCELLED y RELEASED seq. 2, resuelve reserva y lifecycle atómicamente. Reintentos no duplican liberaciones.
+- `PortfolioService._active_reserved_cash()`: deriva remanente desde movimientos y verifica contra la proyección. La conciliación diagnóstica marca deriva como INCONSISTENT y retiene conservadoramente el importe original.
+- `reset_for_tests()`: adaptado a FKs y triggers append-only: TRUNCATE en PostgreSQL de pruebas y recreación temporal de triggers en SQLite.
+- Pruebas añadidas/actualizadas: creación lifecycle, movimiento RESERVED, cancelación RELEASED, estado RESOLVED/versionado, evento CANCELLED, deriva de proyección y fixtures de reserva.
+- Se corrigieron los fallos intermedios de integración: importaciones incompletas y reset que intentaba borrar órdenes con eventos append-only referenciados. El CI del SHA final pasó completo.
+- PR #3 sigue open/draft/merged=false; no se fusionó ni se cambió su base.
+- Seguridad: no se habilitó OPEN, matching, fills, ciclo PAPER autónomo, Binance ni trading real. No se modificó APK ni se pidió prueba física.
+- Próximo bloque: diseñar consumo parcial de reserva y servicio de aplicación de fills, sin implementarlos hasta tener estados/transiciones, idempotencia, ledger, fees, inventario y política de riesgo formalmente conciliados.
