@@ -6,7 +6,7 @@
 
 **Última actualización:** 2026-12-09  
 **Rama de trabajo documentada:** `feature/platform-neutral-domain-contracts`  
-**Última referencia CI verificada:** [run 48416808453 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48416808453), sobre el commit `9038bc06afcc6f14997c21e0be3d1db00068caf6`.  
+**Última referencia CI verificada:** [run 48416808453 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48416808453), sobre el commit `9038bc06afcc6f14997c21e0be3d1db00068caf6`. La auditoría documental más reciente está registrada en el commit `28422dfb2811d041a2014f65c9ffb6f03ee8174f`; consultar GitHub para su CI.  
 **HEAD de la rama:** consultar GitHub al retomar; no usar hashes históricos de esta cabecera como HEAD vigente.  
 **PR asociado:** [#3 — Extract platform-neutral trading domain contracts](https://github.com/marketingfria/Trading-Inteligente/pull/3) (abierto, draft; no fusionado).
 
@@ -698,3 +698,19 @@ Al retomar el proyecto:
 - No se modificó código operativo, Android/Kotlin/APK, reglas, políticas ni PR. No se conectó el evaluador al runtime ni se habilitó ejecución.
 - Seguridad: PAPER continúa sin ejecución; riesgo `NOT_APPROVED`; sin fills/matching, SELL/SHORT/MARKET ejecutables, Binance privado, claves ni dinero real.
 - Siguiente paso: auditar la frontera de cambios de estado de orden y reserva para asegurar que ningún estado legacy o ruta interna pueda dejar una reserva ACTIVE sin orden elegible, o cerrar una reserva sin movimiento correspondiente. Mantener el fill applier bloqueado hasta cerrar política de riesgo y contabilidad/inventario.
+
+
+## 50. Auditoría de transiciones de órdenes y reservas — 2026-12-09
+
+- HEAD comprobado antes de esta entrada: `28422dfb2811d041a2014f65c9ffb6f03ee8174f`, rama `feature/platform-neutral-domain-contracts`.
+- PR #3 permanece abierto, draft y sin fusionar; base `feature/shared-python-persistence-runtime` sin cambios.
+- Auditoría de solo lectura: `PaperOrderService.create/cancel`, `PaperCashReservationService.reserve`, `PortfolioService._active_reserved_cash/reconcile`, rutas FastAPI, modelos, migraciones 0022/0023 y pruebas de servicio.
+- La superficie de escritura actual es limitada: creación de orden inicializa legacy y proyección en `AWAITING_PRICE`; reserva solo admite esa orden y crea cabecera ACTIVE, movimiento `RESERVED` secuencia 1 y proyección ACTIVE en una transacción; cancelación solo admite legacy y proyección `AWAITING_PRICE`, y si hay reserva exige ACTIVE, remanente íntegro y exactamente el movimiento inicial antes de crear `RELEASED` y resolverla atómicamente.
+- Las pruebas existentes cubren cancelación con/sin reserva, cancelación idempotente y concurrente, colisión de clave, cancelación durante consulta PERCENT_PRICE, reserva concurrente y rechazo de órdenes canceladas/no elegibles. La reserva vuelve a comprobar estado y snapshot después de las esperas externas.
+- `PortfolioService._active_reserved_cash()` actúa como barrera conservadora: para cada reserva ACTIVE exige orden legacy y proyección `AWAITING_PRICE`, proyección de reserva ACTIVE, movimiento inicial correcto, secuencia/moneda válidas y saldo remanente coincidente. Si algo no concuerda, bloquea el cálculo de efectivo disponible; la conciliación conserva la retención completa como fallback conservador.
+- Migración 0022 representa las reservas históricas cerradas con `LEGACY_CLOSED`, sin inferir fills, asientos ni liberaciones. Migración 0023 reconstruye las proyecciones laterales a partir de los estados legacy. No se halló evidencia en el código de una ruta HTTP que exponga `reserve()` o una transición adicional del ciclo de órdenes; tampoco existe runtime automático que avance OPEN/PARTIALLY_FILLED/FILLED/EXPIRED/REJECTED.
+- Limitación estructural, no fallo activo: las proyecciones de lifecycle y reservation-state son tablas mutables con checks de dominio, no una máquina de estados completa impuesta por triggers de base de datos. Actualmente solo las escriben los servicios auditados y las divergencias de reservas ACTIVE se detectan fail-closed al calcular efectivo. Antes de introducir nuevas transiciones (fills, expiración, rechazo, consumo parcial), será necesario centralizar el cambio de estado, registrar evento/movimiento y proyección en una transacción, y añadir constraints/pruebas de transición por backend.
+- La función `PortfolioService.clear_for_tests()` elimina triggers append-only solo en su ruta de limpieza de bases SQLite aisladas y los restaura; PostgreSQL usa TRUNCATE solo en esa utilidad de pruebas. No es una ruta operativa ni un bypass accesible por API.
+- Resultado: no se encontró un estado alcanzable por las rutas/servicios actuales que deje una reserva ACTIVE sin orden elegible o cierre una reserva sin movimiento correspondiente. No se modificó código ni Android/APK; no hay cambio funcional que justifique nueva implementación.
+- Seguridad: PAPER sigue sin ejecución, riesgo `NOT_APPROVED`, evaluador read-only; sin matching/fills, SELL/SHORT/MARKET ejecutables, Binance privado, claves ni dinero real.
+- Siguiente paso: auditar la frontera de idempotencia y atomicidad entre futuros eventos/fills y los libros de efectivo/base antes de diseñar el fill applier. No implementar transiciones futuras ni modificar el PR/base sin necesidad y autorización.
