@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.models import PaperCashReservationModel, PaperOrderEventModel, PaperOrderModel, PortfolioModel
+from app.db.models import (\n    PaperCashReservationModel, PaperCashReservationMovementModel,\n    PaperCashReservationStateModel, PaperExecutionEventModel, PaperOrderEventModel,\n    PaperOrderLifecycleModel, PaperOrderModel, PortfolioModel,\n)
 from app.schemas.orders import PaperOrderResponse
 from trading_engine.domain_contracts import CancelPaperOrder, CreatePaperOrder
 
@@ -72,6 +72,10 @@ class PaperOrderService:
                 )
                 session.add(order)
                 session.flush()
+                session.add(PaperOrderLifecycleModel(
+                    id=str(uuid4()), order_id=order.id,
+                    status="AWAITING_PRICE", version=1, updated_at=order.created_at,
+                ))
                 session.add(PaperOrderEventModel(
                     id=str(uuid4()), order_id=order.id, action="CREATED",
                     idempotency_key=request.idempotency_key,
@@ -108,7 +112,17 @@ class PaperOrderService:
             if order.status != "AWAITING_PRICE":
                 raise PaperOrderAlreadyCancelledError
 
-            # Lock order -> reservation after the portfolio root lock.
+            lifecycle = session.scalar(
+                select(PaperOrderLifecycleModel)
+                .where(PaperOrderLifecycleModel.order_id == order.id)
+                .with_for_update()
+            )
+            if lifecycle is None or lifecycle.status != "AWAITING_PRICE":
+                raise PaperOrderReservationInvariantError(
+                    "La proyección de ciclo de vida falta o no coincide con la orden legacy."
+                )
+
+            # Lock order -> reservation -> reservation projection after portfolio.
             reservation = session.scalar(
                 select(PaperCashReservationModel)
                 .where(PaperCashReservationModel.order_id == order.id)
@@ -116,19 +130,76 @@ class PaperOrderService:
             )
             reservation_release = None
             now = datetime.now(timezone.utc)
+            execution_event = PaperExecutionEventModel(
+                id=str(uuid4()), order_id=order.id, event_type="CANCELLED",
+                from_status="AWAITING_PRICE", to_status="CANCELLED",
+                idempotency_key=f"cancel:{request.idempotency_key}",
+                payload={"reason": "USER_CANCELLED", "source": "paper_order_service"},
+                created_at=now,
+            )
+            session.add(execution_event)
+            session.flush()
+
             if reservation is not None:
                 if reservation.status != "ACTIVE":
                     raise PaperOrderReservationInvariantError(
                         "La orden pendiente tiene una reserva que no está ACTIVE."
                     )
+                reservation_state = session.scalar(
+                    select(PaperCashReservationStateModel)
+                    .where(PaperCashReservationStateModel.reservation_id == reservation.id)
+                    .with_for_update()
+                )
+                if (
+                    reservation_state is None
+                    or reservation_state.status != "ACTIVE"
+                    or reservation_state.remaining_amount <= 0
+                    or reservation_state.remaining_amount != reservation.amount
+                ):
+                    raise PaperOrderReservationInvariantError(
+                        "La proyección de reserva no concuerda con la reserva activa."
+                    )
+                movements = session.scalars(
+                    select(PaperCashReservationMovementModel)
+                    .where(PaperCashReservationMovementModel.reservation_id == reservation.id)
+                    .order_by(PaperCashReservationMovementModel.movement_sequence)
+                    .with_for_update()
+                ).all()
+                if (
+                    len(movements) != 1
+                    or movements[0].movement_type != "RESERVED"
+                    or movements[0].amount != reservation.amount
+                    or movements[0].currency != reservation.currency
+                ):
+                    raise PaperOrderReservationInvariantError(
+                        "Los movimientos no concuerdan con la reserva inicial; se bloquea la cancelación."
+                    )
+
                 reservation.status = "RELEASED"
                 reservation.resolved_at = now
+                reservation_state.status = "RESOLVED"
+                reservation_state.remaining_amount = 0
+                reservation_state.version += 1
+                reservation_state.updated_at = now
+                session.add(PaperCashReservationMovementModel(
+                    id=str(uuid4()), reservation_id=reservation.id, order_id=order.id,
+                    movement_sequence=2, movement_type="RELEASED",
+                    amount=reservation_state.remaining_amount + reservation.amount,
+                    currency=reservation.currency, fill_id=None,
+                    execution_event_id=execution_event.id,
+                    idempotency_key=f"release:{reservation.id}:cancel:{request.idempotency_key}",
+                    reason="Liberación íntegra por cancelación de orden PAPER no ejecutada.",
+                    created_at=now,
+                ))
                 reservation_release = {
                     "reservation_id": reservation.id,
                     "released_amount": str(reservation.amount),
                     "currency": reservation.currency,
                 }
 
+            lifecycle.status = "CANCELLED"
+            lifecycle.version += 1
+            lifecycle.updated_at = now
             order.status = "CANCELLED"
             order.cancelled_at = now
             session.add(PaperOrderEventModel(
