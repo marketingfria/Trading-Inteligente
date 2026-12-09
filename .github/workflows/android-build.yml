@@ -49,7 +49,7 @@ jobs:
           gradle-version: "8.13"
 
       # Reuse the same debug signing identity across builds so Android can
-      # update the installed .test2 package instead of rejecting its signature.
+      # update the installed .test3 diagnostic package with the same signing identity.
       - name: Restore persistent Android debug signing key
         uses: actions/cache@v4
         with:
