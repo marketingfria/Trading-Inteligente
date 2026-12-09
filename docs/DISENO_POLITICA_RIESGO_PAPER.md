@@ -90,3 +90,30 @@ La primera entrega de integración solo puede producir decisiones auditadas y sn
 ## Decisión de seguridad
 
 No activar ejecución por el mero hecho de que exista una política APPROVED en la base de datos. La identidad/autorización del aprobador es un requisito independiente. La reserva no es autorización de ejecución. La prueba Android actual no se repite ni se cambia en esta etapa porque este trabajo es backend/documentación y no modifica el paquete Android.
+
+
+## Auditoría contable previa a implementar la política — 2026-12-09
+
+La inspección de `risk_service.py`, `paper_position_service.py`, `portfolio_service.py`, `paper_cash_estimate_service.py` y `paper_cash_reservation_service.py` detectó límites importantes que condicionan la fórmula definitiva:
+
+1. **El valor llamado equity hoy es saldo neto del ledger.** `RiskAssessmentService.assess()` y `PaperPositionService.open_position()` suman los asientos de `ledger_entries`. No incorporan valoración a mercado de activos abiertos, PnL no realizado ni una conciliación de efectivo invertido. Por tanto, es saldo contable de efectivo, no equity total de una cartera Spot con posiciones.
+2. **La exposición actual es nominal histórico de posiciones abiertas.** Se suma `PaperPositionModel.notional_usdt`, calculado al abrir como cantidad × precio de entrada. No se revalúa con cotización vigente. No debe presentarse como exposición marcada a mercado.
+3. **Las reservas activas sí reducen efectivo disponible**, usando `amount = notional + fee_allowance + slippage_allowance`. La validación contable confirma que reservas no superen el ledger. Sin embargo, el cálculo de exposición de riesgo no agrega el nominal de órdenes LIMIT pendientes con reservas activas. La futura política debe contar el nominal pendiente como exposición comprometida, sin sumar las provisiones de comisiones/slippage como nominal de activo.
+4. **Las posiciones internas no liquidan efectivo.** `PaperPositionService.open_position()` registra una posición y auditoría, pero no genera asiento de ledger ni consume una reserva. Es una guarda/registro interno, no una operación PAPER ejecutada y contabilizada. No se debe tratar ese flujo como prueba de ciclo completo de cartera.
+5. **No existe aún un modelo contable integrado de fills.** No se debe implementar un ejecutor o calcular equity total como si los fills, comisiones, activos base y PnL ya estuvieran contabilizados.
+
+### Consecuencia de diseño
+
+No es correcto aprobar todavía una fórmula de `equity total` para una cartera Spot. Antes se necesita definir e implementar, con pruebas, una fuente coherente de valoración:
+
+- efectivo USDT conciliado;
+- activos base mantenidos por símbolo, derivados exclusivamente de fills contabilizados;
+- cotización verificable y suficientemente reciente para valorar cada activo;
+- PnL realizado/no realizado y comisiones contabilizadas sin duplicarlas;
+- conciliación entre ledger, reservas, órdenes, fills y posiciones.
+
+Hasta entonces, cualquier cálculo de riesgo puede etiquetar explícitamente `ledger_cash` y `committed_exposure` como métricas parciales/informativas, pero no debe llamarlas equity ni autorizar ejecución. Las reservas activas deben entrar en exposición comprometida; al convertirse en fills, la transición debe ser atómica para no contar simultáneamente la misma orden como reserva y posición.
+
+### Decisión
+
+Se pausa la implementación del modelo de política de riesgo hasta completar el diseño contable de cartera y exposición. Crear una tabla de política antes de resolver el denominador de riesgo y la exposición comprometida consolidaría una fórmula potencialmente incorrecta. No se modifica código de ejecución ni se habilita ninguna operación.
