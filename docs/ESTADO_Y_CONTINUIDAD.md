@@ -518,3 +518,16 @@ Al retomar el proyecto:
 - El diseño completo, constraints, atomicidad, conciliación, pruebas y orden de implementación está en la sección 24 de `docs/ARQUITECTURA_CONTABLE_PAPER.md`.
 - No se modificó código operativo. No se habilita riesgo, OPEN, fills, matching, ciclo PAPER autónomo, Binance ni trading real. No tocar APK ni pedir pruebas físicas.
 - Siguiente etapa: implementar solo identidad explícita base/quote en reglas y snapshots, tras definir fuente de metadatos y pruebas; después acción BUY/SELL. No implementar fill applier todavía.
+
+
+## 36. Identidad explícita base/quote implementada y CI aprobado — 2026-12-09
+
+- Rama: `feature/platform-neutral-domain-contracts`; HEAD comprobado: `484830736a97309b6580afdef0c395454aa79ef8`.
+- Migración `0024_paper_rule_asset_identity` añade `base_asset` nullable para conservar reglas legacy. Las nuevas reglas exigen base explícita; se valida formato, normalización, diferencia frente a quote y snapshot completo.
+- La captura Spot toma `baseAsset`/`quoteAsset` de los metadatos `exchangeInfo`; no se infiere base desde el símbolo. La validación rechaza reglas históricas sin identidad completa.
+- La migración preserva históricos sin inventar su identidad y protege inserciones nuevas e inmutabilidad de la identidad mediante triggers SQLite/PostgreSQL. Tests cubren upgrade, legacy, restricciones, inmutabilidad y downgrade.
+- Fallos de CI anteriores se debían a fixtures y sustituciones de reglas que omitían `base_asset`; se corrigieron las rutas detectadas.
+- CI del SHA exacto [48311774301](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48311774301): `completed/success`. No declarar este resultado para otros SHA sin verificar sus runs.
+- PR #3 sigue `open`, `draft=true`, `merged=false`; base `feature/shared-python-persistence-runtime`. No se fusionó ni se cambió la base.
+- Seguridad: no se habilitó ejecución, no se crearon fills, no se conectó Binance privado, no hay dinero real ni órdenes reales. Política de riesgo sigue `NOT_APPROVED`. Android no se modificó.
+- Siguiente paso: implementar contrato de acción Spot BUY/SELL separado de LONG/SHORT y rechazar SHORT para ejecución; añadir pruebas de contratos y adaptadores. Mantener el fill applier bloqueado hasta aprobar política de riesgo versionada y cerrar la contabilidad/inventario atómicos.
