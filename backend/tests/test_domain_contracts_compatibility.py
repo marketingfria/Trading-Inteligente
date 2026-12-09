@@ -103,6 +103,84 @@ def test_risk_contract_matches_existing_schema_for_valid_inputs(payload):
     assert domain_request.side == api_request.side
 
 
+
+@pytest.mark.parametrize(
+    ("symbol", "side", "order_type", "quantity", "stop_price", "limit_price"),
+    [
+        ("AB", "LONG", "MARKET", "0.00000001", "0.00000001", None),
+        ("A" * 32, "SHORT", "LIMIT", "9999999999999999.99999999",
+         "66000", "65000"),
+    ],
+)
+def test_order_contract_accepts_api_valid_side_type_and_numeric_boundaries(
+    symbol, side, order_type, quantity, stop_price, limit_price
+):
+    payload = {
+        "symbol": symbol,
+        "side": side,
+        "order_type": order_type,
+        "quantity": quantity,
+        "stop_price": stop_price,
+        "limit_price": limit_price,
+        "idempotency_key": "compat-valid-boundary",
+    }
+    api = CreatePaperOrderRequest(**payload)
+    domain = CreatePaperOrder(
+        symbol=api.symbol,
+        side=api.side,
+        order_type=api.order_type,
+        quantity=api.quantity,
+        stop_price=api.stop_price,
+        limit_price=api.limit_price,
+        idempotency_key=api.idempotency_key,
+    )
+    assert domain == CreatePaperOrder(
+        symbol=api.symbol,
+        side=api.side,
+        order_type=api.order_type,
+        quantity=api.quantity,
+        stop_price=api.stop_price,
+        limit_price=api.limit_price,
+        idempotency_key=api.idempotency_key,
+    )
+
+
+def test_risk_contract_accepts_each_cost_field_at_api_upper_boundary():
+    payload = {
+        "side": "LONG",
+        "entry_price": "9999999999999999.99999999",
+        "stop_price": "9999999999999998.99999999",
+        "round_trip_fee_bps": "1000.0000",
+        "round_trip_spread_bps": "1000.0000",
+        "round_trip_slippage_bps": "1000.0000",
+    }
+    api = RiskCheckRequest(**payload)
+    domain = RiskCheck(
+        side=api.side,
+        entry_price=api.entry_price,
+        stop_price=api.stop_price,
+        round_trip_fee_bps=api.round_trip_fee_bps,
+        round_trip_spread_bps=api.round_trip_spread_bps,
+        round_trip_slippage_bps=api.round_trip_slippage_bps,
+    )
+    assert domain == RiskCheck(
+        side=api.side,
+        entry_price=api.entry_price,
+        stop_price=api.stop_price,
+        round_trip_fee_bps=api.round_trip_fee_bps,
+        round_trip_spread_bps=api.round_trip_spread_bps,
+        round_trip_slippage_bps=api.round_trip_slippage_bps,
+    )
+
+
+def test_portfolio_contract_accepts_exact_api_maximum():
+    api = CreatePortfolioRequest(initial_balance="1000000000", currency="USDT")
+    domain = CreateVirtualPortfolio(
+        initial_balance=api.initial_balance,
+        currency=api.currency,
+    )
+    assert domain.initial_balance == api.initial_balance
+
 def _domain_order(payload):
     return CreatePaperOrder(
         symbol=payload.get("symbol", "BTCUSDT"),
