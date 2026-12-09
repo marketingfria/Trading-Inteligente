@@ -127,7 +127,7 @@ class PaperTradingRuleApprovalService:
                 raise TradingRuleInputError("PERCENT_PRICE contiene parámetros inválidos.")
             validation_status = "PENDING"
 
-        numeric_values = (tick_size, step_size, min_quantity, max_quantity, min_notional)
+        numeric_values = (tick_size, min_price, max_price, step_size, min_quantity, max_quantity, min_notional)
         if (
             not isinstance(min_price, Decimal) or not min_price.is_finite() or min_price < 0
             or not isinstance(max_price, Decimal) or not max_price.is_finite() or max_price < 0
@@ -136,8 +136,10 @@ class PaperTradingRuleApprovalService:
             raise TradingRuleInputError("PRICE_FILTER requiere min_price/max_price capturados y coherentes; cero indica límite desactivado.")
         if any(not isinstance(value, Decimal) or not value.is_finite() for value in numeric_values):
             raise TradingRuleInputError("Todos los filtros deben ser Decimal finitos.")
+        if any(value.as_tuple().exponent < -8 for value in numeric_values):
+            raise TradingRuleInputError("Los filtros superan la precisión decimal soportada (8 decimales).")
         if (
-            tick_size <= 0 or step_size <= 0 or min_quantity <= 0
+            tick_size <= 0 or min_price < 0 or max_price < 0 or (max_price > 0 and min_price > max_price) or step_size <= 0 or min_quantity <= 0
             or max_quantity < min_quantity or min_notional <= 0
         ):
             raise TradingRuleInputError("Los filtros deben ser positivos y los límites coherentes.")
