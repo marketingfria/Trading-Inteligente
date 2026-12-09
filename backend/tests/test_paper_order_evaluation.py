@@ -107,6 +107,37 @@ def test_short_is_blocked_and_never_uses_bid(evaluation_context):
     assert result["reference_price"] is None
 
 
+def test_legacy_order_without_trade_action_is_blocked_without_market_price(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    add_quote(market, now)
+    with factory.begin() as session:
+        session.get(PaperOrderModel, order_id).trade_action = None
+    result = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at=now, now=now,
+    )
+    assert result["decision"] == "BLOCKED_RISK_POLICY"
+    assert "TRADE_ACTION_UNRESOLVED" in result["reason"]
+    assert result["reference_price"] is None
+    assert result["execution_authorized"] is False
+
+
+def test_sell_order_is_blocked_and_never_uses_bid(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    add_quote(market, now, bid="99", ask="100")
+    with factory.begin() as session:
+        order = session.get(PaperOrderModel, order_id)
+        order.trade_action = "SELL"
+    result = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at=now, now=now,
+    )
+    assert result["decision"] == "BLOCKED_RISK_POLICY"
+    assert "SELL" in result["reason"]
+    assert result["reference_price"] is None
+    assert result["execution_authorized"] is False
+
+
 def test_limit_long_met_is_still_blocked_by_risk_policy(evaluation_context):
     engine, factory, market, service, order_id, now = evaluation_context
     add_quote(market, now, bid="99", ask="100")
