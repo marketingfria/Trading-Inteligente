@@ -6,8 +6,8 @@
 
 **Última actualización:** 2026-12-09  
 **Rama de trabajo documentada:** `feature/platform-neutral-domain-contracts`  
-**Último commit de código revisado:** `2cbc2ccef43048b14e879dd09fcbe5ddee552f19`  
-**Último commit de documentación revisado:** `8be3e8d2cba38e2be41ad81cf4445de35f8f1c6e`  
+**Último commit de código validado:** `2cbc2ccef43048b14e879dd09fcbe5ddee552f19`  
+**Rama actual tras actualización documental:** `9d97252ecb760df17c016269da6810c6f0e42998` (la bitácora puede recibir nuevos commits documentales).  
 **PR asociado:** [#3 — Extract platform-neutral trading domain contracts](https://github.com/marketingfria/Trading-Inteligente/pull/3) (abierto, draft; no fusionado).
 
 ## 1. Objetivo y límites de seguridad
@@ -37,7 +37,9 @@ Trading Inteligente es un sistema de trading algorítmico para criptomonedas, in
 
 ### CI de la revisión actual
 
-La compilación previa del commit `1949a0860acad26db87fc51215ad81599c65d98d` terminó correctamente, pero las correcciones de la auditoría generaron una build nueva. Para el commit `08fd396cb9e3972d6d17b103038e1e905fa92685`, CI Android [48217271757](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271757) y Python [48217271823](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271823) terminaron `success`. El último cambio de código (`2cbc2ccef43048b14e879dd09fcbe5ddee552f19`) añade verificación de clave asociada al recibo anti-replay y un test host de dos procesos; sus runs Android [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905) y Python [48217747949](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747949) están pendientes. No reutilizar el APK anterior como si incluyera este último cambio.
+La compilación previa del commit `1949a0860acad26db87fc51215ad81599c65d98d` terminó correctamente, pero las correcciones de la auditoría generaron una build nueva. Para el commit `08fd396cb9e3972d6d17b103038e1e905fa92685`, CI Android [48217271757](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271757) y Python [48217271823](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271823) terminaron `success`. El último cambio de código (`2cbc2ccef43048b14e879dd09fcbe5ddee552f19`) añade verificación de clave asociada al recibo anti-replay y un test host de dos procesos; sus runs Android [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905) y Python [48217747949](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747949) también terminaron `success`.
+
+Artefacto Android de esa revisión: ID `16242794523`, ZIP SHA-256 `81f6bd50d1f63a52319ea80d0701c8d2b629f29ec74c43fccb577fed013ebe10`. APK extraído: 39,958,117 bytes; SHA-256 `7a5647e1c035ddc0d71b3ff250cc1fd6f357ce250be779f7f33e16222a996ca8`. Se confirmó CPython 3.11, `classes.dex` y bibliotecas ARM64/ARMv7. El Gradle configura el paquete `.test3` y versión `0.1.2-diagnostic`. Falta únicamente la validación física en el teléfono; no confundir CI con instalación real.
 
 La auditoría completa está en [AUDITORIA_CONTINUIDAD_2026-12-09.md](AUDITORIA_CONTINUIDAD_2026-12-09.md).
 
@@ -128,8 +130,8 @@ No repetir estas pruebas sin una razón técnica concreta. La comprobación pend
 
 ## 7. Próximo paso exacto
 
-1. Esperar el resultado del run Android [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905) para el commit `2cbc2ccef43048b14e879dd09fcbe5ddee552f19`.
-2. Si termina `success`, recuperar el ID de artefacto de ese run, descargarlo y verificar APK: existencia, nombre, tamaño, SHA-256, ABI y configuración de paquete `.test3`. No usar el artefacto anterior `16243995155`, porque no contiene las últimas correcciones.
+1. El APK del run Android [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905) ya está descargado y verificado: artefacto `16242794523`.
+2. Entregar/instalar esta build `.test3` en paralelo con `.test2`, sin desinstalar la anterior ni borrar sus datos. El APK extraído tiene SHA-256 `7a5647e1c035ddc0d71b3ff250cc1fd6f357ce250be779f7f33e16222a996ca8`.
 3. Si la verificación es correcta, entregar el APK al usuario con instrucciones breves. No pedir desinstalar `.test2`.
 4. El usuario instala `.test3` en paralelo y ejecuta una sola vez la comprobación específica del nuevo probe. Revisar el resultado literal antes de continuar.
 5. Si algo falla, diagnosticar ese fallo y corregir únicamente lo necesario. Si todo pasa, continuar con la integración real del runtime compartido en Android, no añadir funciones cosméticas.
@@ -164,4 +166,4 @@ Al retomar el proyecto:
 
 ---
 
-**Estado resumido:** CI Android y Python del commit `08fd396...` está en verde. Para el último cambio de código `2cbc2c...`, los runs Android y Python siguen pendientes; no afirmar que esa última revisión está validada hasta que terminen. El artefacto anterior no contiene el último test y no debe entregarse como APK final. La app `.test2` y sus datos deben conservarse. Android todavía no tiene un ciclo PAPER integrado y operativo.
+**Estado resumido:** CI Android y Python del commit de código `2cbc2c...` están en verde. APK `.test3` compilado e inspeccionado, pero todavía no validado en el teléfono. La app `.test2` y sus datos deben conservarse. Android todavía no tiene un ciclo PAPER integrado y operativo.
