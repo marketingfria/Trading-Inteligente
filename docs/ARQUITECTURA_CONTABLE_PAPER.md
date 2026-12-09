@@ -732,3 +732,20 @@ La implementación coordinada del contrato de acción Spot quedó integrada y va
 ### Límites que permanecen
 
 Esta implementación formaliza la intención, no la ejecución. SELL sigue deshabilitada hasta resolver `stop_price`, demostrar inventario base derivado de fills y aprobar la contabilidad correspondiente. La política de riesgo sigue `NOT_APPROVED`; no existe autorización de fills, matching, fill applier ni ciclo PAPER autónomo. No se conectan endpoints privados de Binance, no se usan claves y no hay trading real. No se creó endpoint HTTP de órdenes como efecto colateral.
+
+
+## 30. Auditoría de semántica de `stop_price` — 2026-12-09
+
+Auditoría de solo lectura posterior a la implementación explícita de `trade_action`.
+
+### Hallazgos confirmados
+
+- `CreatePaperOrderRequest` y el contrato portable `CreatePaperOrder` exigen `stop_price` positivo para toda orden MARKET y LIMIT. Para LIMIT LONG, el contrato solo comprueba que `stop_price < limit_price`; no configura ni dispara una orden stop. Para MARKET no existe relación con un precio de entrada o de referencia en el contrato de orden.
+- `PaperOrderService` persiste `stop_price` y lo incluye en el snapshot de idempotencia. `PaperOrderEvaluationService` no lee ni evalúa `stop_price` como condición de activación: la evaluación de BUY usa ask y, para LIMIT, comprueba únicamente `ask <= limit_price` además de las validaciones de datos/reglas de mercado.
+- El servicio de riesgo usa otro contrato, `RiskCheck`, con su propio `entry_price` y `stop_price`; calcula distancia de riesgo y tamaño informativo, y persiste `INFORMATIONAL_ONLY`. Ese cálculo no está vinculado automáticamente al `stop_price` de la orden ni autoriza su ejecución.
+- Por tanto, el campo `stop_price` de una orden no debe presentarse como Stop Loss operativo ni como garantía de limitar pérdidas. Actualmente es un dato requerido y persistido con validación geométrica parcial; no existe protección automática asociada.
+- La evaluación TOCTOU compara símbolo, side, trade_action, tipo, límite y estado; no compara `stop_price`. Como el evaluador no consume ese campo para decidir el resultado y no crea fills, no se ha cambiado el código en esta auditoría. Antes de cualquier consumidor futuro del stop, este deberá formar parte de los snapshots/revalidaciones y de la política de riesgo versionada.
+
+### Decisión y trabajo futuro
+
+No se modifica el contrato ni se elimina el campo en esta fase: hacerlo sin una migración de compatibilidad y sin decidir la semántica rompería clientes/fixtures y podría alterar snapshots de idempotencia. Mantener SELL, SHORT y ejecución deshabilitadas. Antes de implementar órdenes stop o activar PAPER, separar explícitamente: (1) precio/condición de entrada de la orden; (2) stop de riesgo de la estrategia/posición; (3) mecanismo de activación y ejecución del stop. Definir tipos de orden, disparador, precio de referencia, comportamiento ante gaps/datos obsoletos, persistencia, auditoría, idempotencia y protección TOCTOU. El stop de riesgo debe seguir siendo informativo hasta que exista una política aprobada y un mecanismo de ejecución seguro.
