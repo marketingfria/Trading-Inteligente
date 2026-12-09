@@ -654,3 +654,17 @@ Al retomar el proyecto:
 - Este cambio solo hace coherente la lectura del estado expuesto. No introduce identificador de sesión/generación ni conecta el evaluador a un ciclo automático; esa integración sigue bloqueada hasta tener un consumidor concreto y revalidación ante desconexiones concurrentes.
 - Seguridad sin cambios: evaluación PAPER de solo lectura, riesgo `NOT_APPROVED`, sin fills/matching, sin SELL/SHORT ejecutables, sin MARKET, claves privadas ni trading real.
 - Próximo paso: mantener separado el evaluador hasta diseñar un contrato de sesión/generación verificable para un consumidor real. Antes de ello, continuar auditoría del feed y sus límites; no crear un runtime automático ni avanzar a fill applier.
+
+
+## 47. Auditoría de concurrencia entre snapshot del feed y evaluación PAPER — 2026-12-09
+
+- Se releyeron `BinanceTickerStream`, `MarketDataHealthService`, `MarketDataService`, `PaperOrderEvaluationService`, `main.py` y las pruebas de stream, salud y evaluación.
+- Confirmado: el stream publica snapshots coherentes entre hilos bajo `_status_lock`; limpia las marcas globales y por símbolo al abrir una conexión; solo actualiza frescura después de ingerir correctamente una cotización; y cancela la recepción pendiente al detener la tarea.
+- Confirmado: la salud exige frescura por símbolo de la sesión actual. Una cotización persistida que aún esté dentro de su TTL no basta si el símbolo no recibió un evento aceptado en la conexión actual. La desconexión, feed detenido, mensajes antiguos y timestamps futuros degradan el estado.
+- Las pruebas del evaluador verifican que otro símbolo no refresca la orden, que la ausencia/antigüedad/desfase futuro del mensaje bloquea la evaluación y que el resultado sigue siendo estrictamente read-only: `risk_policy=NOT_APPROVED`, `execution_authorized=false`, sin fills, posiciones ni cambios de ledger.
+- Límite arquitectónico confirmado: el evaluador recibe `feed_enabled`, `feed_active`, `connected` y `last_message_at_by_symbol` como argumentos independientes. El snapshot atómico del endpoint de salud no se pasa directamente al evaluador y no existe todavía un consumidor de runtime para evaluarlo.
+- Riesgo futuro, no fallo activo: si un consumidor captura esos argumentos y luego espera una consulta externa mientras el feed se desconecta/reconecta, el conjunto capturado podría seguir pareciendo reciente durante parte de la ventana de frescura aunque pertenezca a la sesión anterior. La comprobación de antigüedad no identifica por sí sola la generación de conexión.
+- Decisión: auditoría sin cambios de código. No introducir ahora un identificador de sesión ni conectar el evaluador sin un consumidor real; evitar infraestructura sin uso. Cuando exista ese consumidor, pasar un único snapshot inmutable con generación de sesión y revalidar que la generación siga activa después de cada espera externa y antes de registrar una evaluación utilizable. Si cambia, descartar el resultado y volver a evaluar con un snapshot nuevo.
+- No se conectó el evaluador al runtime ni se creó ciclo PAPER automático. No se modificó Android/Kotlin/APK. No se habilitaron matching/fills, SELL, SHORT, MARKET ni órdenes reales. La política de riesgo permanece `NOT_APPROVED`.
+- PR #3 permanece abierto, draft y sin fusionar; no se modificó su rama base.
+- Próximo paso: continuar auditoría de componentes con fallos reales y mantener el contrato de sesión como requisito de integración futura; no implementar hasta que exista un llamador concreto y pruebas de carrera reproducibles.
