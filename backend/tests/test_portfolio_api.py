@@ -263,6 +263,7 @@ def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
             portfolio_id=portfolio.id,
             symbol=symbol,
             side="LONG",
+            trade_action="BUY",
             order_type="LIMIT",
             quantity=Decimal("1"),
             limit_price=amount,
