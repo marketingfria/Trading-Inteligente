@@ -97,6 +97,22 @@ def test_create_paper_order_persists_intent_without_risk_approval_or_reservation
         assert reservation is None
 
 
+def test_create_paper_order_rejects_sell_and_short_until_spot_sell_is_supported(paper_order_runtime):
+    _factory, service = paper_order_runtime
+    with pytest.raises(ValueError, match="BUY \\+ LONG"):
+        service.create(CreatePaperOrder(
+            symbol="BTCUSDT", side="LONG", trade_action="SELL",
+            order_type="MARKET", quantity=Decimal("0.001"),
+            stop_price=Decimal("60000"), idempotency_key="sell-order-0001",
+        ))
+    with pytest.raises(ValueError, match="BUY \\+ LONG"):
+        service.create(CreatePaperOrder(
+            symbol="BTCUSDT", side="SHORT", trade_action="BUY",
+            order_type="MARKET", quantity=Decimal("0.001"),
+            stop_price=Decimal("66000"), idempotency_key="short-order-0001",
+        ))
+
+
 def test_create_paper_order_same_idempotency_request_returns_existing_order(paper_order_runtime):
     factory, service = paper_order_runtime
 
