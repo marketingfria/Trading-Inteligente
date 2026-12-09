@@ -6,8 +6,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import PaperCashReservationModel, PaperOrderEventModel, PaperOrderModel, PortfolioModel
-from app.schemas.orders import CancelPaperOrderRequest, PaperOrderResponse
-from trading_engine.domain_contracts import CreatePaperOrder
+from app.schemas.orders import PaperOrderResponse
+from trading_engine.domain_contracts import CancelPaperOrder, CreatePaperOrder
 
 
 class PortfolioMissingForOrderError(Exception):
@@ -88,7 +88,7 @@ class PaperOrderService:
             raise PaperOrderIdempotencyConflictError from exc
 
     def cancel(
-        self, order_id: UUID, request: CancelPaperOrderRequest
+        self, order_id: UUID, request: CancelPaperOrder
     ) -> PaperOrderResponse:
         with self._session_factory.begin() as session:
             portfolio = self._locked_portfolio(session)
