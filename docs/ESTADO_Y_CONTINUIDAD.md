@@ -605,3 +605,16 @@ Al retomar el proyecto:
 - Decisión: auditoría sin cambios de código. Antes de aceptar reservas nuevas como seguras, implementar minPrice/maxPrice de forma coordinada en modelo, migración, aprobación/snapshot, captura, validador, snapshot de reserva y pruebas SQLite/PostgreSQL. Las reglas históricas no deben recibir límites inventados; mantenerlas bloqueadas hasta recaptura y aprobación verificable.
 - No se habilitan PAPER execution, fills, SELL, SHORT ni MARKET. Riesgo sigue `NOT_APPROVED`; no se toca Android/APK.
 - Siguiente paso: implementar únicamente el soporte persistente y fail-closed de `PRICE_FILTER.minPrice/maxPrice`, con migración compatible y pruebas completas; luego reauditar. No avanzar a fill applier ni fusionar PR #3 sin autorización.
+
+
+## 43. Implementación de PRICE_FILTER.minPrice/maxPrice — 2026-12-09
+
+- Corrección añadida en `feature/platform-neutral-domain-contracts`, sin tocar Android/Kotlin/APK.
+- Migración nueva `0026_paper_rule_price_bounds`: añade `min_price`/`max_price` nullable a `paper_trading_rules` y `paper_cash_reservations`. Los registros históricos quedan NULL, sin inferir valores.
+- Las nuevas reglas requieren ambos valores explícitos. Binance `0` se conserva como límite desactivado; los valores positivos se aplican como límites inclusivos. La captura valida formato, coherencia y precisión de ocho decimales.
+- El validador LIMIT rechaza reglas legacy sin límites capturados y precios fuera de rango; tickSize y LOT_SIZE continúan validándose sin redondeo.
+- La reserva congela ambos límites y compara la misma versión/regla durante la revalidación TOCTOU. Triggers SQLite/PostgreSQL protegen la presencia e inmutabilidad de los campos nuevos.
+- Se añadieron pruebas para captura, rangos, valores cero, legacy y migración reversible. Primera CI ejecutó migraciones SQLite/PostgreSQL, Docker Compose, build de backend y runtime smoke con éxito; la suite PostgreSQL detectó un argumento duplicado en un fixture de prueba (no un defecto de producción). Corregido en `1b896f6736a55d31141fb2649f72e0a5457d3486`.
+- CI del SHA corregido aún pendiente; no se declara aprobado hasta que terminen las pruebas completas y backup bundle.
+- PR #3 permanece abierto, draft, sin merge. Seguridad sin cambios: riesgo `NOT_APPROVED`, sin matching/fill applier, SELL/SHORT, MARKET, Binance privado, claves ni trading real.
+- Próximo paso: revisar y corregir cualquier fallo del CI del SHA corregido; solo después de CI verde reauditar el contrato completo de reglas y reservas.
