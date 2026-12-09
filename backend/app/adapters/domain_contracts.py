@@ -4,11 +4,12 @@ Keep this module in the backend adapter layer. The domain package must not
 import this module, FastAPI, or Pydantic.
 """
 from app.schemas.orders import CreatePaperOrderRequest
-from app.schemas.portfolio import CreatePortfolioRequest
+from app.schemas.portfolio import CreatePortfolioRequest, LedgerMovementRequest
 from app.schemas.risk import RiskCheckRequest
 from trading_engine.domain_contracts import (
     CreatePaperOrder,
     CreateVirtualPortfolio,
+    LedgerMovement,
     RiskCheck,
 )
 
@@ -45,4 +46,13 @@ def virtual_portfolio_to_domain(
     return CreateVirtualPortfolio(
         initial_balance=request.initial_balance,
         currency=request.currency,
+    )
+
+
+def ledger_movement_to_domain(request: LedgerMovementRequest) -> LedgerMovement:
+    """Convert a validated HTTP ledger movement into a portable command."""
+    return LedgerMovement(
+        amount=request.amount,
+        idempotency_key=request.idempotency_key,
+        description=request.description,
     )
