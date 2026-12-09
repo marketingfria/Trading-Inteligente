@@ -125,7 +125,7 @@ def reservation_context(tmp_path):
             ))
             order = PaperOrderModel(
                 id=str(uuid4()), portfolio_id=portfolio_id, symbol=symbol,
-                side="LONG", order_type="LIMIT", quantity=Decimal("0.1"),
+                side="LONG", trade_action="BUY", order_type="LIMIT", quantity=Decimal("0.1"),
                 limit_price=Decimal("100"), stop_price=Decimal("95"),
                 status="AWAITING_PRICE", idempotency_key=f"reservation-order-{uuid4()}",
                 created_at=now,
