@@ -191,6 +191,7 @@ def _add_order(
                 portfolio_id=portfolio_id,
                 symbol=symbol,
                 side=side,
+                trade_action="BUY",
                 order_type=order_type,
                 quantity=quantity,
                 limit_price=limit_price,
