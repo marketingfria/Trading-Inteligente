@@ -47,7 +47,7 @@ def evaluation_context():
         ))
         session.add(PaperOrderModel(
             id=order_id, portfolio_id=portfolio_id, symbol="BTCUSDT",
-            side="LONG", order_type="MARKET", quantity=Decimal("0.001"),
+            side="LONG", trade_action="BUY", order_type="MARKET", quantity=Decimal("0.001"),
             limit_price=None, stop_price=Decimal("64000"),
             status="AWAITING_PRICE", idempotency_key="order-key-0001",
             created_at=now,
@@ -90,7 +90,7 @@ def test_market_long_uses_ask_and_is_blocked_without_approved_policy(evaluation_
         assert session.scalar(select(func.count()).select_from(LedgerEntryModel)) == 0
 
 
-def test_short_uses_bid_and_short_limit_is_not_met(evaluation_context):
+def test_short_is_blocked_and_never_uses_bid(evaluation_context):
     engine, factory, market, service, order_id, now = evaluation_context
     add_quote(market, now, bid="100", ask="101")
     with factory.begin() as session:
@@ -102,8 +102,9 @@ def test_short_uses_bid_and_short_limit_is_not_met(evaluation_context):
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at=now, now=now
     )
-    assert result["decision"] == "LIMIT_NOT_MET"
-    assert result["reference_price"] == "100.00000000"
+    assert result["decision"] == "BLOCKED_RISK_POLICY"
+    assert "SHORT" in result["reason"]
+    assert result["reference_price"] is None
 
 
 def test_limit_long_met_is_still_blocked_by_risk_policy(evaluation_context):
