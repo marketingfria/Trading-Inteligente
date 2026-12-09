@@ -14,8 +14,9 @@ android {
         applicationId = "com.marketingfria.tradinginteligente"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // Previous .test2 APK used versionCode 2; increment to allow an update.
+        versionCode = 3
+        versionName = "0.1.2"
         // Keep this diagnostic build separate from any installed stable app.
         applicationIdSuffix = ".test2"
         versionNameSuffix = "-diagnostic"
@@ -31,7 +32,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-
 }
 
 kotlin {
