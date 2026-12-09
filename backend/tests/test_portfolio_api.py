@@ -5,7 +5,9 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 from fastapi.testclient import TestClient
 
 from app.db.base import Base
@@ -544,3 +546,42 @@ def test_cash_movement_api_returns_conflict_when_active_reservation_is_incompati
 
     with SessionLocal() as session:
         assert session.query(LedgerEntryModel).count() == 1
+
+
+
+def test_deposit_rolls_back_if_failure_occurs_after_ledger_entry_insert():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    flush_count = 0
+
+    def fail_after_first_flush(_session, _flush_context):
+        nonlocal flush_count
+        flush_count += 1
+        if flush_count == 1:
+            raise RuntimeError("injected failure after ledger movement insert")
+
+    # The ledger row is flushed inside _record_movement's transaction.
+    # An exception at this point must leave only the original initial deposit.
+    event.listen(Session, "after_flush", fail_after_first_flush)
+    try:
+        with pytest.raises(RuntimeError, match="injected failure"):
+            PortfolioService(SessionLocal).deposit(
+                LedgerMovement(
+                    amount=Decimal("125"),
+                    idempotency_key="deposit-rollback-injected-0001",
+                    description="Depósito con fallo inyectado",
+                )
+            )
+    finally:
+        event.remove(Session, "after_flush", fail_after_first_flush)
+
+    with SessionLocal() as session:
+        entries = session.scalars(
+            select(LedgerEntryModel).order_by(LedgerEntryModel.created_at)
+        ).all()
+        assert len(entries) == 1
+        assert entries[0].entry_type == "INITIAL_DEPOSIT"
+        assert entries[0].amount == Decimal("1000")
+
+    portfolio = PortfolioService(SessionLocal).get()
+    assert portfolio.ledger_balance == Decimal("1000.00000000")
+    assert portfolio.available_balance == Decimal("1000.00000000")
