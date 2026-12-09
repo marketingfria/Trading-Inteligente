@@ -6,7 +6,7 @@
 
 **Última actualización:** 2026-12-09  
 **Rama de trabajo documentada:** `feature/platform-neutral-domain-contracts`  
-**Última referencia CI verificada:** [run 48413538028 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48413538028), sobre el commit `34718e6acd268f2a0a5bc36dc9ffea53b447716b`.  
+**Última referencia CI verificada:** [run 48414543461 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48414543461), sobre el commit `657fff615d571f4f606c41a5aa9d19993e03864e`.  
 **HEAD de la rama:** consultar GitHub al retomar; no usar hashes históricos de esta cabecera como HEAD vigente.  
 **PR asociado:** [#3 — Extract platform-neutral trading domain contracts](https://github.com/marketingfria/Trading-Inteligente/pull/3) (abierto, draft; no fusionado).
 
@@ -668,3 +668,17 @@ Al retomar el proyecto:
 - No se conectó el evaluador al runtime ni se creó ciclo PAPER automático. No se modificó Android/Kotlin/APK. No se habilitaron matching/fills, SELL, SHORT, MARKET ni órdenes reales. La política de riesgo permanece `NOT_APPROVED`.
 - PR #3 permanece abierto, draft y sin fusionar; no se modificó su rama base.
 - Próximo paso: continuar auditoría de componentes con fallos reales y mantener el contrato de sesión como requisito de integración futura; no implementar hasta que exista un llamador concreto y pruebas de carrera reproducibles.
+
+
+## 48. Revalidación de CI y auditoría de las métricas de riesgo — 2026-12-09
+
+- HEAD comprobado en GitHub: `657fff615d571f4f606c41a5aa9d19993e03864e`, rama `feature/platform-neutral-domain-contracts`.
+- CI exacto del commit: run [48414543461](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48414543461), `completed/success`. El job `tests` y todos sus pasos terminaron correctamente, incluidas migraciones SQLite/PostgreSQL, Docker/runtime smoke, suite PostgreSQL y validación del backup bundle.
+- PR #3 sigue abierto, draft y sin fusionar. Base `feature/shared-python-persistence-runtime` sin cambios.
+- Auditoría de solo lectura: se reexaminaron `risk_service.py`, `paper_position_service.py`, `portfolio_service.py`, los esquemas de riesgo, las rutas HTTP y `DISENO_POLITICA_RIESGO_PAPER.md`.
+- Confirmado: `RiskAssessmentService.assess()` calcula `equity_used` con la suma del ledger de efectivo y `existing_exposure` con el nominal histórico de posiciones OPEN. No incorpora valoración de activos, PnL no realizado ni órdenes pendientes con reservas como exposición. La ruta `/api/v1/risk/position-size` devuelve una estimación `INFORMATIONAL_ONLY`; no aprueba simulación ni ejecución.
+- Confirmado: `PaperPositionService.open_position()` reutiliza las constantes informativas 1 %/10 % como guarda interna para registrar posiciones, pero no es un endpoint de órdenes ni un flujo de ejecución/contabilidad PAPER; no genera fills, asientos de ledger ni consume reservas.
+- Estos límites ya están explicados en la auditoría contable de `DISENO_POLITICA_RIESGO_PAPER.md`. No se encontró una regresión nueva que justifique cambiar código en este bloque. No se renombraron campos ni se alteraron fórmulas para evitar cambios de API antes de resolver el modelo contable.
+- Decisión: mantener cualquier resultado como parcial e informativo; no aprobar la política de riesgo ni usar `equity_used` como equity total. La implementación de política versionada sigue pausada hasta disponer de efectivo conciliado, inventario derivado de fills, valoración fresca, PnL/comisiones sin duplicación y exposición que incluya reservas sin doble contabilización.
+- No se conectó el evaluador al runtime; no se habilitaron matching/fills, SELL, SHORT, MARKET ni órdenes reales. No se modificó Android/Kotlin/APK.
+- Siguiente paso: continuar auditoría de la integridad del ciclo de reservas y sus snapshots frente a reglas de mercado y costes; no avanzar a fill applier ni a ejecución hasta resolver política de riesgo y contabilidad.
