@@ -77,8 +77,8 @@ class PaperTradingRuleApprovalService:
         source_reference: str,
         captured_at: datetime,
         tick_size: Decimal,
-        min_price: Decimal | None = None,
-        max_price: Decimal | None = None,
+        min_price: Decimal,
+        max_price: Decimal,
         step_size: Decimal,
         min_quantity: Decimal,
         max_quantity: Decimal,
@@ -128,12 +128,12 @@ class PaperTradingRuleApprovalService:
             validation_status = "PENDING"
 
         numeric_values = (tick_size, step_size, min_quantity, max_quantity, min_notional)
-        price_bounds_present = min_price is not None or max_price is not None
-        if price_bounds_present and (
-            not isinstance(min_price, Decimal) or not min_price.is_finite() or min_price <= 0
-            or not isinstance(max_price, Decimal) or not max_price.is_finite() or max_price < min_price
+        if (
+            not isinstance(min_price, Decimal) or not min_price.is_finite() or min_price < 0
+            or not isinstance(max_price, Decimal) or not max_price.is_finite() or max_price < 0
+            or (max_price > 0 and min_price > max_price)
         ):
-            raise TradingRuleInputError("PRICE_FILTER requiere min_price y max_price coherentes.")
+            raise TradingRuleInputError("PRICE_FILTER requiere min_price/max_price capturados y coherentes; cero indica límite desactivado.")
         if any(not isinstance(value, Decimal) or not value.is_finite() for value in numeric_values):
             raise TradingRuleInputError("Todos los filtros deben ser Decimal finitos.")
         if (
