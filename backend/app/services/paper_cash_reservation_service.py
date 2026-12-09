@@ -11,6 +11,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.db.models import (
     LedgerEntryModel,
     PaperCashReservationModel,
+    PaperCashReservationMovementModel,
+    PaperCashReservationStateModel,
+    PaperOrderLifecycleModel,
     PaperOrderModel,
     PaperTradingRuleModel,
     PortfolioModel,
