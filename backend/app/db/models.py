@@ -723,7 +723,7 @@ class PaperCashReservationStateModel(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     reservation_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("paper_cash_reservations.id", ondelete="RESTRICT"), nullable=False
+        String(36), ForeignKey("paper_cash_reservations.id", ondelete="RESTRICT", name="fk_pcr_state_reservation"), nullable=False
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     remaining_amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
