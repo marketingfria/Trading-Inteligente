@@ -7,7 +7,7 @@
 **Última actualización:** 2026-12-09  
 **Rama de trabajo documentada:** `feature/platform-neutral-domain-contracts`  
 **Último commit validado de la rama:** `b3b2cc649d84e9934052dfd39f2b5809674c5d69`  
-**Rama actual tras actualización documental:** `9d97252ecb760df17c016269da6810c6f0e42998` (la bitácora puede recibir nuevos commits documentales).  
+**HEAD actual de la rama (verificado 2026-12-09):** `322d7a115cf449b4dfa0477f722cf8ec8ed569c9`.  
 **PR asociado:** [#3 — Extract platform-neutral trading domain contracts](https://github.com/marketingfria/Trading-Inteligente/pull/3) (abierto, draft; no fusionado).
 
 ## 1. Objetivo y límites de seguridad
