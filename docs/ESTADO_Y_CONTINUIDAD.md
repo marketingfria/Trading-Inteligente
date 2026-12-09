@@ -592,3 +592,16 @@ Al retomar el proyecto:
 - No se cambia el contrato actual para evitar romper compatibilidad o snapshots de idempotencia sin diseño/migración. Para una fase futura se deben separar precio de entrada, stop de riesgo y mecanismo de activación; definir referencias, gaps, datos obsoletos, persistencia, auditoría, idempotencia y revalidación TOCTOU antes de ejecutar.
 - Se mantiene SELL y SHORT bloqueados, política de riesgo `NOT_APPROVED`, sin fills ni ejecución autónoma. No se habilita trading real ni acceso privado al exchange.
 - Próximo bloque recomendado: auditar coherencia de BUY con filtros de mercado y cantidades (tickSize, stepSize, minQty/maxQty, minNotional y precisión) para confirmar que los datos aprobados se aplican al mismo snapshot de la orden; después, diseñar la política de riesgo persistente/versionada.
+
+
+## 42. Auditoría de filtros de mercado: límite de precio faltante — 2026-12-09
+
+- CI documental previo al bloque: run [48387836882](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48387836882), `completed/success` en el SHA exacto `b83bd97b14f51af6b37d25c27ea6222c22108ec3`. Pasaron migraciones SQLite/PostgreSQL, Docker, runtime smoke, suite PostgreSQL y validación del backup bundle.
+- PR #3 sigue abierto, draft, sin fusionar; rama `feature/platform-neutral-domain-contracts`, base `feature/shared-python-persistence-runtime`.
+- Se inspeccionaron la captura `BinanceSpotRuleCaptureService`, `PaperTradingRuleModel`, `TradingRuleSnapshot`, `PaperTradingRuleValidator` y `PaperCashReservationService`.
+- Hallazgo: `PRICE_FILTER.minPrice` y `PRICE_FILTER.maxPrice` no se capturan, persisten ni validan. Solo se conserva `tickSize`. Una orden LIMIT alineada al tick pero fuera del rango de precio de Binance podría superar el validador y la validación previa a la reserva.
+- LOT_SIZE sí valida `stepSize`, `minQty` y `maxQty`; no hay redondeo silencioso. El nominal mínimo se valida. `NOTIONAL.maxNotional` positivo y filtros desconocidos se rechazan conservadoramente. `MARKET_LOT_SIZE` se ignora hoy porque el alcance actual es LIMIT; no habilitar MARKET hasta incorporarlo.
+- `PERCENT_PRICE` se trata separadamente con referencia dinámica fail-closed y regla pendiente hasta validación. `PERCENT_PRICE_BY_SIDE` se rechaza como filtro no soportado.
+- Decisión: auditoría sin cambios de código. Antes de aceptar reservas nuevas como seguras, implementar minPrice/maxPrice de forma coordinada en modelo, migración, aprobación/snapshot, captura, validador, snapshot de reserva y pruebas SQLite/PostgreSQL. Las reglas históricas no deben recibir límites inventados; mantenerlas bloqueadas hasta recaptura y aprobación verificable.
+- No se habilitan PAPER execution, fills, SELL, SHORT ni MARKET. Riesgo sigue `NOT_APPROVED`; no se toca Android/APK.
+- Siguiente paso: implementar únicamente el soporte persistente y fail-closed de `PRICE_FILTER.minPrice/maxPrice`, con migración compatible y pruebas completas; luego reauditar. No avanzar a fill applier ni fusionar PR #3 sin autorización.
