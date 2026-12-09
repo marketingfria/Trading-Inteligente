@@ -406,7 +406,7 @@ def test_postgresql_reservation_movement_event_reference_is_order_scoped(
                 id=str(uuid4()),
                 reservation_id=reservation_id,
                 order_id=str(order_id),
-                movement_sequence=1,
+                movement_sequence=2,
                 movement_type="RELEASED",
                 amount=Decimal("1"),
                 currency="USDT",
