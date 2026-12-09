@@ -94,7 +94,7 @@ class PaperTradingRuleApprovalService:
             or normalized_quote != "USDT"
             or not normalized_base or len(normalized_base) > 20
             or normalized_base == normalized_quote
-            or not normalized_base.isalnum()
+            or not normalized_base.isascii() or not normalized_base.isalnum()
             or not source_provider or len(source_provider) > 32
             or not source_ref or len(source_ref) > 500
             or not isinstance(captured_at, datetime)
