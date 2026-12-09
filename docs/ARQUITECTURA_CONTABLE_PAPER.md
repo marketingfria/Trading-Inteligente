@@ -387,3 +387,63 @@ Se añadieron dos validadores puros al módulo `paper_lifecycle.py`:
 - `validate_paper_fill_progress()` contrasta la suma acumulada con el estado: `OPEN` exige cero; `PARTIALLY_FILLED` exige estrictamente entre cero y la cantidad solicitada; `FILLED` exige igualdad exacta; `CANCELLED/EXPIRED` pueden conservar fills parciales pero no una ejecución completa; `AWAITING_PRICE/REJECTED` no admiten fills.
 
 Las funciones solo verifican coherencia matemática. No hacen transición, no autorizan matching, no escriben ledger/inventario ni consumen reservas. La precisión es exacta: no se introduce tolerancia flotante ni redondeo implícito. La conformidad con `stepSize` seguirá dependiendo del snapshot de reglas de mercado vigente.
+
+
+## 16. Diseño de migración para movimientos append-only de reserva
+
+La migración de movimientos debe ser **aditiva**: crear una tabla nueva y conservar intacta la cabecera actual `paper_cash_reservations`. No cambiar todavía el CHECK de estados de `paper_orders`, ni conectar el nuevo libro a servicios de ejecución.
+
+### Esquema propuesto
+
+Tabla `paper_cash_reservation_movements`:
+
+- `id`: UUID/identificador de 36 caracteres, PK.
+- `reservation_id`, `order_id`: referencias obligatorias; FK compuesta contra la reserva para impedir asociar un movimiento a otra orden.
+- `movement_sequence`: entero positivo, único por reserva; asignación bajo lock.
+- `movement_type`: `RESERVED`, `CONSUMED`, `RELEASED` o `LEGACY_CLOSED`.
+- `amount`: `Numeric(24,8)`, estrictamente positivo; `currency`: USDT en el alcance inicial.
+- `fill_id`: nullable; obligatorio para un nuevo `CONSUMED`, nulo para RESERVED/RELEASED/LEGACY_CLOSED.
+- `execution_event_id`: nullable; referencia compuesta a evento y orden cuando el movimiento procede de un evento de ejecución.
+- `idempotency_key`: única globalmente.
+- `reason` y `created_at`: motivo auditable y timestamp.
+
+Constraints e índices:
+- CHECK de tipo, importe positivo, secuencia positiva y combinaciones permitidas de referencias.
+- UNIQUE(reservation_id, movement_sequence).
+- Índice único parcial para un único RESERVED por reserva.
+- Índice único parcial sobre fill_id para impedir que el mismo fill consuma dos veces una reserva.
+- Índice único parcial por (execution_event_id, movement_type) para que un mismo evento no libere dos veces la misma reserva.
+- FK compuesta reservation_id/order_id y fill_id/order_id; añadir UNIQUE(id, order_id) a las tablas referenciadas si el motor lo requiere.
+- Triggers append-only UPDATE/DELETE en SQLite y PostgreSQL, equivalentes a los de eventos y fills.
+
+### Compatibilidad con datos existentes
+
+La migración debe crear un movimiento RESERVED por cada cabecera existente:
+- Reserva ACTIVE: RESERVED por el importe original; remanente inicial igual al importe completo.
+- Reserva RELEASED: RESERVED y LEGACY_CLOSED por el importe completo.
+- Reserva CONSUMED histórica: RESERVED y LEGACY_CLOSED por el importe completo.
+
+`LEGACY_CLOSED` es un marcador técnico exclusivo de backfill: conserva el hecho de que la cabecera antigua ya estaba resuelta, pero **no afirma** que existió un fill, un débito de ledger ni inventario. No debe ser emitido por servicios nuevos. Así evitamos convertir una etiqueta histórica CONSUMED en una liquidación económica no demostrada. La migración no modifica ni reinterpreta el ledger.
+
+Antes de ejecutar el backfill, una prueba de migración debe comprobar que no existan estados desconocidos y que cada reserva tenga exactamente una fila inicial. La operación debe ser transaccional donde el motor lo permita; el downgrade elimina solo la tabla/índices/triggers nuevos y nunca borra ni modifica las cabeceras anteriores.
+
+### Invariantes de servicio (no expresables con CHECK de una sola fila)
+
+Bajo el lock de cartera → orden → reserva, el servicio calcula:
+`remaining = RESERVED - SUM(CONSUMED) - SUM(RELEASED) - SUM(LEGACY_CLOSED)`.
+Debe rechazar importes no positivos, exceso sobre la reserva, secuencias repetidas, idempotencia conflictiva, consumo sin fill o consumo duplicado. `LEGACY_CLOSED` solo se acepta durante backfill, nunca desde la API.
+
+Para nuevos movimientos:
+- CONSUMED debe ser exactamente el efectivo de liquidación del fill (nominal + fee USDT en compra), con referencia al fill.
+- RELEASED representa únicamente el exceso devuelto o el remanente cancelado/expirado.
+- Un fill y su CONSUMED, ledger, inventario, evento y proyección de orden se escribirán en una sola transacción.
+- El remanente y el estado de la cabecera se concilian en cada operación; la cabecera no sustituye al historial.
+
+### Orden de despliegue
+
+1. Crear la tabla/modelo y backfill con pruebas SQLite y PostgreSQL; no cambiar el comportamiento de servicios.
+2. Probar downgrade/upgrade y append-only, incluidos datos ACTIVE/RELEASED/CONSUMED heredados.
+3. Solo después, diseñar juntos la ampliación de estados de orden y la transición de cancelación para órdenes parciales. No abrir automáticamente ninguna orden antigua.
+4. Implementar movimientos nuevos solo junto con el servicio transaccional de fill y la contabilidad/inventario atómicos.
+
+La política de riesgo continúa sin aprobación. Esta especificación no autoriza reservas nuevas, fills, matching ni ejecución.
