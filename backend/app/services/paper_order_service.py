@@ -133,7 +133,7 @@ class PaperOrderService:
             execution_event = PaperExecutionEventModel(
                 id=str(uuid4()), order_id=order.id, event_type="CANCELLED",
                 from_status="AWAITING_PRICE", to_status="CANCELLED",
-                idempotency_key=f"cancel:{request.idempotency_key}",
+                idempotency_key=f"cancel:{uuid4()}",
                 payload={"reason": "USER_CANCELLED", "source": "paper_order_service"},
                 created_at=now,
             )
@@ -187,7 +187,7 @@ class PaperOrderService:
                     amount=reservation_state.remaining_amount + reservation.amount,
                     currency=reservation.currency, fill_id=None,
                     execution_event_id=execution_event.id,
-                    idempotency_key=f"release:{reservation.id}:cancel:{request.idempotency_key}",
+                    idempotency_key=f"release:{uuid4()}",
                     reason="Liberación íntegra por cancelación de orden PAPER no ejecutada.",
                     created_at=now,
                 ))
