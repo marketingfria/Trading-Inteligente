@@ -22,6 +22,7 @@ from app.services.authenticated_backtest_service import AuthenticatedBacktestSer
 from app.services.market_data_service import MarketDataService
 from app.services.market_data_health_service import MarketDataHealthService
 from app.services.application_runtime import create_application_runtime
+from app.adapters.domain_contracts import virtual_portfolio_to_domain
 from app.services.portfolio_service import (
     IdempotencyConflictError,
     InsufficientBalanceError,
@@ -314,7 +315,7 @@ def create_app(
     )
     def create_portfolio(request: CreatePortfolioRequest, http_request: Request) -> PortfolioResponse:
         try:
-            return http_request.app.state.portfolio_service.create(request)
+            return http_request.app.state.portfolio_service.create(virtual_portfolio_to_domain(request))
         except PortfolioAlreadyExistsError:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
