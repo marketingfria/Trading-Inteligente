@@ -749,3 +749,26 @@ Auditoría de solo lectura posterior a la implementación explícita de `trade_a
 ### Decisión y trabajo futuro
 
 No se modifica el contrato ni se elimina el campo en esta fase: hacerlo sin una migración de compatibilidad y sin decidir la semántica rompería clientes/fixtures y podría alterar snapshots de idempotencia. Mantener SELL, SHORT y ejecución deshabilitadas. Antes de implementar órdenes stop o activar PAPER, separar explícitamente: (1) precio/condición de entrada de la orden; (2) stop de riesgo de la estrategia/posición; (3) mecanismo de activación y ejecución del stop. Definir tipos de orden, disparador, precio de referencia, comportamiento ante gaps/datos obsoletos, persistencia, auditoría, idempotencia y protección TOCTOU. El stop de riesgo debe seguir siendo informativo hasta que exista una política aprobada y un mecanismo de ejecución seguro.
+
+
+## 31. Auditoría de filtros de mercado Spot — 2026-12-09
+
+Auditoría de solo lectura de la captura pública `exchangeInfo`, la regla versionada, el validador de órdenes LIMIT y la reserva de efectivo.
+
+### Hallazgos confirmados
+
+- `BinanceSpotRuleCaptureService` captura `PRICE_FILTER.tickSize`, `LOT_SIZE.stepSize/minQty/maxQty` y el nominal mínimo de `MIN_NOTIONAL`/`NOTIONAL`. El modelo `PaperTradingRuleModel`, `TradingRuleSnapshot` y la reserva persistida no contienen los límites `PRICE_FILTER.minPrice` ni `PRICE_FILTER.maxPrice`.
+- El parser de captura actualmente lee `tickSize` de `PRICE_FILTER` e ignora esos dos límites. `PaperTradingRuleValidator` comprueba el múltiplo de `tickSize`, pero no comprueba el rango mínimo/máximo de precio. Por tanto, una orden LIMIT cuyo precio esté alineado con tickSize pero fuera de minPrice/maxPrice puede superar la validación interna.
+- La reserva de efectivo invoca el mismo validador y congela tickSize/stepSize/cantidades/nominal, pero no puede congelar ni comprobar límites de precio que el modelo no representa. El defecto afecta tanto a la aceptación de la reserva como a la evidencia de reglas usada para ella.
+- La captura rechaza `NOTIONAL.maxNotional` positivo porque el modelo no lo representa; ese comportamiento es conservador. Los filtros desconocidos, incluido `PERCENT_PRICE_BY_SIDE`, también se rechazan en vez de ignorarse.
+- `MARKET_LOT_SIZE` está en la lista de filtros ignorados. La fase actualmente validada es LIMIT LONG, no MARKET; no se debe ampliar a órdenes MARKET sin modelar y aplicar ese filtro.
+- La validación actual de LOT_SIZE rechaza cantidades que no sean múltiplos de stepSize y las que queden fuera de minQty/maxQty; no aplica redondeo silencioso. El precio se valida por tickSize, pero carece del control minPrice/maxPrice descrito arriba.
+- `PERCENT_PRICE` tiene un flujo de referencia dinámico separado y fail-closed. La captura deja la regla pendiente y la aprobación se bloquea hasta que exista validación de referencia. El evaluador comprueba el snapshot/versionado y no autoriza ejecución.
+
+### Decisión y trabajo requerido
+
+No se modifica código durante esta auditoría. El defecto de minPrice/maxPrice debe corregirse antes de considerar fiables nuevas reservas PAPER. La corrección coordinada debe añadir ambos campos a modelo, migración, aprobación/snapshot, captura Binance, validación, snapshot de reserva y pruebas SQLite/PostgreSQL; preservar las reglas históricas sin inventar límites y mantenerlas no ejecutables hasta una nueva captura/validación aprobada. El validador debe rechazar precios fuera de rango y conservar la validación exacta de tickSize sin redondear.
+
+Antes de habilitar MARKET, deben modelarse y validarse sus filtros propios, incluidos `MARKET_LOT_SIZE` y la semántica de `MIN_NOTIONAL`/`NOTIONAL` para mercado. Antes de admitir cualquier filtro nuevo, se debe capturar/versionar su configuración completa y comprobarla en la misma versión de regla usada por la orden/reserva.
+
+No se habilitan fills, matching, SELL, SHORT ni ejecución autónoma. La política de riesgo sigue `NOT_APPROVED`; PR #3 permanece draft y sin fusionar.
