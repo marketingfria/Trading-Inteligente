@@ -105,6 +105,7 @@ def test_adapters_do_not_mutate_original_pydantic_requests():
     request = CreatePaperOrderRequest(
         symbol="BTCUSDT",
         side="LONG",
+        trade_action="BUY",
         order_type="LIMIT",
         quantity="0.001",
         stop_price="60000",
