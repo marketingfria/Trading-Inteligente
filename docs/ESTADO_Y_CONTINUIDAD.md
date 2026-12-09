@@ -422,3 +422,14 @@ Al retomar el proyecto:
 - PR #3 permanece `open`, `draft=true`, `merged=false`; rama `feature/platform-neutral-domain-contracts`, HEAD `db66d3ed260920fcb27870ac666fdbfa63289617`. No se fusionó ni desplegó la migración en una base activa.
 - La migración 0022 y su prueba están validadas por CI, pero los movimientos solo contienen backfill histórico. Los servicios no emiten aún CONSUMED/RELEASED nuevos y no existe todavía fill applier transaccional.
 - Próximo bloque: diseñar y probar la ampliación compatible de estados de orden y cancelación parcial; después coordinar fill, movimiento de reserva, ledger e inventario en una única transacción. Mantener política de riesgo y ejecución cerradas.
+
+
+## 30. Auditoría de estados de orden y cancelación — 2026-12-09
+
+- Inspección directa de `PaperOrderModel`, `PaperOrderService.cancel()`, `PaperOrderEventModel`, `PaperExecutionEventModel`, `PaperFillModel` y migración 0019.
+- Hecho: el CHECK persistido de `paper_orders.status` solo permite AWAITING_PRICE/CANCELLED. El servicio de cancelación solo acepta AWAITING_PRICE y libera la cabecera de reserva completa; no escribe todavía movimientos en la tabla 0022.
+- Hecho: la tabla append-only `paper_execution_events` ya contempla eventos ORDER_OPENED, PARTIALLY_FILLED, FILLED, CANCELLED, EXPIRED y VALIDATION_REJECTED, con from_status/to_status. Los fills son append-only pero no actualizan estado, ledger, inventario ni reserva.
+- Decisión de diseño: ampliar el CHECK de estados sin promover órdenes antiguas; usar eventos de ejecución para nuevas transiciones; cancelar OPEN liberando el remanente y cancelar PARTIALLY_FILLED conservando fills liquidados y liberando solo el remanente. Los eventos legacy de creación/cancelación se preservan para idempotencia histórica.
+- No se modificó código operativo ni se cambió la APK. No se crearon fills, no se consumieron/liberaron nuevas reservas, no se conectó Binance y no se habilitó ejecución.
+- Próximo paso: revisar el estado de la cabecera de reserva y especificar la migración compatible de estados/proyección antes de modificar el servicio de cancelación. Después implementar pruebas de migración, idempotencia, rollback y concurrencia; el fill applier permanece bloqueado hasta resolver riesgo y contabilidad atómica.
+- PR #3 permanece draft, abierto y sin fusionar. CI de los commits documentales de este bloque debe verificarse por SHA exacto.
