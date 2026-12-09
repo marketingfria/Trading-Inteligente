@@ -648,3 +648,14 @@ E. Diseñar/implementar el fill applier atómico solo cuando exista una polític
 ### Bloqueos de seguridad
 
 Todo lo anterior es diseño. No se añadieron columnas, tablas, migraciones ni servicios en este bloque. Riesgo continúa `NOT_APPROVED`; no se abre lifecycle, no se crea fill, no hay matching ni ejecución autónoma. Binance privado y trading real permanecen deshabilitados.
+
+
+## 25. Identidad explícita base/quote — implementación validada — 2026-12-09
+
+- Se añadió `base_asset` a las reglas PAPER. Es nullable únicamente para preservar registros históricos; los nuevos borradores exigen base explícita, validada y normalizada en mayúsculas, distinta de `quote_asset`.
+- La captura de Binance Spot obtiene `baseAsset` y `quoteAsset` desde `exchangeInfo`; no deduce el activo base recortando el símbolo. La validación y el snapshot exigen identidad explícita y fallan cerrados ante reglas legacy sin base.
+- Migración Alembic `0024_paper_rule_asset_identity`: columna nullable para conservar legacy, protección de nuevas inserciones y de la identidad ya persistida mediante triggers SQLite/PostgreSQL. El downgrade elimina triggers y columna.
+- Pruebas cubren captura, validación, reglas históricas, preservación de registros, rechazo de nuevas reglas sin base, inmutabilidad y downgrade. Se corrigieron fixtures/rutas de sustitución de reglas para conservar `base_asset`.
+- Commit validado: `484830736a97309b6580afdef0c395454aa79ef8`. CI exacto [48311774301](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48311774301): `completed/success`.
+- Este bloque solo fija identidad de activos. No añade BUY/SELL a órdenes, no crea inventario ni fills, no cambia el servicio de ejecución y no autoriza operaciones. Riesgo sigue `NOT_APPROVED`; Binance privado y trading real continúan deshabilitados.
+- Siguiente bloque recomendado: separar explícitamente la acción Spot `BUY/SELL` de la dirección `LONG/SHORT`, manteniendo SHORT no ejecutable, con contratos portables, adaptadores, validación y pruebas. No implementar fill applier.
