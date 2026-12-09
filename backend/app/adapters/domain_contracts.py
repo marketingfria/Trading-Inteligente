@@ -4,6 +4,7 @@ Keep this module in the backend adapter layer. The domain package must not
 import this module, FastAPI, or Pydantic.
 """
 from app.schemas.orders import CancelPaperOrderRequest, CreatePaperOrderRequest
+from app.schemas.positions import ClosePaperPositionRequest, OpenPaperPositionRequest
 from app.schemas.portfolio import CreatePortfolioRequest, LedgerMovementRequest
 from app.schemas.risk import RiskCheckRequest
 from trading_engine.domain_contracts import (
@@ -11,6 +12,8 @@ from trading_engine.domain_contracts import (
     CreatePaperOrder,
     CreateVirtualPortfolio,
     LedgerMovement,
+    OpenPaperPosition,
+    ClosePaperPosition,
     RiskCheck,
 )
 
@@ -31,6 +34,23 @@ def paper_order_to_domain(request: CreatePaperOrderRequest) -> CreatePaperOrder:
         limit_price=request.limit_price,
         idempotency_key=request.idempotency_key,
     )
+
+
+def open_paper_position_to_domain(request: OpenPaperPositionRequest) -> OpenPaperPosition:
+    """Convert a validated HTTP position request into a portable command."""
+    return OpenPaperPosition(
+        symbol=request.symbol, side=request.side, quantity=request.quantity,
+        entry_price=request.entry_price, stop_price=request.stop_price,
+        idempotency_key=request.idempotency_key,
+        round_trip_fee_bps=request.round_trip_fee_bps,
+        round_trip_spread_bps=request.round_trip_spread_bps,
+        round_trip_slippage_bps=request.round_trip_slippage_bps,
+    )
+
+
+def close_paper_position_to_domain(request: ClosePaperPositionRequest) -> ClosePaperPosition:
+    """Convert a validated HTTP close request into a portable command."""
+    return ClosePaperPosition(idempotency_key=request.idempotency_key)
 
 
 def risk_check_to_domain(request: RiskCheckRequest) -> RiskCheck:
