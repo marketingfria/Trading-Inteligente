@@ -14,7 +14,6 @@ from typing import Literal
 Side = Literal["LONG", "SHORT"]
 OrderType = Literal["MARKET", "LIMIT"]
 _SYMBOL = re.compile(r"^[A-Z0-9._-]{2,32}$")
-_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 _MAX_MONEY = Decimal("1000000000")
 _MAX_DECIMAL = Decimal("9999999999999999.99999999")
 
@@ -32,8 +31,9 @@ def _validate_symbol(symbol: str) -> None:
 
 
 def _validate_idempotency_key(key: str) -> None:
-    if not isinstance(key, str) or _IDEMPOTENCY_KEY.fullmatch(key) is None:
-        raise ValueError("idempotency_key no cumple el formato admitido.")
+    # Match the existing API schema: length only, with no character pattern.
+    if not isinstance(key, str) or not 8 <= len(key) <= 128:
+        raise ValueError("idempotency_key debe tener entre 8 y 128 caracteres.")
 
 
 @dataclass(frozen=True, slots=True)
