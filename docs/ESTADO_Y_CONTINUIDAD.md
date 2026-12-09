@@ -492,3 +492,15 @@ Al retomar el proyecto:
 - PR #3 sigue open/draft/merged=false; no se fusionó ni se cambió su base.
 - Seguridad: no se habilitó OPEN, matching, fills, ciclo PAPER autónomo, Binance ni trading real. No se modificó APK ni se pidió prueba física.
 - Próximo bloque: diseñar consumo parcial de reserva y servicio de aplicación de fills, sin implementarlos hasta tener estados/transiciones, idempotencia, ledger, fees, inventario y política de riesgo formalmente conciliados.
+
+
+## 34. Verificación de CI y continuidad tras integración inicial — 2026-12-09
+
+- Rama: `feature/platform-neutral-domain-contracts`; HEAD comprobado: `9ecd4fdaaf98a68fe2b4b5c2023aacedd877e611`.
+- CI del commit de integración `6f663f27e39e73a0ecabcd17c849b47165742f41`: [run 48303635500](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48303635500), `completed/success`; job `tests` success.
+- CI de este documento/commit `9ecd4fdaaf98a68fe2b4b5c2023aacedd877e611`: [run 48303642714](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48303642714), `completed/success`; job `tests` success.
+- PR #3 verificado: `open`, `draft`, `merged=false`; base sigue `feature/shared-python-persistence-runtime`. No se fusionó, cerró ni cambió base.
+- La inspección confirma que las reservas activas se concilian desde el libro append-only y la proyección lateral; una discrepancia bloquea el cálculo normal de disponibilidad y el diagnóstico retiene conservadoramente el importe original.
+- La integración solo cubre creación de orden, reserva completa y cancelación de orden sin fills. No soporta consumo parcial ni cancelación de remanentes después de fills.
+- Próximo paso: diseñar el libro append-only de inventario/movimientos de activo base Spot y sus constraints, backfill (sin inventar inventario histórico), signos, comisiones USDT, idempotencia, prevención de saldo negativo y conciliación. No implementar todavía el fill applier hasta completar el diseño contable y de autorización.
+- Seguridad: política de riesgo continúa `NOT_APPROVED`; sin OPEN, matching, fills, ciclo autónomo, conexión Binance ni trading real. Android permanece diagnóstico; no se modificó APK ni se solicita repetir pruebas físicas.
