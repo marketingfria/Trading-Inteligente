@@ -629,3 +629,14 @@ Al retomar el proyecto:
 - PR #3 permanece abierto, draft, sin merge; base feature/shared-python-persistence-runtime intacta. No se modificó Android/APK ni se habilitó ejecución.
 - Límite pendiente: el evaluador todavía recibe el estado del feed como argumentos de su llamador; antes de integrarlo en un ciclo de runtime debe alimentarse con un snapshot coherente y reciente de conexión/sesión y frescura por símbolo, y revalidarse ante desconexión o reconexión concurrente. No hay un ciclo de trading conectado actualmente.
 - Próximo paso: auditar la coherencia temporal del snapshot de estado del feed y el comportamiento de reconexión/desconexión concurrente. No avanzar a fill applier, matching, política de riesgo ejecutable ni fusión del PR.
+
+
+## 45. Orden atómico de invalidación al reconectar el feed — 2026-12-09
+
+- La auditoría de la reconexión identificó una ventana pequeña: el stream publicaba `connected=True` antes de limpiar las marcas de frescura global y por símbolo de la sesión anterior. Un lector concurrente podía observar temporalmente conexión nueva junto con timestamps antiguos.
+- Se corrigió el orden en `backend/app/services/binance_ticker_stream.py`: primero se limpian `last_message_at` y `last_message_at_by_symbol`; después se publica `connected=True`. No se elimina el histórico de cotizaciones ni se cambia la validación de datos.
+- Commit: `2731a1150b09e92f3c7d72854ce59afc68ae0ed7`. CI exacto: run [48408369825](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48408369825), `completed/success`; job `tests` superado.
+- PR #3 permanece abierto, draft, sin merge; base `feature/shared-python-persistence-runtime` intacta.
+- Auditoría de integración: `main.py` captura un estado del stream para la API de salud, mientras que `PaperOrderEvaluationService.evaluate()` recibe flags y mapa de frescura como argumentos separados. El evaluador aún no tiene endpoint ni llamador de ciclo de trading. Por tanto, no se debe conectar todavía a un runtime que conserve esos argumentos a través de esperas externas: una desconexión/reconexión concurrente podría invalidar el snapshot mientras la evaluación sigue en curso.
+- Próximo paso seguro: definir un contrato único e inmutable de estado del feed con identificador de sesión/generación y exigir revalidación de esa generación antes de devolver cualquier evaluación utilizable. Implementarlo solo cuando haya un consumidor concreto y pruebas de concurrencia que lo justifiquen; no introducir ahora un ciclo automático.
+- Seguridad sin cambios: evaluación PAPER de solo lectura, política de riesgo `NOT_APPROVED`, sin fills/matching, sin SELL/SHORT ejecutables, sin claves privadas ni trading real. No modificar Android/APK ni fusionar PR #3.
