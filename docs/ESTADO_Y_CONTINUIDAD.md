@@ -580,3 +580,15 @@ Al retomar el proyecto:
 - PR #3 permanece abierto, draft y sin fusionar; no se cambió su rama base.
 - Seguridad: riesgo `NOT_APPROVED`; no matching, fill applier, ejecución PAPER autónoma, Binance privado, claves ni operaciones reales.
 - Siguiente paso recomendado: auditar en detalle el contrato `stop_price` y la coherencia de las órdenes BUY con las reglas de mercado, sin habilitar SELL. Después, cerrar una política de riesgo persistente/versionada y la contabilidad/inventario conciliables antes de diseñar la aplicación atómica de fills. No fusionar el PR sin autorización explícita.
+
+
+## 41. Resultado de auditoría de `stop_price` — 2026-12-09
+
+- Auditoría realizada sin cambios de código en `feature/platform-neutral-domain-contracts`.
+- La request API y el contrato portable requieren `stop_price` positivo para MARKET y LIMIT. En LIMIT LONG solo se valida que quede por debajo de `limit_price`; MARKET no relaciona ese campo con un precio de entrada.
+- La orden persiste `stop_price` y lo incluye en idempotencia. El evaluador no lo usa como trigger: BUY se evalúa con ask y LIMIT compara ask con `limit_price`.
+- El cálculo de riesgo usa un `RiskCheck.stop_price` independiente junto a `entry_price`; genera una estimación `INFORMATIONAL_ONLY`, no conecta ese stop con la orden ni autoriza ejecución.
+- Conclusión: el `stop_price` de la orden no es un Stop Loss operativo ni garantiza limitar pérdidas. No hay trigger ni mecanismo de protección automática. No debe anunciarse como protección activa.
+- No se cambia el contrato actual para evitar romper compatibilidad o snapshots de idempotencia sin diseño/migración. Para una fase futura se deben separar precio de entrada, stop de riesgo y mecanismo de activación; definir referencias, gaps, datos obsoletos, persistencia, auditoría, idempotencia y revalidación TOCTOU antes de ejecutar.
+- Se mantiene SELL y SHORT bloqueados, política de riesgo `NOT_APPROVED`, sin fills ni ejecución autónoma. No se habilita trading real ni acceso privado al exchange.
+- Próximo bloque recomendado: auditar coherencia de BUY con filtros de mercado y cantidades (tickSize, stepSize, minQty/maxQty, minNotional y precisión) para confirmar que los datos aprobados se aplican al mismo snapshot de la orden; después, diseñar la política de riesgo persistente/versionada.
