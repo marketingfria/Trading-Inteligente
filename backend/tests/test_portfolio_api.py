@@ -623,3 +623,27 @@ def test_withdrawal_rolls_back_if_failure_occurs_after_ledger_entry_insert():
     portfolio = PortfolioService(SessionLocal).get()
     assert portfolio.ledger_balance == Decimal("1000.00000000")
     assert portfolio.available_balance == Decimal("1000.00000000")
+
+def test_create_portfolio_rolls_back_if_failure_occurs_after_initial_ledger_insert():
+    flush_count = 0
+
+    def fail_after_ledger_flush(_session, _flush_context):
+        nonlocal flush_count
+        flush_count += 1
+        if flush_count == 2:
+            raise RuntimeError("injected failure after initial ledger insert")
+
+    # The portfolio row is flushed first and the initial ledger row second.
+    # A failure after the second flush must roll back both records.
+    event.listen(Session, "after_flush", fail_after_ledger_flush)
+    try:
+        with pytest.raises(RuntimeError, match="injected failure"):
+            client.post("/api/v1/portfolio", json={"initial_balance": "1000"})
+    finally:
+        event.remove(Session, "after_flush", fail_after_ledger_flush)
+
+    with SessionLocal() as session:
+        assert session.query(PortfolioModel).count() == 0
+        assert session.query(LedgerEntryModel).count() == 0
+
+    assert client.get("/api/v1/portfolio").status_code == 404
