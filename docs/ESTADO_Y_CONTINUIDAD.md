@@ -308,3 +308,16 @@ Al retomar el proyecto:
 - Decisión: pausar la creación del modelo de política de riesgo hasta resolver valoración/equity y exposición comprometida. Las reservas deben contarse como exposición pendiente y no duplicarse al convertirse en fills.
 - No se cambió código, APK, migraciones ni pruebas del teléfono. No Binance, claves ni órdenes.
 - Próximo paso: diseñar el modelo contable PAPER (ledger de efectivo + inventario por activo + valoración de mercado + conciliación) y definir transición atómica de reserva/fill. Solo después implementar política de riesgo.
+
+
+## 20. Diseño de arquitectura contable PAPER Spot — 2026-12-09
+
+- Rama: `feature/platform-neutral-domain-contracts`; PR #3 sigue abierto, draft y sin fusionar.
+- Verificación CI del commit previo `f3ed0e6ef3b085f59029b232c048699347cdacbe`: run [48232965781](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48232965781), `completed/success` (workflow Python checks, evento push, SHA exacto).
+- Inspección directa de `models.py`, migración `0021_paper_execution_records.py`, `market_data_service.py`, `paper_runtime.py`, evaluador, reserva y estimador.
+- Confirmado: existen ledger USDT, cotizaciones con validación de frescura (5 s por defecto), reservas con snapshots de coste/reglas, eventos/fills append-only y registros de posición; no existe aún aplicación integrada de fills, inventario derivado, PnL/equity completo, conciliación integral ni ciclo PAPER.
+- Se creó `docs/ARQUITECTURA_CONTABLE_PAPER.md` con diseño de efectivo, inventario, valoración, PnL, exposición comprometida, transición atómica reserva→fill, conciliación, precisión, idempotencia, locks y secuencia segura.
+- Decisiones: fills serán el hecho económico de origen; el ledger y los movimientos de activos serán append-only; posiciones serán proyecciones; no se contará dos veces reserva y activo; comisión no USDT se bloquea en el primer alcance salvo soporte explícito; no se fijan límites de riesgo.
+- Se detectó además que la reserva actual no representa consumo parcial y que el estado de orden actual solo admite `AWAITING_PRICE/CANCELLED`; ambos deben diseñarse antes de permitir fills parciales.
+- No se modificó código operativo, modelos, migraciones, APK ni pruebas Android. No se crearon fills ni se conectó Binance ni se habilitó ejecución.
+- Siguiente paso: auditar la semántica exacta de signos/tipos del ledger y diseñar el contrato/máquina de estados de fill con pruebas, antes de modificar tablas o servicios.
