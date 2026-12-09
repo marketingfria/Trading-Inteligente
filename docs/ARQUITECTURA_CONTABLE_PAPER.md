@@ -659,3 +659,22 @@ Todo lo anterior es diseño. No se añadieron columnas, tablas, migraciones ni s
 - Commit validado: `484830736a97309b6580afdef0c395454aa79ef8`. CI exacto [48311774301](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48311774301): `completed/success`.
 - Este bloque solo fija identidad de activos. No añade BUY/SELL a órdenes, no crea inventario ni fills, no cambia el servicio de ejecución y no autoriza operaciones. Riesgo sigue `NOT_APPROVED`; Binance privado y trading real continúan deshabilitados.
 - Siguiente bloque recomendado: separar explícitamente la acción Spot `BUY/SELL` de la dirección `LONG/SHORT`, manteniendo SHORT no ejecutable, con contratos portables, adaptadores, validación y pruebas. No implementar fill applier.
+
+
+## 26. Contrato Spot BUY/SELL separado de LONG/SHORT — especificación previa a implementación
+
+La auditoría del código actual confirma que `side` está almacenado en `paper_orders`, forma parte del contrato portable y de la API, y además determina el precio de referencia (LONG usa ask; SHORT usa bid) y la validación del límite. Por tanto, añadir un campo aislado sin migrar esas dependencias produciría decisiones de precio semánticamente incorrectas.
+
+### Semántica obligatoria
+
+- `trade_action` representa la operación Spot sobre inventario: `BUY` o `SELL`.
+- `side` representa la dirección de la estrategia/posición: `LONG` o `SHORT`. No es sinónimo de compra/venta.
+- En el alcance inicial Spot LONG-only, las intenciones ejecutables deberán ser `side=LONG`; `trade_action=BUY` adquiere activo base y `trade_action=SELL` reduce inventario base previamente conciliado. Una orden `side=SHORT` se rechaza para ejecución, aunque se pueda conservar como dato analítico no ejecutable.
+- Precio de referencia y condición LIMIT deben derivarse de `trade_action`: BUY usa ask y solo satisface límite si ask <= limit_price; SELL usa bid y solo satisface límite si bid >= limit_price. Nunca derivarlos de `side`.
+- `stop_price` no debe reinterpretarse como trigger de venta ni usarse para autorizar una orden. Su semántica actual está acoplada a LONG/SHORT; antes de aceptar SELL deberá definirse si se conserva como dato analítico o se reemplaza por un contrato separado de protección. Hasta entonces, el nuevo flujo SELL permanece rechazado.
+- Persistencia debe guardar la acción explícita en la orden y en el payload de auditoría/idempotencia. La migración debe preservar filas antiguas sin inventar su acción; las órdenes legacy quedan no ejecutables hasta reconciliación explícita. No deducir BUY/SELL de LONG/SHORT.
+- Actualizar de forma coordinada contratos portables, adaptadores Pydantic, request/response API, modelo SQLAlchemy, migración Alembic, servicio de órdenes, evaluador de mercado, eventos/auditoría y pruebas SQLite/PostgreSQL. La app Android debe permanecer compatible; no tocar APK en este bloque salvo que se demuestre que consume este endpoint y requiere adaptación.
+
+### Criterio de aceptación y bloqueo
+
+Pruebas obligatorias: BUY toma ask y valida ask <= límite; SELL toma bid y valida bid >= límite; side SHORT se rechaza para ejecución; BUY/SELL no se deducen de LONG/SHORT; payload e idempotencia distinguen acciones; legacy sin acción queda bloqueada; migración preserva datos y downgrade; no cambia riesgo, reserva, fills, ledger ni inventario. Esta especificación no habilita ejecución. Política de riesgo sigue `NOT_APPROVED`; fill applier y matching permanecen bloqueados.
