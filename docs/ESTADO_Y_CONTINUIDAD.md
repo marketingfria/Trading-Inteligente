@@ -6,8 +6,8 @@
 
 **Última actualización:** 2026-12-09  
 **Rama de trabajo documentada:** `feature/platform-neutral-domain-contracts`  
-**Último commit validado de la rama:** `b3b2cc649d84e9934052dfd39f2b5809674c5d69`  
-**HEAD actual de la rama (verificado 2026-12-09):** `322d7a115cf449b4dfa0477f722cf8ec8ed569c9`.  
+**Última referencia CI verificada:** [run 48413538028 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48413538028), sobre el commit `34718e6acd268f2a0a5bc36dc9ffea53b447716b`.  
+**HEAD de la rama:** consultar GitHub al retomar; no usar hashes históricos de esta cabecera como HEAD vigente.  
 **PR asociado:** [#3 — Extract platform-neutral trading domain contracts](https://github.com/marketingfria/Trading-Inteligente/pull/3) (abierto, draft; no fusionado).
 
 ## 1. Objetivo y límites de seguridad
