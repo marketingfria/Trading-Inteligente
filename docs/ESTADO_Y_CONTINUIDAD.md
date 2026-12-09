@@ -133,8 +133,9 @@ No repetir estas pruebas sin una razón técnica concreta. En `.test3`, el usuar
 1. **Cerrado:** APK `.test3` del run Android [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905), artefacto `16242794523`, instalado y validado por el usuario.
 2. **Resultado:** todas las comprobaciones visibles en la captura pasaron: Python 3.11.17, contratos de dominio, SQLAlchemy SQLite, Ed25519, claves SQLite, anti-repetición y persistencia tras reinicio.
 3. Conservar `.test2` y sus datos; no es necesario desinstalarla.
-4. Primera migración implementada: `PortfolioService.create()` recibe `CreateVirtualPortfolio`; la ruta FastAPI conserva `CreatePortfolioRequest` y aplica `virtual_portfolio_to_domain()` antes de llamar al servicio. Archivos: `backend/app/services/portfolio_service.py` y `backend/app/main.py`. Se mantienen la respuesta HTTP, la transacción de creación, el asiento inicial y el manejo de duplicados. La suite existente `backend/tests/test_portfolio_api.py` cubre saldo por defecto, saldo personalizado y rechazo de duplicados. CI Python run [48222305889](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48222305889) pendiente al registrar esta entrada. El servicio todavía usa DTO Pydantic para otras operaciones y respuestas; el desacoplamiento es parcial e intencional.
-5. Siguiente candidato a evaluar, no iniciado: `RiskAssessmentService.assess()` con `RiskCheck`. Revisar compatibilidad de `model_dump()` del payload de auditoría y preservar el resultado estrictamente informativo. No migrar hasta que pase CI de la primera etapa. Añadir pruebas de equivalencia y de importación/ejecución Android antes de continuar.
+4. Primera migración implementada y validada: `PortfolioService.create()` recibe `CreateVirtualPortfolio`; FastAPI conserva `CreatePortfolioRequest` y aplica `virtual_portfolio_to_domain()`. CI Python [48222305889](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48222305889) pasó. Se mantienen transacción, asiento inicial, respuesta HTTP y rechazo de duplicados.
+5. Segunda migración implementada: `RiskAssessmentService.assess()` y `calculate_position_size()` reciben `RiskCheck`; FastAPI conserva `RiskCheckRequest` y aplica `risk_check_to_domain()`. La auditoría serializa explícitamente los seis campos del contrato más equity y exposición. Se añadió una prueba del adaptador que verifica valores exactos y no mutación de la solicitud. CI del commit `0d01fbcc06280ef599bdba1ed81fa804052c0912` está en curso [48222800826](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48222800826).
+6. Próximo candidato, todavía no iniciado: revisar `PaperOrderService.create()` y sus contratos existentes. No migrar hasta que CI de riesgo pase. Preservar idempotencia, validación de cartera, estado de orden, eventos y la regla de que crear una orden PAPER no equivale a aprobación de riesgo ni a un fill.
 6. No integrar todavía un ciclo PAPER automático. Primero deben estar integrados y probados los servicios de cartera, riesgo, datos de mercado, reservas, ejecución, fills, posiciones y conciliación.
 
 ## 8. Auditoría de continuidad
@@ -194,3 +195,17 @@ Al retomar el proyecto:
 - CI: Python run [48222305889](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48222305889), en curso al registrar.
 - No se migraron depósitos, retiros, riesgo, órdenes ni servicios PAPER. No se conectó Binance ni se habilitó ejecución.
 - Siguiente paso: esperar CI; si pasa, evaluar por separado el contrato de entrada de `RiskAssessmentService.assess()`, preservando auditoría y semántica informativa.
+
+
+## 12. Historial de continuidad — evaluación de riesgo con contrato portable
+
+- Fecha: 2026-12-09.
+- Rama: `feature/platform-neutral-domain-contracts`.
+- Commits: `07bdd1f07720423a0cc44714a2e05a1c76cc4af8` (servicio), `f0e41a8e53dbb3646c27adb291954a507f401268` (adaptador HTTP), `0d01fbcc06280ef599bdba1ed81fa804052c0912` (prueba del adaptador).
+- Archivos modificados: `backend/app/services/risk_service.py`, `backend/app/main.py`, `backend/tests/test_domain_contract_adapters.py`.
+- Cambio: `RiskAssessmentService.assess()` y `calculate_position_size()` reciben `RiskCheck` portable; FastAPI conserva Pydantic y usa `risk_check_to_domain()`.
+- Auditoría: payload de entrada serializado explícitamente a JSON con los mismos campos originales, equity y exposición; resultado continúa guardándose con el esquema de respuesta existente.
+- Pruebas existentes: endpoint informativo, persistencia de auditoría, historial, límite de riesgo, exposición persistida y rechazo de entradas inválidas. Se añadió prueba de fidelidad/no mutación del adaptador.
+- CI: [48222800826](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48222800826) en curso al registrar.
+- No se alteraron límites, cálculos, posiciones, órdenes, aprobaciones ni ejecución.
+- Siguiente paso: esperar CI; después evaluar el servicio de órdenes PAPER.
