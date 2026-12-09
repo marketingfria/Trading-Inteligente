@@ -83,8 +83,8 @@ def test_reservation_movement_migration_backfills_legacy_rows_and_is_reversible(
                     )
                 )
                 session.flush()
-                session.add(
-                    PaperCashReservationModel(
+                session.execute(
+                    PaperCashReservationModel.__table__.insert().values(
                         id=reservation_id,
                         portfolio_id=portfolio_id,
                         order_id=order_id,
