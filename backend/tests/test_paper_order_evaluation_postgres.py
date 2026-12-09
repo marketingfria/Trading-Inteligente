@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select, func, delete, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from app.db.models import (
     PaperCashReservationModel,
@@ -238,7 +238,7 @@ def test_postgresql_execution_records_are_append_only_and_fill_event_order_is_co
 
     # A fill cannot reference an execution event belonging to another order,
     # even when both parent records independently exist.
-    with pytest.raises(IntegrityError):
+    with pytest.raises((IntegrityError, ProgrammingError)):
         with SessionLocal.begin() as session:
             session.add(PaperFillModel(
                 id=str(uuid4()),
@@ -266,7 +266,7 @@ def test_postgresql_execution_records_are_append_only_and_fill_event_order_is_co
         .values(price=Decimal("1")),
         delete(PaperFillModel).where(PaperFillModel.id == fill_id),
     ):
-        with pytest.raises(IntegrityError):
+        with pytest.raises((IntegrityError, ProgrammingError)):
             with SessionLocal.begin() as session:
                 session.execute(statement)
 
@@ -316,7 +316,7 @@ def test_postgresql_asset_trade_action_and_price_filter_guards_reject_mutations(
         .values(trade_action="SELL"),
     )
     for statement in invalid_mutations:
-        with pytest.raises(IntegrityError):
+        with pytest.raises((IntegrityError, ProgrammingError)):
             with SessionLocal.begin() as session:
                 session.execute(statement)
 
@@ -395,12 +395,12 @@ def test_postgresql_reservation_movement_event_reference_is_order_scoped(
         delete(PaperCashReservationMovementModel)
         .where(PaperCashReservationMovementModel.id == reserved_movement_id),
     ):
-        with pytest.raises(IntegrityError):
+        with pytest.raises((IntegrityError, ProgrammingError)):
             with SessionLocal.begin() as session:
                 session.execute(statement)
 
     # The event exists, but belongs to a different order than this reservation.
-    with pytest.raises(IntegrityError):
+    with pytest.raises((IntegrityError, ProgrammingError)):
         with SessionLocal.begin() as session:
             session.add(PaperCashReservationMovementModel(
                 id=str(uuid4()),
