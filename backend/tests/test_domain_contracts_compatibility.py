@@ -40,6 +40,19 @@ def test_order_contract_matches_existing_schema_for_key_and_boundaries():
 
 
 @pytest.mark.parametrize("key", ["short", "x" * 129])
+@pytest.mark.parametrize(
+    ("side", "trade_action"),
+    [("LONG", "SELL"), ("SHORT", "BUY")],
+)
+def test_api_rejects_sell_and_short_until_spot_sell_is_supported(side, trade_action):
+    with pytest.raises(ValidationError):
+        CreatePaperOrderRequest(
+            symbol="BTCUSDT", side=side, trade_action=trade_action,
+            order_type="MARKET", quantity="0.001", stop_price="60000",
+            idempotency_key="unsupported-order-001",
+        )
+
+
 def test_order_contract_and_api_both_reject_invalid_key_length(key):
     payload = {
         "symbol": "BTCUSDT",
@@ -112,8 +125,8 @@ def test_risk_contract_matches_existing_schema_for_valid_inputs(payload):
     ("symbol", "side", "order_type", "quantity", "stop_price", "limit_price"),
     [
         ("AB", "LONG", "MARKET", "0.00000001", "0.00000001", None),
-        ("A" * 32, "SHORT", "LIMIT", "9999999999999999.99999999",
-         "66000", "65000"),
+        ("A" * 32, "LONG", "LIMIT", "9999999999999999.99999999",
+         "64000", "65000"),
     ],
 )
 def test_order_contract_accepts_api_valid_side_type_and_numeric_boundaries(
