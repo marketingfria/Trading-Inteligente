@@ -149,7 +149,8 @@ def reservation_context(tmp_path):
         )
         rule_service = PaperTradingRuleApprovalService(runtime.session_factory)
         rule_draft = rule_service.create_draft(
-            symbol=symbol, quote_currency="USDT", provider="TEST_FIXTURE",
+            symbol=symbol, quote_currency="USDT", base_asset=symbol[:-4],
+            provider="TEST_FIXTURE",
             source_reference="https://example.invalid/market-rule-fixture",
             captured_at=now, tick_size=Decimal("0.01"), step_size=Decimal("0.001"),
             min_quantity=Decimal("0.001"), max_quantity=Decimal("100"),
