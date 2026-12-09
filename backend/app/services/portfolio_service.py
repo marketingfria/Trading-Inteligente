@@ -1,7 +1,7 @@
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
@@ -582,13 +582,41 @@ class PortfolioService:
             )
 
     def reset_for_tests(self) -> None:
-        """Clear local test data; never exposed as an API operation."""
+        """Clear isolated test data without weakening production append-only guarantees."""
         from app.db.base import Base
+
         bind = self._session_factory.kw.get("bind")
         if bind is None:
             raise RuntimeError("La fábrica de sesiones de pruebas necesita un bind explícito.")
         Base.metadata.create_all(bind=bind)
+
         with self._session_factory.begin() as session:
+            if bind.dialect.name == "postgresql":
+                # TRUNCATE bypasses row-level append-only triggers and is safe here
+                # because this helper is restricted to isolated test databases.
+                names = [
+                    bind.dialect.identifier_preparer.quote(table.name)
+                    for table in Base.metadata.sorted_tables
+                ]
+                if names:
+                    session.execute(text(
+                        f"TRUNCATE TABLE {', '.join(names)} RESTART IDENTITY CASCADE"
+                    ))
+                return
+
+            sqlite_triggers = (
+                ("trg_paper_cash_reservation_movements_immutable_update",
+                 "trg_paper_cash_reservation_movements_immutable_delete"),
+                ("trg_paper_execution_events_immutable_update",
+                 "trg_paper_execution_events_immutable_delete"),
+                ("trg_paper_fills_immutable_update",
+                 "trg_paper_fills_immutable_delete"),
+            )
+            if bind.dialect.name == "sqlite":
+                for pair in sqlite_triggers:
+                    for trigger_name in pair:
+                        session.execute(text(f"DROP TRIGGER IF EXISTS {trigger_name}"))
+
             session.query(PaperOrderEvaluationModel).delete()
             session.query(PaperCashReservationMovementModel).delete()
             session.query(PaperFillModel).delete()
@@ -603,3 +631,19 @@ class PortfolioService:
             session.query(LedgerEntryModel).delete()
             session.query(PortfolioModel).delete()
 
+            if bind.dialect.name == "sqlite":
+                for table in (
+                    "paper_cash_reservation_movements",
+                    "paper_execution_events",
+                    "paper_fills",
+                ):
+                    session.execute(text(f"""
+                        CREATE TRIGGER trg_{table}_immutable_update
+                        BEFORE UPDATE ON {table}
+                        BEGIN SELECT RAISE(ABORT, 'paper execution records are immutable'); END
+                    """))
+                    session.execute(text(f"""
+                        CREATE TRIGGER trg_{table}_immutable_delete
+                        BEFORE DELETE ON {table}
+                        BEGIN SELECT RAISE(ABORT, 'paper execution records are immutable'); END
+                    """))
