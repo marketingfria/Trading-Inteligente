@@ -93,7 +93,7 @@ def test_price_bounds_migration_preserves_legacy_and_guards_rules_and_reservatio
                 ) VALUES (
                     'new-rule', 'ETHUSDT', 'USDT', 'ETH', 1, 'TEST',
                     'test://valid', :now, 0.01, 0.001, 0.001, 10, 5,
-                    'VALIDATED', 'DRAFT', :now, NULL, NULL, NULL, NULL, NULL, NULL,
+                    'VALIDATED', 'APPROVED', :now, :now, 'migration-test', 'Approved test rule', NULL, NULL, NULL,
                     0.01, 1000000
                 )
             """), {"now": now})
