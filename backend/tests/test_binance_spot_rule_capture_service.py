@@ -33,6 +33,7 @@ def _payload(symbol="BTCUSDT", **overrides):
     row = {
         "symbol": symbol,
         "status": "TRADING",
+        "baseAsset": "BTC",
         "quoteAsset": "USDT",
         "isSpotTradingAllowed": True,
         "permissions": ["SPOT"],
@@ -65,6 +66,8 @@ def test_capture_creates_unapproved_draft_with_exact_decimals_and_hash(isolated_
     assert result.rule.status == "DRAFT"
     assert result.rule.approved_at is None
     assert result.rule.provider == "BINANCE_SPOT"
+    assert result.rule.base_asset == "BTC"
+    assert result.rule.quote_currency == "USDT"
     assert result.rule.tick_size == Decimal("0.01000000")
     assert result.rule.step_size == Decimal("0.00001000")
     assert result.rule.min_quantity == Decimal("0.00001000")
