@@ -128,8 +128,8 @@ No repetir estas pruebas sin una razón técnica concreta. La comprobación pend
 
 ## 7. Próximo paso exacto
 
-1. Descargar el artefacto Android ID `16243995155` del run `48215948198`.
-2. Extraer y verificar el APK: existencia, nombre, tamaño, SHA-256, ABI y configuración de paquete `.test3`.
+1. Esperar el resultado del run Android [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905) para el commit `2cbc2ccef43048b14e879dd09fcbe5ddee552f19`.
+2. Si termina `success`, recuperar el ID de artefacto de ese run, descargarlo y verificar APK: existencia, nombre, tamaño, SHA-256, ABI y configuración de paquete `.test3`. No usar el artefacto anterior `16243995155`, porque no contiene las últimas correcciones.
 3. Si la verificación es correcta, entregar el APK al usuario con instrucciones breves. No pedir desinstalar `.test2`.
 4. El usuario instala `.test3` en paralelo y ejecuta una sola vez la comprobación específica del nuevo probe. Revisar el resultado literal antes de continuar.
 5. Si algo falla, diagnosticar ese fallo y corregir únicamente lo necesario. Si todo pasa, continuar con la integración real del runtime compartido en Android, no añadir funciones cosméticas.
@@ -164,4 +164,4 @@ Al retomar el proyecto:
 
 ---
 
-**Estado resumido:** CI Android y Python del commit actual están en verde. El artefacto Android ya existe en GitHub, pero aún debe descargarse y verificarse antes de entregarlo. La app `.test2` y sus datos deben conservarse. Android todavía no tiene un ciclo PAPER integrado y operativo.
+**Estado resumido:** CI Android y Python del commit `08fd396...` está en verde. Para el último cambio de código `2cbc2c...`, los runs Android y Python siguen pendientes; no afirmar que esa última revisión está validada hasta que terminen. El artefacto anterior no contiene el último test y no debe entregarse como APK final. La app `.test2` y sus datos deben conservarse. Android todavía no tiene un ciclo PAPER integrado y operativo.
