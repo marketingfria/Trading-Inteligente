@@ -282,3 +282,17 @@ Al retomar el proyecto:
 - Recomendación: diseñar primero una política de riesgo explícita, versionada e inmutable, con límites configurables y aprobación autenticada, separando evaluación informativa de autorización. Después definir cómo cada evaluación y reserva captura la versión exacta de esa política y cómo el ejecutor verifica que sigue vigente bajo bloqueo transaccional.
 - No se modificó lógica de trading ni se crearon fills. No se conectó Binance, no se habilitó ejecución PAPER/real y no se cambió el APK.
 - Próximo bloque: especificar el contrato/modelo de política de riesgo y sus invariantes, revisar migraciones/constraints y pruebas de concurrencia antes de implementar. Mantener el ejecutor bloqueado hasta que ese control exista.
+
+
+## 18. Diseño de política de riesgo persistente PAPER
+
+- Fecha: 2026-12-09.
+- Rama: `feature/platform-neutral-domain-contracts`; PR #3 permanece abierto, draft y sin fusionar.
+- Verificación de CI del commit documental anterior `2598b2fa1e5a819496fb8bef545053475a0868fa`: run [48231448100](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48231448100), `completed/success`; check `tests` del SHA exacto también `success`.
+- Se creó `docs/DISENO_POLITICA_RIESGO_PAPER.md`, commit `d51d262b116b230f9b091af817428a5bc14159ac`.
+- Diseño: política versionada por cartera virtual y símbolo Spot USDT; límites explícitos `max_risk_percent` y `max_exposure_percent`, sin defaults operativos ni aprobación automática de los valores informativos actuales 1 %/10 %.
+- Se especifican estados DRAFT/APPROVED/RETIRED, auditoría de actor/fecha/motivo, unicidad de política activa, inmutabilidad, snapshots en evaluación/reserva, validación de versión bajo locks y fail-closed ante ausencia/cambio/retiro.
+- La aprobación interna con `approved_by` textual no equivale a autenticación. No se debe exponer aprobación desde API/UI hasta implementar identidad y autorización reales; no aceptar un actor arbitrario enviado por cliente.
+- Primera entrega futura debe limitarse a decisiones/snapshots y mantener `execution_authorized=false`, sin fills, posiciones ni cambios de ledger. El ejecutor/fill applier queda fuera de alcance.
+- No se modificó código de trading, migraciones, APK ni pruebas Android en este bloque. No se conectó Binance ni se ejecutaron órdenes.
+- Próximo paso: revisar las fórmulas reales de equity/exposición y cómo las reservas se contabilizan, después implementar modelo/migración/servicio y pruebas. Antes de continuar, verificar CI del nuevo SHA documental exacto.
