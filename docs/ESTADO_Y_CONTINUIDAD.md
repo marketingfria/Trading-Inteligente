@@ -220,6 +220,19 @@ Al retomar el proyecto:
 - Cambio: `PaperOrderService.create()` recibe `CreatePaperOrder`, sin importar `CreatePaperOrderRequest` ni usar `model_dump()` del DTO HTTP. La respuesta `PaperOrderResponse` sigue siendo Pydantic para la capa backend; cancelación sin cambios.
 - Compatibilidad: se conserva el snapshot de idempotencia con claves y decimales como cadenas, compatible con los eventos `CREATED` ya persistidos. No se cambió la transacción, bloqueo de cartera, estado `AWAITING_PRICE`, evento de auditoría ni manejo de colisiones.
 - Pruebas nuevas: creación no evaluada ni reservada, repetición de la misma clave devuelve la orden existente y reutilización de clave con datos diferentes falla.
-- CI Python: [48223411818](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48223411818), en curso al registrar.
+- CI Python: [48223411818](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48223411818), completado correctamente.
 - No se migró cancelación, no se creó una ruta HTTP, no se reservaron fondos, no se generaron fills y no se ejecutó una orden.
 - Próximo paso: esperar CI; después revisar depósitos/retiros del libro mayor y decidir si sus comandos deben pasar a contratos portables, preservando invariantes contables e idempotencia.
+
+
+## 14. Historial de continuidad — depósitos y retiros usan contrato portable
+
+- Fecha: 2026-12-09.
+- Rama: `feature/platform-neutral-domain-contracts`.
+- Commits: `ca6923f678a3a7f09e34ba7032abac303b0ef994` (contrato), `fb4ad54aaea482246d13a5bfeb42bcd744297c3e` (adaptador), `ee3a1d66373f52397de5fae937f7eb61c14af5e4` (servicio), `1ccf15f167225f5dbb664f97b1d414c0539b92fd` (rutas), `9a3088cc88180f966bdea378cc0ccb259c1ba88b` (prueba de adaptador), `0a284dd3207e2297398dc5f3b7bb01abeaca90d7` (pruebas directas de servicio).
+- Cambio: se creó `LedgerMovement` con validaciones de importe, precisión, clave de idempotencia y descripción. `PortfolioService.deposit()` y `.withdraw()` reciben ahora el contrato portable. FastAPI sigue validando `LedgerMovementRequest` y convierte mediante `ledger_movement_to_domain()`.
+- Pruebas: se actualizan llamadas directas al servicio a `LedgerMovement`; se añade prueba del adaptador que verifica valores exactos y no mutación. Se mantienen tests API de depósitos/retiros, duplicados, conflictos, saldo insuficiente, reservas activas, concurrencia PostgreSQL y conciliación.
+- CI de creación PAPER [48223411818](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48223411818) pasó.
+- CI de esta migración: [48223941375](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48223941375) en curso al registrar.
+- No se alteró la lógica transaccional, los signos contables, reservas, locks, conciliación ni idempotencia. No se conectó Binance ni se habilitó ejecución real.
+- Siguiente paso: esperar CI; si pasa, revisar contratos de cancelación PAPER y su auditoría, sin mezclarlo con fills ni liquidaciones.
