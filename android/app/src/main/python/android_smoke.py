@@ -179,6 +179,14 @@ def run_probe(private_data_dir: str) -> str:
                    ORDER BY accepted_at, manifest_id LIMIT 1"""
             ).fetchone()
 
+        active_keys = SQLiteTrustedKeyStore(key_db).load_active_public_keys()
+        if not active_keys:
+            raise RuntimeError("No hay claves públicas activas persistidas.")
+        if prior_receipt is not None and prior_receipt[2] not in active_keys:
+            raise RuntimeError(
+                "El recibo anti-repetición persistido no conserva su clave pública confiable."
+            )
+
         if prior_receipt is None:
             replay.claim(manifest, dataset_sha256="b" * 64)
             prior_manifest = manifest
