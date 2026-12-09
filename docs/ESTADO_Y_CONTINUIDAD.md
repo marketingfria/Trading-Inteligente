@@ -556,3 +556,12 @@ Al retomar el proyecto:
 - No se modificó código operativo ni Android. No se crearon órdenes, reservas, fills ni movimientos contables.
 - Próximo bloque: implementar la acción explícita de forma aditiva en contrato portable, modelo, migración, servicio, payload de auditoría/idempotencia y evaluador; mantener las órdenes legacy sin acción y no ejecutables; validar SQLite/PostgreSQL antes de tocar una superficie HTTP.
 - Seguridad sin cambios: riesgo `NOT_APPROVED`; sin matching, fill applier, ciclo PAPER autónomo, Binance privado ni trading real.
+
+
+## 39. Corrección: el probe Android sí consume el contrato portable de órdenes — 2026-12-09
+
+- La auditoría directa de `android/app/src/main/python/android_smoke.py` demuestra que Android importa e instancia `CreatePaperOrder` para probar contratos dentro de Chaquopy. La afirmación previa de que el cambio BUY/SELL no tenía dependencia Android era incompleta: Android no usa `PaperServiceRuntime`, pero sí depende del constructor portable.
+- Si `trade_action` pasa a ser obligatorio, el probe debe declarar `BUY` explícitamente y deben actualizarse las pruebas de `engine` y backend. No se permitirá default implícito BUY para conservar compatibilidad, porque ocultaría la intención Spot.
+- Cambiar `engine/**` activa el workflow Android de construcción. Es CI de compilación/empaquetado, no validación física; no implica instalar APK ni repetir pruebas en el teléfono. No se tocarán Kotlin, package ID ni datos de la app.
+- No hay endpoint HTTP de órdenes, y esta corrección no autoriza crear uno.
+- No se modificó código operativo en esta auditoría. Siguiente paso: implementar el campo explícito coordinadamente en contrato portable, probe Android, adaptador, esquema, persistencia/migración, servicio, evaluador, payload idempotente y tests SQLite/PostgreSQL. SELL permanece bloqueada; SHORT no ejecutable; stop_price no se reinterpreta.
