@@ -22,7 +22,7 @@ from app.services.authenticated_backtest_service import AuthenticatedBacktestSer
 from app.services.market_data_service import MarketDataService
 from app.services.market_data_health_service import MarketDataHealthService
 from app.services.application_runtime import create_application_runtime
-from app.adapters.domain_contracts import risk_check_to_domain, virtual_portfolio_to_domain
+from app.adapters.domain_contracts import ledger_movement_to_domain, risk_check_to_domain, virtual_portfolio_to_domain
 from app.services.portfolio_service import (
     IdempotencyConflictError,
     InsufficientBalanceError,
@@ -340,7 +340,7 @@ def create_app(
     @application.post("/api/v1/portfolio/deposits", response_model=PortfolioResponse, tags=["Cartera virtual"])
     def deposit_to_portfolio(request: LedgerMovementRequest, http_request: Request) -> PortfolioResponse:
         try:
-            return http_request.app.state.portfolio_service.deposit(request)
+            return http_request.app.state.portfolio_service.deposit(ledger_movement_to_domain(request))
         except PortfolioNotFoundError:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
         except IdempotencyConflictError:
@@ -354,7 +354,7 @@ def create_app(
     @application.post("/api/v1/portfolio/withdrawals", response_model=PortfolioResponse, tags=["Cartera virtual"])
     def withdraw_from_portfolio(request: LedgerMovementRequest, http_request: Request) -> PortfolioResponse:
         try:
-            return http_request.app.state.portfolio_service.withdraw(request)
+            return http_request.app.state.portfolio_service.withdraw(ledger_movement_to_domain(request))
         except PortfolioNotFoundError:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
         except InsufficientBalanceError:
