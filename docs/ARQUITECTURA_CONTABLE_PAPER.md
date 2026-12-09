@@ -598,3 +598,15 @@ Los fallos intermedios de la integración revelaron dos defectos reales y ya cor
 - La cancelación implementada es únicamente para órdenes no ejecutadas con una reserva íntegra; cualquier estado parcial/inconsistente se rechaza.
 
 Siguiente etapa: diseñar y probar consumo parcial de reserva bajo el futuro servicio de aplicación de fills, pero solo después de cerrar la integración de estados y eventos con las transiciones de ejecución y la política de riesgo aprobada.
+
+
+## 23. Verificación final de integración de reservas y siguiente bloque — 2026-12-09
+
+- HEAD de la rama al iniciar esta verificación: `9ecd4fdaaf98a68fe2b4b5c2023aacedd877e611`.
+- CI del commit de integración `6f663f27e39e73a0ecabcd17c849b47165742f41`: run [48303635500](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48303635500), `completed/success`; job `tests` completado con `success`.
+- CI del commit de continuidad `9ecd4fdaaf98a68fe2b4b5c2023aacedd877e611`: run [48303642714](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48303642714), `completed/success`; job `tests` completado con `success`.
+- La revisión de PR confirma #3 `open`, `draft=true`, `merged=false`, base `feature/shared-python-persistence-runtime`; no se fusiona ni se cambia su base.
+- Revisión puntual de servicios confirma que el saldo reservado se deriva de movimientos RESERVED/CONSUMED/RELEASED y se compara con la proyección; inconsistencias bloquean el cálculo de efectivo disponible y la conciliación diagnóstica conserva la reserva original como retención conservadora.
+- La reserva idempotente y la cancelación implementada siguen limitadas a reserva íntegra y órdenes no ejecutadas. No deben interpretarse como soporte de consumo parcial.
+- Próximo bloque técnico: diseñar, sin implementar todavía, el libro append-only de movimientos de activo base/inventario Spot y sus invariantes por fill. Debe resolver compras, ventas, comisiones USDT, prevención de inventario negativo, claves idempotentes, FKs por orden/fill y conciliación; después se definirá el servicio atómico de aplicación de fills que coordine reserva, ledger, inventario, posición y evento.
+- Bloqueos de seguridad sin cambios: riesgo `NOT_APPROVED`; no abrir órdenes, matching, fills, ciclo PAPER autónomo, Binance privado ni trading real. No modificar Android ni pedir nueva prueba física.
