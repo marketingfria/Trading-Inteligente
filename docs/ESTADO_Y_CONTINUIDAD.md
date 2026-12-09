@@ -543,3 +543,16 @@ Al retomar el proyecto:
 - La implementación requiere cambio coordinado de contratos, adaptadores, API, persistencia/migración, servicio, evaluador, auditoría y tests SQLite/PostgreSQL. No modificar Android salvo evidencia de dependencia.
 - No se modificó código operativo en esta auditoría. Riesgo sigue `NOT_APPROVED`; no se autoriza matching, fill applier, ejecución PAPER autónoma ni trading real.
 - Siguiente paso: implementar el contrato/migración de forma aditiva, preservar legacy sin backfill inferido y probar que la evaluación usa trade_action. Mantener SELL bloqueada hasta cerrar los prerrequisitos contables.
+
+
+## 38. Auditoría de integración del contrato de órdenes — 2026-12-09
+
+- Rama: `feature/platform-neutral-domain-contracts`; HEAD verificado antes de esta auditoría: `f25b274256bd821d4a067c96f4debe65c8ed4886`.
+- CI del SHA exacto: run [48317515036](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48317515036), `completed/success`. PR #3 permanece `open/draft/merged=false`, base `feature/shared-python-persistence-runtime`; no se fusionó ni cambió la base.
+- La inspección de `backend/app/main.py` confirma que no hay rutas HTTP de creación, cancelación o evaluación de órdenes PAPER. Existen los esquemas Pydantic y el adaptador, y los servicios están compuestos en `PaperServiceRuntime`, pero la superficie HTTP actual no los expone.
+- Esta ausencia es relevante: no se debe inventar un endpoint ni ampliar la API como efecto colateral del campo BUY/SELL. La eventual exposición HTTP será una decisión separada y deberá respetar el middleware `API_OPERATOR_TOKEN`.
+- El evaluador sí necesita cambiar: hoy usa `side` para seleccionar ask/bid y comprobar el límite. La futura implementación debe usar `trade_action` y preservar la evaluación read-only.
+- `stop_price` sigue acoplado a `side` en los contratos existentes. No se reinterpretará como trigger de venta; SELL permanece bloqueada hasta resolver ese contrato y conciliar inventario base.
+- No se modificó código operativo ni Android. No se crearon órdenes, reservas, fills ni movimientos contables.
+- Próximo bloque: implementar la acción explícita de forma aditiva en contrato portable, modelo, migración, servicio, payload de auditoría/idempotencia y evaluador; mantener las órdenes legacy sin acción y no ejecutables; validar SQLite/PostgreSQL antes de tocar una superficie HTTP.
+- Seguridad sin cambios: riesgo `NOT_APPROVED`; sin matching, fill applier, ciclo PAPER autónomo, Binance privado ni trading real.
