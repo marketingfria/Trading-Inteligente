@@ -196,6 +196,7 @@ def test_postgresql_execution_records_are_append_only_and_fill_event_order_is_co
     ))
     second_order_id = str(second_order.order_id)
     event_id = str(uuid4())
+    standalone_event_id = str(uuid4())
     fill_id = str(uuid4())
 
     with SessionLocal.begin() as session:
@@ -206,6 +207,16 @@ def test_postgresql_execution_records_are_append_only_and_fill_event_order_is_co
             from_status="AWAITING_PRICE",
             to_status="OPEN",
             idempotency_key="pg-trigger-event-0001",
+            payload={},
+            created_at=now,
+        ))
+        session.add(PaperExecutionEventModel(
+            id=standalone_event_id,
+            order_id=second_order_id,
+            event_type="ORDER_OPENED",
+            from_status="AWAITING_PRICE",
+            to_status="OPEN",
+            idempotency_key="pg-trigger-standalone-event",
             payload={},
             created_at=now,
         ))
@@ -247,9 +258,9 @@ def test_postgresql_execution_records_are_append_only_and_fill_event_order_is_co
 
     for statement in (
         update(PaperExecutionEventModel)
-        .where(PaperExecutionEventModel.id == event_id)
+        .where(PaperExecutionEventModel.id == standalone_event_id)
         .values(to_status="CANCELLED"),
-        delete(PaperExecutionEventModel).where(PaperExecutionEventModel.id == event_id),
+        delete(PaperExecutionEventModel).where(PaperExecutionEventModel.id == standalone_event_id),
         update(PaperFillModel)
         .where(PaperFillModel.id == fill_id)
         .values(price=Decimal("1")),
@@ -261,6 +272,7 @@ def test_postgresql_execution_records_are_append_only_and_fill_event_order_is_co
 
     with SessionLocal() as session:
         assert session.get(PaperExecutionEventModel, event_id) is not None
+        assert session.get(PaperExecutionEventModel, standalone_event_id) is not None
         assert session.get(PaperFillModel, fill_id) is not None
 
 
@@ -357,6 +369,36 @@ def test_postgresql_reservation_movement_event_reference_is_order_scoped(
             resolved_at=None,
         ))
 
+    # A valid initial movement can be written, but the append-only trigger
+    # must reject both mutation and deletion.
+    reserved_movement_id = str(uuid4())
+    with SessionLocal.begin() as session:
+        session.add(PaperCashReservationMovementModel(
+            id=reserved_movement_id,
+            reservation_id=reservation_id,
+            order_id=str(order_id),
+            movement_sequence=1,
+            movement_type="RESERVED",
+            amount=Decimal("10"),
+            currency="USDT",
+            fill_id=None,
+            execution_event_id=None,
+            idempotency_key="pg-trigger-reserved-movement",
+            reason="Initial reservation movement for trigger test.",
+            created_at=now,
+        ))
+
+    for statement in (
+        update(PaperCashReservationMovementModel)
+        .where(PaperCashReservationMovementModel.id == reserved_movement_id)
+        .values(reason="mutated"),
+        delete(PaperCashReservationMovementModel)
+        .where(PaperCashReservationMovementModel.id == reserved_movement_id),
+    ):
+        with pytest.raises(IntegrityError):
+            with SessionLocal.begin() as session:
+                session.execute(statement)
+
     # The event exists, but belongs to a different order than this reservation.
     with pytest.raises(IntegrityError):
         with SessionLocal.begin() as session:
@@ -380,4 +422,4 @@ def test_postgresql_reservation_movement_event_reference_is_order_scoped(
         assert session.scalar(
             select(func.count()).select_from(PaperCashReservationMovementModel)
             .where(PaperCashReservationMovementModel.reservation_id == reservation_id)
-        ) == 0
+        ) == 1
