@@ -444,3 +444,14 @@ Al retomar el proyecto:
 - Backfill sin inferencias: órdenes copian AWAITING_PRICE/CANCELLED; reservas ACTIVE heredan el importe completo como remanente; reservas RELEASED/CONSUMED históricas quedan RESOLVED con remanente cero, sin reinterpretar su liquidación.
 - No se ha modificado código operativo ni se ha ejecutado una migración. Siguiente paso: implementar migración aditiva con tests SQLite/PostgreSQL, FKs activas, upgrade/downgrade y preservación de registros legacy. Después adaptar servicios; el fill applier permanece bloqueado.
 - CI exacto de la rama HEAD 9fba83d3c91771e9a13bbd75e26d07df6c74d6d9: run 48297766606 completed/success. PR #3 permanece abierto, draft y sin fusionar.
+
+
+## 32. Implementación inicial de proyecciones laterales — 2026-12-09
+
+- Se añadieron los modelos PaperOrderLifecycleModel y PaperCashReservationStateModel.
+- Se creó la migración Alembic 0023_paper_lifecycle_projections, aditiva y dependiente de 0022. No reconstruye paper_orders ni paper_cash_reservations y no cambia sus CHECK/FKs/triggers.
+- Backfill: estados legacy de órdenes AWAITING_PRICE/CANCELLED se copian literalmente. Reservas ACTIVE conservan su importe como remanente; RELEASED/CONSUMED pasan a proyección RESOLVED con remanente cero, sin reinterpretar su ledger ni inventar movimientos.
+- Se amplió la prueba de migración existente para verificar las proyecciones y su eliminación en downgrade a 0021, preservando las cabeceras legacy.
+- Los servicios no consumen todavía estas proyecciones; no cambia el comportamiento de reserva/cancelación. No se crean fills, no se habilita matching ni ejecución.
+- Commits de implementación: modelos aa364676da068b88031c69ee4cc5bc2650a4d7f4; migración 27ced5028ce191c3532b3bac1cf2a1cf043dc5c0; backfill test edba6c6581c65ca7961b61102be237356a5493c6; downgrade assertion 8d65427d590afb8201bdde267935d8bcdbecd375.
+- CI pendiente de verificación para el SHA final. Deben pasar migraciones SQLite/PostgreSQL, runtime y pruebas de integridad. No fusionar PR #3.
