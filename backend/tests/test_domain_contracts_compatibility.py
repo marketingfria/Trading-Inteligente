@@ -29,6 +29,7 @@ def test_order_contract_matches_existing_schema_for_key_and_boundaries():
     domain_request = CreatePaperOrder(
         symbol=api_request.symbol,
         side=api_request.side,
+        trade_action=api_request.trade_action,
         order_type=api_request.order_type,
         quantity=api_request.quantity,
         stop_price=api_request.stop_price,
@@ -43,6 +44,7 @@ def test_order_contract_and_api_both_reject_invalid_key_length(key):
     payload = {
         "symbol": "BTCUSDT",
         "side": "LONG",
+        "trade_action": "BUY",
         "order_type": "LIMIT",
         "quantity": "0.001",
         "stop_price": "60000",
@@ -55,6 +57,7 @@ def test_order_contract_and_api_both_reject_invalid_key_length(key):
         CreatePaperOrder(
             symbol="BTCUSDT",
             side="LONG",
+            trade_action="BUY",
             order_type="LIMIT",
             quantity=Decimal("0.001"),
             stop_price=Decimal("60000"),
@@ -140,6 +143,7 @@ def test_order_contract_accepts_api_valid_side_type_and_numeric_boundaries(
     assert domain == CreatePaperOrder(
         symbol=api.symbol,
         side=api.side,
+        trade_action=api.trade_action,
         order_type=api.order_type,
         quantity=api.quantity,
         stop_price=api.stop_price,
