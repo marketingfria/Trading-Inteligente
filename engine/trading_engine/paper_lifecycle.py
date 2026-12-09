@@ -95,3 +95,72 @@ def calculate_reservation_remaining(
                 "El consumo y la liberación acumulados superan la reserva original."
             )
         return reserved_amount - resolved_amount
+
+
+
+def calculate_filled_quantity(
+    requested_quantity: Decimal,
+    fill_quantities: Iterable[Decimal] = (),
+) -> Decimal:
+    """Sum immutable fill quantities exactly and reject any overfill.
+
+    Quantities follow the domain's Numeric(24, 8) precision. No rounding or
+    exchange step-size inference is performed here; the market-rule validator
+    must validate lot size before a fill is accepted.
+    """
+    if (
+        not isinstance(requested_quantity, Decimal)
+        or not requested_quantity.is_finite()
+        or requested_quantity <= 0
+        or requested_quantity > Decimal("9999999999999999.99999999")
+        or max(0, -requested_quantity.as_tuple().exponent) > 8
+    ):
+        raise ValueError("requested_quantity debe ser un Decimal finito positivo con máximo 8 decimales.")
+
+    quantities = tuple(fill_quantities)
+    for quantity in quantities:
+        if (
+            not isinstance(quantity, Decimal)
+            or not quantity.is_finite()
+            or quantity <= 0
+            or quantity > Decimal("9999999999999999.99999999")
+            or max(0, -quantity.as_tuple().exponent) > 8
+        ):
+            raise ValueError("Cada fill debe tener una cantidad Decimal finita positiva con máximo 8 decimales.")
+
+    with localcontext() as context:
+        context.prec = 50
+        filled_quantity = sum(quantities, Decimal("0"))
+        if filled_quantity > requested_quantity:
+            raise ValueError("La cantidad acumulada de fills supera la cantidad solicitada.")
+        return filled_quantity
+
+
+def validate_paper_fill_progress(
+    requested_quantity: Decimal,
+    fill_quantities: Iterable[Decimal],
+    order_status: str,
+) -> Decimal:
+    """Validate status against exact cumulative fills; return filled quantity.
+
+    CANCELLED/EXPIRED may retain partial fills, but never a fully filled order.
+    The function is a pure consistency check, not a state transition or fill
+    authorization mechanism.
+    """
+    filled_quantity = calculate_filled_quantity(requested_quantity, fill_quantities)
+    if order_status not in PAPER_ORDER_STATUSES:
+        raise ValueError("Estado PAPER desconocido para validar fills.")
+
+    if order_status == "OPEN" and filled_quantity != 0:
+        raise ValueError("Una orden OPEN no puede tener fills contabilizados.")
+    if order_status == "PARTIALLY_FILLED" and not (
+        Decimal("0") < filled_quantity < requested_quantity
+    ):
+        raise ValueError("PARTIALLY_FILLED requiere una cantidad acumulada mayor que cero e inferior a la solicitada.")
+    if order_status == "FILLED" and filled_quantity != requested_quantity:
+        raise ValueError("FILLED requiere que la cantidad acumulada coincida exactamente con la solicitada.")
+    if order_status in {"CANCELLED", "EXPIRED"} and filled_quantity >= requested_quantity:
+        raise ValueError("Una orden CANCELLED/EXPIRED debe conservar un remanente no ejecutado.")
+    if order_status in {"AWAITING_PRICE", "REJECTED"} and filled_quantity != 0:
+        raise ValueError("Una orden AWAITING_PRICE/REJECTED no puede contener fills.")
+    return filled_quantity
