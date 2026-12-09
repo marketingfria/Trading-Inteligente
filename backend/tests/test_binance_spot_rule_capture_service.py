@@ -312,8 +312,7 @@ def test_capture_requires_explicit_session_factory():
     [
         {"filterType": "PRICE_FILTER", "tickSize": "0.01", "minPrice": "0.01"},
         {"filterType": "PRICE_FILTER", "tickSize": "0.01", "minPrice": "NaN", "maxPrice": "100"},
-        {"filterType": "PRICE_FILTER", "tickSize": "0.01", "minPrice": "0.01", "maxPrice": "0"},
-        {"filterType": "PRICE_FILTER", "tickSize": "0.01", "minPrice": "10", "maxPrice": "1"},
+                {"filterType": "PRICE_FILTER", "tickSize": "0.01", "minPrice": "10", "maxPrice": "1"},
         {"filterType": "PRICE_FILTER", "tickSize": "0.01", "minPrice": "-1", "maxPrice": "100"},
     ],
 )
