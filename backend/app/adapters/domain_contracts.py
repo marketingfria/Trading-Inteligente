@@ -28,6 +28,7 @@ def paper_order_to_domain(request: CreatePaperOrderRequest) -> CreatePaperOrder:
     return CreatePaperOrder(
         symbol=request.symbol,
         side=request.side,
+        trade_action=request.trade_action,
         order_type=request.order_type,
         quantity=request.quantity,
         stop_price=request.stop_price,
