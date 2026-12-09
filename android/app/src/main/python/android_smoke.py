@@ -10,6 +10,7 @@ import sys
 import uuid
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from sqlalchemy import create_engine, text
 
 from trading_engine.android_persistence import (
     PERSISTENCE_PASS,
@@ -44,6 +45,7 @@ def run_probe(private_data_dir: str) -> str:
         "ok": False,
         "python": sys.version.split()[0],
         "ed25519": "NOT_TESTED",
+        "sqlalchemy_sqlite": "NOT_TESTED",
         "trusted_keys": "NOT_TESTED",
         "replay_protection": "NOT_TESTED",
         "domain_contracts": "NOT_TESTED",
@@ -56,7 +58,7 @@ def run_probe(private_data_dir: str) -> str:
         if snapshot.live_trading_enabled or snapshot.connected:
             raise RuntimeError("El motor no está en estado seguro inicial.")
 
-        # Verify the extracted contracts execute inside Chaquopy without
+        # Verify portable domain contracts inside Chaquopy without
         # Pydantic/FastAPI and reject an invalid risk direction.
         order = CreatePaperOrder(
             symbol="BTCUSDT",
@@ -90,6 +92,35 @@ def run_probe(private_data_dir: str) -> str:
         else:
             raise RuntimeError("El contrato de riesgo aceptó un stop LONG inválido.")
         result["domain_contracts"] = "PASS"
+
+        # Keep the SQLAlchemy + SQLite compatibility check from the prior APK.
+        orm_db = root / "orm-runtime.sqlite3"
+        orm_url = f"sqlite:///{orm_db}"
+        orm_engine = create_engine(orm_url)
+        try:
+            with orm_engine.begin() as connection:
+                connection.execute(text(
+                    "CREATE TABLE IF NOT EXISTS android_runtime_probe "
+                    "(probe_id INTEGER PRIMARY KEY, marker TEXT NOT NULL)"
+                ))
+                connection.execute(
+                    text("INSERT INTO android_runtime_probe (marker) VALUES (:marker)"),
+                    {"marker": "persisted"},
+                )
+        finally:
+            orm_engine.dispose()
+
+        reopened_engine = create_engine(orm_url)
+        try:
+            with reopened_engine.connect() as connection:
+                orm_count = connection.execute(text(
+                    "SELECT COUNT(*) FROM android_runtime_probe WHERE marker='persisted'"
+                )).scalar_one()
+            if orm_count < 1:
+                raise RuntimeError("SQLAlchemy no pudo recuperar el registro SQLite.")
+        finally:
+            reopened_engine.dispose()
+        result["sqlalchemy_sqlite"] = "PASS"
 
         private_key = Ed25519PrivateKey.generate()
         public_key = private_key.public_key()
@@ -155,14 +186,14 @@ def run_probe(private_data_dir: str) -> str:
         result["ok"] = True
         if persistence == PERSISTENCE_PASS:
             result["message"] = (
-                "Prueba local, contratos de dominio y persistencia entre procesos superadas. "
-                "No se conectó a Binance ni se generaron órdenes."
+                "Prueba local, contratos, SQLAlchemy/SQLite y persistencia entre procesos "
+                "superadas. No se conectó a Binance ni se generaron órdenes."
             )
         else:
             result["message"] = (
-                "Prueba local y contratos de dominio superados. Fuerza la detención de la app "
-                "y vuelve a abrirla para verificar persistencia. No se conectó a Binance ni "
-                "se generaron órdenes."
+                "Prueba local, contratos y SQLAlchemy/SQLite superados. Fuerza la detención "
+                "de la app y vuelve a abrirla para verificar persistencia. No se conectó a "
+                "Binance ni se generaron órdenes."
             )
     except Exception as exc:
         result["message"] = f"{type(exc).__name__}: {exc}"
