@@ -136,6 +136,27 @@ def test_create_paper_order_rejects_reused_key_with_different_payload(paper_orde
         service.create(_order(quantity="0.002"))
 
 
+def test_create_paper_order_rolls_back_if_failure_occurs_after_order_insert(paper_order_runtime):
+    factory, service = paper_order_runtime
+
+    def fail_after_first_flush(_session, _flush_context):
+        raise RuntimeError("injected failure after order insert")
+
+    # create() first flushes the order row, then writes its lifecycle and audit
+    # event. Failure after that first flush must leave none of those records.
+    event.listen(Session, "after_flush", fail_after_first_flush)
+    try:
+        with pytest.raises(RuntimeError, match="injected failure"):
+            service.create(_order(key="paper-create-rollback-0001"))
+    finally:
+        event.remove(Session, "after_flush", fail_after_first_flush)
+
+    with factory() as session:
+        assert session.scalars(select(PaperOrderModel)).all() == []
+        assert session.scalars(select(PaperOrderLifecycleModel)).all() == []
+        assert session.scalars(select(PaperOrderEventModel)).all() == []
+
+
 def test_cancel_paper_order_is_idempotent_and_records_one_audit_event(paper_order_runtime):
     factory, service = paper_order_runtime
     created = service.create(_order())
