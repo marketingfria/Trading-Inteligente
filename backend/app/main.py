@@ -22,7 +22,7 @@ from app.services.authenticated_backtest_service import AuthenticatedBacktestSer
 from app.services.market_data_service import MarketDataService
 from app.services.market_data_health_service import MarketDataHealthService
 from app.services.application_runtime import create_application_runtime
-from app.adapters.domain_contracts import virtual_portfolio_to_domain
+from app.adapters.domain_contracts import risk_check_to_domain, virtual_portfolio_to_domain
 from app.services.portfolio_service import (
     IdempotencyConflictError,
     InsufficientBalanceError,
@@ -388,7 +388,7 @@ def create_app(
     )
     def risk_position_size(request: RiskCheckRequest, http_request: Request) -> RiskCheckResponse:
         try:
-            return http_request.app.state.risk_assessment_service.assess(request)
+            return http_request.app.state.risk_assessment_service.assess(risk_check_to_domain(request))
         except PortfolioMissingForRiskError:
             raise HTTPException(status_code=404, detail="Primero debes crear la cartera virtual.")
         except Exception as exc:
