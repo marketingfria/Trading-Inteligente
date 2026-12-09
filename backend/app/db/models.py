@@ -674,3 +674,60 @@ class PaperCashReservationMovementModel(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
+
+
+
+class PaperOrderLifecycleModel(Base):
+    """Mutable lifecycle projection; execution events remain the append-only history."""
+
+    __tablename__ = "paper_order_lifecycle"
+    __table_args__ = (
+        UniqueConstraint("order_id", name="uq_paper_order_lifecycle_order_id"),
+        CheckConstraint(
+            "status IN ('AWAITING_PRICE', 'OPEN', 'PARTIALLY_FILLED', 'FILLED', "
+            "'CANCELLED', 'EXPIRED', 'REJECTED')",
+            name="ck_paper_order_lifecycle_status",
+        ),
+        CheckConstraint("version > 0", name="ck_paper_order_lifecycle_version_positive"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    order_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("paper_orders.id", ondelete="RESTRICT"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class PaperCashReservationStateModel(Base):
+    """Mutable reservation-state projection; movements remain the economic source of truth."""
+
+    __tablename__ = "paper_cash_reservation_state"
+    __table_args__ = (
+        UniqueConstraint(
+            "reservation_id", name="uq_paper_cash_reservation_state_reservation_id"
+        ),
+        CheckConstraint(
+            "status IN ('ACTIVE', 'RESOLVED')",
+            name="ck_paper_cash_reservation_state_status",
+        ),
+        CheckConstraint(
+            "remaining_amount >= 0",
+            name="ck_paper_cash_reservation_state_remaining_nonnegative",
+        ),
+        CheckConstraint("version > 0", name="ck_paper_cash_reservation_state_version_positive"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    reservation_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("paper_cash_reservations.id", ondelete="RESTRICT"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    remaining_amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
