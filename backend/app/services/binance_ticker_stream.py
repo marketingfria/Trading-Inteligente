@@ -145,7 +145,6 @@ class BinanceTickerStream:
 
             raw_message = receive_task.result()
             self.received_messages += 1
-            self.last_message_at = datetime.now(timezone.utc)
             try:
                 envelope = json.loads(raw_message)
                 if not isinstance(envelope, dict):
@@ -158,6 +157,8 @@ class BinanceTickerStream:
                     raise InvalidMarketQuoteError("Símbolo fuera de la suscripción.")
                 self.market_data.ingest_binance_ticker(payload)
                 self.accepted_quotes += 1
+                # Health freshness tracks accepted market data, not arbitrary socket traffic.
+                self.last_message_at = datetime.now(timezone.utc)
                 self.last_error = None
             except (json.JSONDecodeError, TypeError, MarketQuoteError, ValueError) as exc:
                 self.rejected_messages += 1
