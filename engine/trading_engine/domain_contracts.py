@@ -255,5 +255,9 @@ class ApplyPaperFill:
         if re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", self.idempotency_key) is None:
             raise ValueError("idempotency_key contiene caracteres no admitidos.")
 
-        if not isinstance(self.executed_at, datetime) or self.executed_at.tzinfo is None:
-            raise ValueError("executed_at debe ser una fecha/hora con zona horaria.")
+        if (
+            not isinstance(self.executed_at, datetime)
+            or self.executed_at.tzinfo is None
+            or self.executed_at.utcoffset() is None
+        ):
+            raise ValueError("executed_at debe ser una fecha/hora con zona horaria válida.")
