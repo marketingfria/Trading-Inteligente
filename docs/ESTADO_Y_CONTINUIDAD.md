@@ -618,3 +618,14 @@ Al retomar el proyecto:
 - CI del SHA corregido aún pendiente; no se declara aprobado hasta que terminen las pruebas completas y backup bundle.
 - PR #3 permanece abierto, draft, sin merge. Seguridad sin cambios: riesgo `NOT_APPROVED`, sin matching/fill applier, SELL/SHORT, MARKET, Binance privado, claves ni trading real.
 - Próximo paso: revisar y corregir cualquier fallo del CI del SHA corregido; solo después de CI verde reauditar el contrato completo de reglas y reservas.
+
+## 44. Frescura del feed por símbolo y bloqueo del evaluador PAPER — 2026-12-09
+
+- El stream Binance registra last_message_at_by_symbol únicamente después de aceptar y persistir una cotización válida. Al iniciar una nueva sesión WebSocket limpia las marcas global y por símbolo; no borra el histórico de cotizaciones.
+- El endpoint de salud entrega el mapa de frescura por símbolo. MarketDataHealthService exige que cada símbolo configurado tenga un mensaje aceptado en la sesión actual; una cotización histórica todavía dentro de su TTL no basta para declarar saludable el feed.
+- Auditoría posterior encontró que PaperOrderEvaluationService aún usaba la marca global. Se corrigió para exigir last_message_at_by_symbol y consultar la marca correspondiente a initial_order.symbol. La marca se selecciona después de cargar la orden; si falta, el evaluador devuelve WAITING_FOR_FEED. Un mensaje de otro símbolo no puede refrescar la orden evaluada.
+- Se actualizaron pruebas SQLite y PostgreSQL y se añadió una prueba explícita: un mensaje reciente de ETHUSDT no habilita la evaluación de una orden BTCUSDT. El evaluador sigue siendo de solo lectura y devuelve execution_authorized=false, sin crear fills ni modificar posiciones o ledger.
+- CI del SHA f6a979ab2e16ac4913cd0365b172c11d23f2718f: completed/success; job tests superado. Ejecución: https://github.com/marketingfria/Trading-Inteligente/actions/runs/48406501522.
+- PR #3 permanece abierto, draft, sin merge; base feature/shared-python-persistence-runtime intacta. No se modificó Android/APK ni se habilitó ejecución.
+- Límite pendiente: el evaluador todavía recibe el estado del feed como argumentos de su llamador; antes de integrarlo en un ciclo de runtime debe alimentarse con un snapshot coherente y reciente de conexión/sesión y frescura por símbolo, y revalidarse ante desconexión o reconexión concurrente. No hay un ciclo de trading conectado actualmente.
+- Próximo paso: auditar la coherencia temporal del snapshot de estado del feed y el comportamiento de reconexión/desconexión concurrente. No avanzar a fill applier, matching, política de riesgo ejecutable ni fusión del PR.
