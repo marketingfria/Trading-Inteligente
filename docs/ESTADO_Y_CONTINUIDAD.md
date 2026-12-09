@@ -133,7 +133,7 @@ No repetir estas pruebas sin una razón técnica concreta. En `.test3`, el usuar
 1. **Cerrado:** APK `.test3` del run Android [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905), artefacto `16242794523`, instalado y validado por el usuario.
 2. **Resultado:** todas las comprobaciones visibles en la captura pasaron: Python 3.11.17, contratos de dominio, SQLAlchemy SQLite, Ed25519, claves SQLite, anti-repetición y persistencia tras reinicio.
 3. Conservar `.test2` y sus datos; no es necesario desinstalarla.
-4. Siguiente fase: desacoplar los DTO Pydantic de los servicios transaccionales, un servicio cada vez. Mantener Pydantic en la capa HTTP y convertir sus solicitudes a contratos portables en el límite del backend.
+4. Siguiente fase: desacoplar los DTO Pydantic de los servicios transaccionales, un servicio cada vez. Mantener Pydantic en la capa HTTP y convertir sus solicitudes a contratos portables en el límite del backend. Primer candidato revisado: `PortfolioService.create()` usando `CreateVirtualPortfolio`; la ruta FastAPI conserva `CreatePortfolioRequest` y aplica el adaptador `virtual_portfolio_to_domain()` antes de llamar al servicio. Aún no se ha cambiado código: falta localizar y revisar los tests de servicio/API para preservar la cobertura de transacciones y errores.
 5. Antes de migrar un servicio, revisar su ruta API, esquemas, transacciones, idempotencia, invariantes y tests. Añadir pruebas de equivalencia backend y de importación/ejecución Android. No cambiar varios servicios en un mismo bloque.
 6. No integrar todavía un ciclo PAPER automático. Primero deben estar integrados y probados los servicios de cartera, riesgo, datos de mercado, reservas, ejecución, fills, posiciones y conciliación.
 
