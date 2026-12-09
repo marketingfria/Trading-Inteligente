@@ -81,3 +81,86 @@ def test_domain_contract_module_imports_without_pydantic():
         [sys.executable, "-c", "import sys; import trading_engine.domain_contracts; assert 'pydantic' not in sys.modules"],
         check=True,
     )
+
+
+def test_apply_paper_fill_contract_accepts_valid_usdt_fill_and_is_immutable():
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    from trading_engine.domain_contracts import ApplyPaperFill
+
+    fill = ApplyPaperFill(
+        order_id=str(uuid4()),
+        source_quote_id=str(uuid4()),
+        fill_sequence=1,
+        quantity=Decimal("0.001"),
+        price=Decimal("60000"),
+        quote_quantity=Decimal("60"),
+        fee_amount=Decimal("0.06"),
+        fee_currency="USDT",
+        idempotency_key="paper-fill-0001",
+        executed_at=datetime(2026, 12, 9, tzinfo=timezone.utc),
+    )
+    assert fill.quote_quantity == fill.quantity * fill.price
+    with pytest.raises(FrozenInstanceError):
+        fill.fill_sequence = 2
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"fill_sequence": 0},
+        {"fill_sequence": True},
+        {"quantity": Decimal("0")},
+        {"price": Decimal("NaN")},
+        {"quote_quantity": Decimal("59.99")},
+        {"fee_amount": Decimal("-0.01")},
+        {"fee_amount": Decimal("NaN")},
+        {"fee_currency": "BTC"},
+        {"order_id": "not-a-uuid"},
+        {"source_quote_id": "not-a-uuid"},
+        {"idempotency_key": "short"},
+    ],
+)
+def test_apply_paper_fill_contract_rejects_invalid_values(changes):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    from trading_engine.domain_contracts import ApplyPaperFill
+
+    values = {
+        "order_id": str(uuid4()),
+        "source_quote_id": str(uuid4()),
+        "fill_sequence": 1,
+        "quantity": Decimal("0.001"),
+        "price": Decimal("60000"),
+        "quote_quantity": Decimal("60"),
+        "fee_amount": Decimal("0.06"),
+        "fee_currency": "USDT",
+        "idempotency_key": "paper-fill-0001",
+        "executed_at": datetime(2026, 12, 9, tzinfo=timezone.utc),
+    }
+    values.update(changes)
+    with pytest.raises(ValueError):
+        ApplyPaperFill(**values)
+
+
+def test_apply_paper_fill_contract_rejects_naive_execution_time():
+    from datetime import datetime
+    from uuid import uuid4
+
+    from trading_engine.domain_contracts import ApplyPaperFill
+
+    with pytest.raises(ValueError):
+        ApplyPaperFill(
+            order_id=str(uuid4()),
+            source_quote_id=str(uuid4()),
+            fill_sequence=1,
+            quantity=Decimal("0.001"),
+            price=Decimal("60000"),
+            quote_quantity=Decimal("60"),
+            fee_amount=Decimal("0.06"),
+            fee_currency="USDT",
+            idempotency_key="paper-fill-0001",
+            executed_at=datetime(2026, 12, 9),
+        )
