@@ -17,7 +17,7 @@ La rama actual contiene todas las rutas de archivos que aparecen en las demás r
 - El probe anti-repetición había dejado de comprobar la reutilización de una identidad guardada por un proceso anterior; solo repetía el mismo registro dentro de una ejecución.
 - Varios documentos describían estados antiguos de Android y de los contratos portables.
 
-Las tres primeras regresiones se corrigieron en la rama auditada. También se actualizaron las guías afectadas. La compilación/CI posterior debe pasar antes de considerar esas correcciones verificadas.
+Las tres primeras regresiones se corrigieron en la rama auditada. También se actualizaron las guías afectadas. Se añadió una prueba host en `engine/tests/test_android_smoke.py` que ejecuta el probe dos veces con IDs de proceso distintos y exige persistencia/anti-replay entre ambas ejecuciones. La compilación/CI de ese último cambio sigue pendiente.
 
 ## 2. Estado de ramas e integración
 
@@ -83,6 +83,7 @@ El paquete de diagnóstico cambió de `.test2` a `.test3` para instalar en paral
 | Arquitectura decía que no existía APK/módulo Android | Estado documental incorrecto. | Se aclara que hay prototipo y APK de diagnóstico, pero no Foreground Service ni ciclo PAPER autónomo. |
 | Estado de implementación afirmaba que Android no existía | Snapshot histórico podía confundirse con estado vigente. | Marcado como snapshot histórico y actualizado el estado de Android. |
 | Workflow decía que la build era ARM64 aunque Gradle incluye ARM64 y ARMv7 | Nombre del paso incorrecto. | Nombre del paso actualizado. |
+| Informe de estructura inicial afirmaba que no existía código Android/backend/engine | Una revisión histórica podía confundirse con el estado presente. | Marcado como informe histórico y enlazado a la bitácora vigente. |
 
 ## 6. Funciones que siguen pendientes — no son pérdidas
 
@@ -110,11 +111,13 @@ Estas capacidades no están integradas/terminadas y no deben darse por hechas:
 
 ## 8. CI y validación posterior
 
-En el momento de crear esta auditoría, GitHub Actions se había lanzado para los cambios recientes:
-- Android run: [48217271757](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271757)
-- Python run: [48217271823](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271823)
+Para el commit `08fd396cb9e3972d6d17b103038e1e905fa92685`, CI terminó correctamente:
+- Android run: [48217271757](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271757) — `success`.
+- Python run: [48217271823](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217271823) — `success`.
 
-Ambos estaban `in_progress` al registrar este documento. No se marcan aquí como aprobados. La siguiente actualización debe registrar su resultado final y, si Android pasa, verificar el artefacto APK correspondiente.
+Después se añadió la comprobación de que el recibo anti-replay persistido conserva su clave pública confiable y un test host de dos procesos. Para el commit `2cbc2ccef43048b14e879dd09fcbe5ddee552f19`, los runs nuevos son Android [48217747905](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747905) y Python [48217747949](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217747949); ambos seguían `in_progress` al actualizar esta auditoría. No marcar el último cambio como validado hasta que terminen.
+
+Un run intermedio [48217260980](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48217260980) falló al resolver el plugin de Chaquopy desde los repositorios Gradle, antes de compilar el código. Un run posterior para el commit `08fd396...` sí terminó correctamente. Si el fallo se repite en el último run, revisar primero disponibilidad/resolución del plugin antes de modificar código.
 
 ## 9. Próximo paso recomendado
 
