@@ -1,0 +1,48 @@
+"""Adapters from validated HTTP/Pydantic requests to platform-neutral contracts.
+
+Keep this module in the backend adapter layer. The domain package must not
+import this module, FastAPI, or Pydantic.
+"""
+from app.schemas.orders import CreatePaperOrderRequest
+from app.schemas.portfolio import CreatePortfolioRequest
+from app.schemas.risk import RiskCheckRequest
+from trading_engine.domain_contracts import (
+    CreatePaperOrder,
+    CreateVirtualPortfolio,
+    RiskCheck,
+)
+
+
+def paper_order_to_domain(request: CreatePaperOrderRequest) -> CreatePaperOrder:
+    """Convert an already validated API order request into a domain intent."""
+    return CreatePaperOrder(
+        symbol=request.symbol,
+        side=request.side,
+        order_type=request.order_type,
+        quantity=request.quantity,
+        stop_price=request.stop_price,
+        limit_price=request.limit_price,
+        idempotency_key=request.idempotency_key,
+    )
+
+
+def risk_check_to_domain(request: RiskCheckRequest) -> RiskCheck:
+    """Convert risk inputs; this remains informational, never authorization."""
+    return RiskCheck(
+        side=request.side,
+        entry_price=request.entry_price,
+        stop_price=request.stop_price,
+        round_trip_fee_bps=request.round_trip_fee_bps,
+        round_trip_spread_bps=request.round_trip_spread_bps,
+        round_trip_slippage_bps=request.round_trip_slippage_bps,
+    )
+
+
+def virtual_portfolio_to_domain(
+    request: CreatePortfolioRequest,
+) -> CreateVirtualPortfolio:
+    """Convert a validated virtual-portfolio request (USDT only)."""
+    return CreateVirtualPortfolio(
+        initial_balance=request.initial_balance,
+        currency=request.currency,
+    )
