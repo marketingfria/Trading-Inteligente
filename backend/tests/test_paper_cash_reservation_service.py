@@ -15,7 +15,11 @@ from app.db.base import Base
 from app.db.models import (
     LedgerEntryModel,
     PaperCashReservationModel,
+    PaperCashReservationMovementModel,
+    PaperCashReservationStateModel,
+    PaperExecutionEventModel,
     PaperOrderEventModel,
+    PaperOrderLifecycleModel,
     PaperOrderModel,
     PaperTradingRuleModel,
     PortfolioModel,
