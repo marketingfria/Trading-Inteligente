@@ -106,6 +106,27 @@ class RiskCheck:
 
 
 @dataclass(frozen=True, slots=True)
+class LedgerMovement:
+    """Validated virtual-ledger deposit or withdrawal command."""
+
+    amount: Decimal
+    idempotency_key: str
+    description: str = "Movimiento de cartera virtual"
+
+    def __post_init__(self) -> None:
+        _positive_decimal("amount", self.amount)
+        if self.amount > _MAX_MONEY:
+            raise ValueError("amount supera el máximo permitido.")
+        if max(0, -self.amount.as_tuple().exponent) > 8:
+            raise ValueError("amount admite como máximo 8 decimales.")
+        _validate_idempotency_key(self.idempotency_key)
+        if re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", self.idempotency_key) is None:
+            raise ValueError("idempotency_key contiene caracteres no admitidos.")
+        if not isinstance(self.description, str) or not 1 <= len(self.description) <= 240:
+            raise ValueError("description debe contener entre 1 y 240 caracteres.")
+
+
+@dataclass(frozen=True, slots=True)
 class CreateVirtualPortfolio:
     """Initial virtual portfolio configuration; no real funds are represented."""
 
