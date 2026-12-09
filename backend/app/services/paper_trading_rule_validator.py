@@ -90,7 +90,7 @@ class PaperTradingRuleValidator:
 
         if rule.min_price is None or rule.max_price is None:
             raise TradingRulePriceBoundsError("La regla no contiene límites PRICE_FILTER verificables.")
-        if price < rule.min_price or price > rule.max_price:
+        if (rule.min_price > 0 and price < rule.min_price) or (rule.max_price > 0 and price > rule.max_price):
             raise TradingRulePriceBoundsError("El precio está fuera de min_price/max_price.")
 
         if quantity % rule.step_size != 0:
