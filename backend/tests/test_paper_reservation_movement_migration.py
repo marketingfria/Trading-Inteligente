@@ -34,16 +34,16 @@ def test_reservation_movement_migration_backfills_legacy_rows_and_is_reversible(
     backend_dir = Path(__file__).resolve().parents[1]
     alembic_config_path = backend_dir / "alembic.ini"
 
-    def migrate(revision):
+    def migrate(revision, *, downgrade=False):
         config = Config(str(alembic_config_path))
         config.set_main_option("script_location", str(backend_dir / "alembic"))
         config.set_main_option("sqlalchemy.url", database_url)
         with engine.begin() as connection:
             config.attributes["connection"] = connection
-            if revision in {"0021_paper_execution_records", "head"}:
-                command.upgrade(config, revision)
-            else:
+            if downgrade:
                 command.downgrade(config, revision)
+            else:
+                command.upgrade(config, revision)
 
     try:
         migrate("0021_paper_execution_records")
@@ -141,7 +141,7 @@ def test_reservation_movement_migration_backfills_legacy_rows_and_is_reversible(
                     {"id": movement_id},
                 )
 
-        migrate("0021_paper_execution_records")
+        migrate("0021_paper_execution_records", downgrade=True)
         assert "paper_cash_reservation_movements" not in inspect(engine).get_table_names()
         with engine.connect() as connection:
             assert connection.scalar(
