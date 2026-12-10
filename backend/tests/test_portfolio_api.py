@@ -319,6 +319,13 @@ def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
                 resolved_at=None,
             )
         )
+        if asset_amount is not None:
+            session.add(PaperAssetMovementModel(
+                id=ids["asset_movement"], portfolio_id=portfolio.id,
+                order_id=ids["order"], fill_id=ids["fill"], asset="BTC",
+                amount=asset_amount, movement_type="FILL_BUY",
+                idempotency_key=f"test-asset-{ids['asset_movement']}", created_at=now,
+            ))
         session.flush()
         session.add_all([
             PaperCashReservationMovementModel(
@@ -777,12 +784,6 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
                 description="Test-only PAPER BUY settlement.",
                 idempotency_key=f"test-ledger-{ids['ledger']}", created_at=now,
             ),
-            PaperAssetMovementModel(
-                id=ids["asset_movement"], portfolio_id=portfolio.id,
-                order_id=ids["order"], fill_id=ids["fill"], asset="BTC",
-                amount=asset_amount, movement_type="FILL_BUY",
-                idempotency_key=f"test-asset-{ids['asset_movement']}", created_at=now,
-            ),
             PaperCashReservationModel(
                 id=ids["reservation"], portfolio_id=portfolio.id,
                 order_id=ids["order"], cost_policy_id=ids["policy"],
@@ -851,11 +852,11 @@ def test_paper_reconciliation_reader_detects_buy_fill_ledger_amount_mismatch():
 
 
 
-def test_paper_reconciliation_reader_detects_buy_fill_asset_quantity_mismatch():
+def test_paper_reconciliation_reader_detects_missing_buy_fill_asset_movement():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
-    _create_fully_reconciled_buy_fill(asset_amount=Decimal("0.02"))
+    _create_fully_reconciled_buy_fill(asset_amount=None)
 
     report = PaperReconciliationService(SessionLocal).reconcile()
 
     assert report.status == "INCONSISTENT"
-    assert "ASSET_MOVEMENT_MISMATCH" in {issue.code for issue in report.issues}
+    assert "FILL_ASSET_CARDINALITY" in {issue.code for issue in report.issues}
