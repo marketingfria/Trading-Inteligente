@@ -13,6 +13,8 @@ from app.db.models import (
     PaperCashReservationMovementModel,
     PaperExecutionEventModel,
     PaperFillModel,
+    PaperAssetMovementModel,
+    LedgerEntryModel,
     PaperOrderEvaluationModel,
     PaperOrderEventModel,
     PaperOrderModel,
@@ -320,6 +322,107 @@ def test_postgresql_execution_records_are_append_only_and_fill_event_order_is_co
             executed_at=now,
             created_at=now,
         ))
+
+    # PostgreSQL settlement guards must validate linkage, sign, currency,
+    # asset identity and immutability independently of the application service.
+    with pytest.raises((IntegrityError, ProgrammingError)):
+        with SessionLocal.begin() as session:
+            session.add(LedgerEntryModel(
+                id=str(uuid4()),
+                portfolio_id=portfolio_id,
+                order_id=fill_order_id,
+                fill_id=fill_id,
+                entry_type="DEPOSIT",
+                amount=Decimal("65"),
+                currency="USDT",
+                description="invalid linked deposit",
+                idempotency_key="pg-invalid-fill-ledger-type",
+                created_at=now,
+            ))
+
+    with pytest.raises((IntegrityError, ProgrammingError)):
+        with SessionLocal.begin() as session:
+            session.add(LedgerEntryModel(
+                id=str(uuid4()),
+                portfolio_id=portfolio_id,
+                order_id=fill_order_id,
+                fill_id=fill_id,
+                entry_type="PAPER_BUY_SETTLEMENT",
+                amount=Decimal("65"),
+                currency="USDT",
+                description="invalid positive settlement",
+                idempotency_key="pg-invalid-fill-ledger-sign",
+                created_at=now,
+            ))
+
+    with SessionLocal.begin() as session:
+        session.add(LedgerEntryModel(
+            id=str(uuid4()),
+            portfolio_id=portfolio_id,
+            order_id=fill_order_id,
+            fill_id=fill_id,
+            entry_type="PAPER_BUY_SETTLEMENT",
+            amount=Decimal("-65"),
+            currency="USDT",
+            description="PAPER BUY settlement",
+            idempotency_key="pg-valid-fill-ledger",
+            created_at=now,
+        ))
+
+    with pytest.raises((IntegrityError, ProgrammingError)):
+        with SessionLocal.begin() as session:
+            session.add(PaperAssetMovementModel(
+                id=str(uuid4()),
+                portfolio_id=portfolio_id,
+                order_id=fill_order_id,
+                fill_id=fill_id,
+                asset="ETH",
+                amount=Decimal("0.001"),
+                movement_type="FILL_BUY",
+                idempotency_key="pg-invalid-fill-asset-name",
+                created_at=now,
+            ))
+
+    with pytest.raises((IntegrityError, ProgrammingError)):
+        with SessionLocal.begin() as session:
+            session.add(PaperAssetMovementModel(
+                id=str(uuid4()),
+                portfolio_id=portfolio_id,
+                order_id=fill_order_id,
+                fill_id=fill_id,
+                asset="BTC",
+                amount=Decimal("0.002"),
+                movement_type="FILL_BUY",
+                idempotency_key="pg-invalid-fill-asset-amount",
+                created_at=now,
+            ))
+
+    with SessionLocal.begin() as session:
+        session.add(PaperAssetMovementModel(
+            id=str(uuid4()),
+            portfolio_id=portfolio_id,
+            order_id=fill_order_id,
+            fill_id=fill_id,
+            asset="BTC",
+            amount=Decimal("0.001"),
+            movement_type="FILL_BUY",
+            idempotency_key="pg-valid-fill-asset-movement",
+            created_at=now,
+        ))
+
+    for statement in (
+        update(LedgerEntryModel)
+        .where(LedgerEntryModel.fill_id == fill_id)
+        .values(description="tampered settlement"),
+        delete(LedgerEntryModel).where(LedgerEntryModel.fill_id == fill_id),
+        update(PaperAssetMovementModel)
+        .where(PaperAssetMovementModel.fill_id == fill_id)
+        .values(amount=Decimal("0.002")),
+        delete(PaperAssetMovementModel).where(PaperAssetMovementModel.fill_id == fill_id),
+    ):
+        with pytest.raises(ProgrammingError):
+            with SessionLocal.begin() as session:
+                session.execute(statement)
 
     # The second order has the same market identity and valid rule, so the
     # rejection specifically proves that the execution event belongs to the
