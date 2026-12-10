@@ -14,9 +14,10 @@ from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.main import app
 from app.db.models import (
-    LedgerEntryModel, PaperCashReservationModel, PaperCashReservationMovementModel,
-    PaperCashReservationStateModel, PaperCostPolicyModel, PaperOrderLifecycleModel,
-    PaperOrderModel, PaperTradingRuleModel, PortfolioModel,
+    LedgerEntryModel, PaperAssetMovementModel, PaperCashReservationModel,
+    PaperCashReservationMovementModel, PaperCashReservationStateModel,
+    PaperCostPolicyModel, PaperExecutionEventModel, PaperFillModel,
+    PaperOrderLifecycleModel, PaperOrderModel, PaperTradingRuleModel, PortfolioModel,
 )
 from trading_engine.domain_contracts import LedgerMovement
 from app.services.paper_reconciliation_service import PaperReconciliationService
@@ -704,3 +705,136 @@ def test_paper_reconciliation_reader_detects_reservation_projection_mismatch():
     report = PaperReconciliationService(SessionLocal).reconcile()
     assert report.status == "INCONSISTENT"
     assert "RESERVATION_PROJECTION_MISMATCH" in {issue.code for issue in report.issues}
+
+
+
+def _create_fully_reconciled_buy_fill():
+    now = datetime.now(timezone.utc)
+    ids = {key: str(uuid4()) for key in (
+        "order", "rule", "event", "fill", "reservation",
+        "asset_movement", "ledger", "reserved_movement", "consumed_movement",
+        "state", "policy",
+    )}
+    with SessionLocal.begin() as session:
+        portfolio = session.query(PortfolioModel).one()
+        session.add_all([
+            PaperCostPolicyModel(
+                id=ids["policy"], symbol="BTCUSDT", quote_currency="USDT",
+                version=1, fee_rate=Decimal("0.01"),
+                slippage_buffer_rate=Decimal("0"), status="APPROVED",
+                created_at=now, approved_at=now, approved_by="test-operator",
+                approval_reason="Test-only approved cost policy.",
+            ),
+            PaperTradingRuleModel(
+                id=ids["rule"], symbol="BTCUSDT", quote_currency="USDT",
+                base_asset="BTC", version=1, provider="TEST_FIXTURE",
+                source_reference="test://btc-usdt-rule", captured_at=now,
+                tick_size=Decimal("0.01"), min_price=Decimal("0.01"),
+                max_price=Decimal("1000000"), step_size=Decimal("0.00001"),
+                min_quantity=Decimal("0.00001"), max_quantity=Decimal("100"),
+                min_notional=Decimal("1"), validation_status="VALIDATED",
+                status="APPROVED", created_at=now, approved_at=now,
+                approved_by="test-operator", approval_reason="Test-only market rule.",
+            ),
+            PaperOrderModel(
+                id=ids["order"], portfolio_id=portfolio.id, symbol="BTCUSDT",
+                side="LONG", trade_action="BUY", order_type="LIMIT",
+                quantity=Decimal("0.01"), limit_price=Decimal("10000"),
+                stop_price=Decimal("1"), status="AWAITING_PRICE",
+                idempotency_key=f"test-fill-order-{ids['order']}", created_at=now,
+            ),
+        ])
+        session.flush()
+        session.add_all([
+            PaperOrderLifecycleModel(
+                id=str(uuid4()), order_id=ids["order"], status="PARTIALLY_FILLED",
+                version=2, updated_at=now,
+            ),
+            PaperExecutionEventModel(
+                id=ids["event"], order_id=ids["order"], event_type="PARTIALLY_FILLED",
+                from_status="OPEN", to_status="PARTIALLY_FILLED",
+                idempotency_key=f"test-fill-event-{ids['event']}",
+                payload={"test_fixture": True}, created_at=now,
+            ),
+        ])
+        session.flush()
+        session.add(PaperFillModel(
+            id=ids["fill"], order_id=ids["order"], execution_event_id=ids["event"],
+            symbol="BTCUSDT", side="LONG", trade_action="BUY",
+            base_asset="BTC", quote_asset="USDT", trading_rule_id=ids["rule"],
+            trading_rule_version=1, fill_sequence=1,
+            quantity=Decimal("0.01"), price=Decimal("10000"),
+            quote_quantity=Decimal("100"), fee_amount=Decimal("1"),
+            fee_currency="USDT", idempotency_key=f"test-fill-{ids['fill']}",
+            executed_at=now, created_at=now,
+        ))
+        session.flush()
+        session.add_all([
+            LedgerEntryModel(
+                id=ids["ledger"], portfolio_id=portfolio.id, order_id=ids["order"],
+                fill_id=ids["fill"], entry_type="PAPER_BUY_SETTLEMENT",
+                amount=Decimal("-101"), currency="USDT",
+                description="Test-only PAPER BUY settlement.",
+                idempotency_key=f"test-ledger-{ids['ledger']}", created_at=now,
+            ),
+            PaperAssetMovementModel(
+                id=ids["asset_movement"], portfolio_id=portfolio.id,
+                order_id=ids["order"], fill_id=ids["fill"], asset="BTC",
+                amount=Decimal("0.01"), movement_type="FILL_BUY",
+                idempotency_key=f"test-asset-{ids['asset_movement']}", created_at=now,
+            ),
+            PaperCashReservationModel(
+                id=ids["reservation"], portfolio_id=portfolio.id,
+                order_id=ids["order"], cost_policy_id=ids["policy"],
+                cost_policy_version=1, notional=Decimal("100"),
+                fee_allowance=Decimal("1"), slippage_allowance=Decimal("0"),
+                trading_rule_id=ids["rule"], trading_rule_version=1,
+                tick_size=Decimal("0.01"), step_size=Decimal("0.00001"),
+                min_quantity=Decimal("0.00001"), max_quantity=Decimal("100"),
+                min_notional=Decimal("1"), min_price=Decimal("0.01"),
+                max_price=Decimal("1000000"), amount=Decimal("101"),
+                currency="USDT", status="CONSUMED",
+                idempotency_key=f"test-reservation-{ids['reservation']}",
+                created_at=now, resolved_at=now,
+            ),
+        ])
+        session.flush()
+        session.add_all([
+            PaperCashReservationMovementModel(
+                id=ids["reserved_movement"], reservation_id=ids["reservation"],
+                order_id=ids["order"], movement_sequence=1,
+                movement_type="RESERVED", amount=Decimal("101"), currency="USDT",
+                fill_id=None, execution_event_id=None,
+                idempotency_key=f"test-reserved-{ids['reserved_movement']}",
+                reason="Test-only initial reservation.", created_at=now,
+            ),
+            PaperCashReservationMovementModel(
+                id=ids["consumed_movement"], reservation_id=ids["reservation"],
+                order_id=ids["order"], movement_sequence=2,
+                movement_type="CONSUMED", amount=Decimal("101"), currency="USDT",
+                fill_id=ids["fill"], execution_event_id=ids["event"],
+                idempotency_key=f"test-consumed-{ids['consumed_movement']}",
+                reason="Test-only fill settlement.", created_at=now,
+            ),
+            PaperCashReservationStateModel(
+                id=ids["state"], reservation_id=ids["reservation"],
+                status="RESOLVED", remaining_amount=Decimal("0"),
+                version=2, updated_at=now,
+            ),
+        ])
+    return ids
+
+
+def test_paper_reconciliation_reader_accepts_fully_linked_buy_fill():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_fully_reconciled_buy_fill()
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+
+    assert report.status == "CONSISTENT"
+    assert report.ledger_entries_checked == 2
+    assert report.fills_checked == 1
+    assert report.asset_movements_checked == 1
+    assert report.reservations_checked == 1
+    assert report.reservation_movements_checked == 2
+    assert report.issues == ()
