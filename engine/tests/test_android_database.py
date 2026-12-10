@@ -17,7 +17,7 @@ def test_connect_creates_versioned_private_store_and_enables_safe_pragmas(tmp_pa
     connection = connect_local_database(path)
     try:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
-        assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 2
+        assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
@@ -84,7 +84,7 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     connection = connect_local_database(tmp_path / "rollback.sqlite3")
     migration_set = MIGRATIONS + (
         SQLiteMigration(
-            version=2,
+            version=3,
             name="failing_test_migration",
             statements=(
                 "CREATE TABLE should_rollback (id INTEGER PRIMARY KEY)",
@@ -123,6 +123,6 @@ def test_memory_database_is_supported_for_unit_tests():
     connection = connect_local_database(":memory:")
     try:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
-        assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 2
+        assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     finally:
         connection.close()
