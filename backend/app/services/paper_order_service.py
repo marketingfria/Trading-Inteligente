@@ -65,11 +65,16 @@ class PaperOrderService:
                         or prior_event.payload.get("request") != self._request_payload(request)
                     ):
                         raise PaperOrderIdempotencyConflictError
+                    lifecycle = self._load_lifecycle(session, existing.id, lock=True)
+                    if lifecycle is None:
+                        raise PaperOrderReservationInvariantError(
+                            "La orden existente no tiene una proyección de ciclo de vida."
+                        )
                     decision = (
-                        "ALREADY_CREATED" if existing.status == "AWAITING_PRICE"
-                        else "ALREADY_CANCELLED"
+                        "ALREADY_CANCELLED" if lifecycle.status == "CANCELLED"
+                        else "ALREADY_CREATED"
                     )
-                    return self._response(existing, decision)
+                    return self._response(existing, lifecycle, decision)
                 if prior_event is not None:
                     raise PaperOrderIdempotencyConflictError
 
@@ -84,10 +89,11 @@ class PaperOrderService:
                 )
                 session.add(order)
                 session.flush()
-                session.add(PaperOrderLifecycleModel(
+                lifecycle = PaperOrderLifecycleModel(
                     id=str(uuid4()), order_id=order.id,
                     status="AWAITING_PRICE", version=1, updated_at=order.created_at,
-                ))
+                )
+                session.add(lifecycle)
                 session.add(PaperOrderEventModel(
                     id=str(uuid4()), order_id=order.id, action="CREATED",
                     idempotency_key=request.idempotency_key,
@@ -99,7 +105,7 @@ class PaperOrderService:
                     created_at=order.created_at,
                 ))
                 session.flush()
-                return self._response(order, "CREATED")
+                return self._response(order, lifecycle, "CREATED")
         except IntegrityError as exc:
             raise PaperOrderIdempotencyConflictError from exc
 
@@ -114,25 +120,20 @@ class PaperOrderService:
             ).with_for_update())
             if order is None:
                 raise PaperOrderNotFoundError
+            lifecycle = self._load_lifecycle(session, order.id, lock=True)
+            if lifecycle is None:
+                raise PaperOrderReservationInvariantError(
+                    "La orden no tiene una proyección de ciclo de vida."
+                )
             prior_event = session.scalar(select(PaperOrderEventModel).where(
                 PaperOrderEventModel.idempotency_key == request.idempotency_key
             ))
             if prior_event is not None:
                 if prior_event.action != "CANCELLED" or prior_event.order_id != order.id:
                     raise PaperOrderIdempotencyConflictError
-                return self._response(order, "ALREADY_CANCELLED")
-            if order.status != "AWAITING_PRICE":
+                return self._response(order, lifecycle, "ALREADY_CANCELLED")
+            if lifecycle.status != "AWAITING_PRICE":
                 raise PaperOrderAlreadyCancelledError
-
-            lifecycle = session.scalar(
-                select(PaperOrderLifecycleModel)
-                .where(PaperOrderLifecycleModel.order_id == order.id)
-                .with_for_update()
-            )
-            if lifecycle is None or lifecycle.status != "AWAITING_PRICE":
-                raise PaperOrderReservationInvariantError(
-                    "La proyección de ciclo de vida falta o no coincide con la orden legacy."
-                )
 
             # Lock order -> reservation -> reservation projection after portfolio.
             reservation = session.scalar(
@@ -225,7 +226,7 @@ class PaperOrderService:
                 created_at=now,
             ))
             session.flush()
-            return self._response(order, "CANCELLED")
+            return self._response(order, lifecycle, "CANCELLED")
 
     @staticmethod
     def _request_payload(request: CreatePaperOrder) -> dict:
@@ -250,13 +251,28 @@ class PaperOrderService:
         return portfolio
 
     @staticmethod
-    def _response(order: PaperOrderModel, decision: str) -> PaperOrderResponse:
+    def _load_lifecycle(
+        session: Session, order_id: str, *, lock: bool = False
+    ) -> PaperOrderLifecycleModel | None:
+        statement = select(PaperOrderLifecycleModel).where(
+            PaperOrderLifecycleModel.order_id == order_id
+        )
+        if lock:
+            statement = statement.with_for_update()
+        return session.scalar(statement)
+
+    @staticmethod
+    def _response(
+        order: PaperOrderModel,
+        lifecycle: PaperOrderLifecycleModel,
+        decision: str,
+    ) -> PaperOrderResponse:
         return PaperOrderResponse(
             order_id=UUID(order.id), symbol=order.symbol, side=order.side,
             trade_action=order.trade_action,
             order_type=order.order_type, quantity=order.quantity,
             limit_price=order.limit_price, stop_price=order.stop_price,
-            status=order.status, risk_decision="NOT_EVALUATED",
+            status=lifecycle.status, risk_decision="NOT_EVALUATED",
             created_at=order.created_at, cancelled_at=order.cancelled_at,
             decision=decision,
         )
