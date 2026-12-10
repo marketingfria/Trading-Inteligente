@@ -17,6 +17,7 @@ from app.db.models import (
 )
 from app.services.paper_order_service import (
     PaperOrderIdempotencyConflictError,
+    PaperOrderReservationInvariantError,
     PaperOrderService,
 )
 from trading_engine.domain_contracts import CancelPaperOrder, CreatePaperOrder
@@ -280,5 +281,5 @@ def test_create_idempotent_replay_fails_closed_when_lifecycle_is_missing(paper_o
         ))
         session.delete(lifecycle)
 
-    with pytest.raises(Exception, match="proyección de ciclo de vida"):
+    with pytest.raises(PaperOrderReservationInvariantError, match="proyección de ciclo de vida"):
         service.create(_order())
