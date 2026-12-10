@@ -223,6 +223,23 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     bind = op.get_bind()
+
+    # Once the application has appended any runtime movement, this table is
+    # the economic audit source for active/closed reservations. Dropping it
+    # would silently destroy reservation history. Only deterministic rows
+    # created by this migration's own backfill may be removed by downgrade.
+    runtime_movements = bind.execute(
+        sa.text(
+            "SELECT COUNT(*) FROM paper_cash_reservation_movements "
+            "WHERE idempotency_key NOT LIKE 'migration-0022-%'"
+        )
+    ).scalar_one()
+    if runtime_movements:
+        raise RuntimeError(
+            "No se puede revertir 0022: existen movimientos runtime de reservas. "
+            "Exporta y reconcilia el historial antes de una migración de reversión."
+        )
+
     if bind.dialect.name == "sqlite":
         op.execute(
             "DROP TRIGGER IF EXISTS trg_paper_cash_reservation_movements_immutable_update"
