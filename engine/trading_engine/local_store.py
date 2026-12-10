@@ -213,7 +213,7 @@ class SQLitePaperStore:
         _validate_key(idempotency_key)
         _validate_description(description)
         signed = magnitude if movement_type == "DEPOSIT" else -magnitude
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 portfolio = connection.execute(
@@ -270,7 +270,7 @@ class SQLitePaperStore:
                 raise
 
     def snapshot(self) -> LocalPortfolioSnapshot:
-        with self._connect() as connection:
+        with self._connection() as connection:
             portfolio = connection.execute(
                 "SELECT portfolio_id FROM paper_portfolios ORDER BY created_at LIMIT 1"
             ).fetchone()
@@ -279,7 +279,7 @@ class SQLitePaperStore:
             return self._snapshot_from_connection(connection, portfolio["portfolio_id"])
 
     def ledger(self) -> tuple[LocalLedgerEntry, ...]:
-        with self._connect() as connection:
+        with self._connection() as connection:
             portfolio = connection.execute(
                 "SELECT portfolio_id FROM paper_portfolios LIMIT 1"
             ).fetchone()
