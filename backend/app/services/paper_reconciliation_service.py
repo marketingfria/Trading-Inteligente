@@ -100,6 +100,9 @@ class PaperReconciliationService:
                 ledger_running_balance = Decimal("0")
                 for entry in entries:
                     ledger_running_balance += entry.amount
+                    if ledger_running_balance < 0:
+                        self._issue(issues, "NEGATIVE_LEDGER_SEQUENCE", entry.id,
+                                    "El saldo acumulado del libro cae por debajo de cero.")
                 if ledger_running_balance < 0:
                     self._issue(issues, "NEGATIVE_LEDGER_BALANCE", portfolio.id,
                                 "El saldo agregado del libro de efectivo es negativo.")
@@ -189,7 +192,7 @@ class PaperReconciliationService:
                         self._issue(issues, "ORPHAN_PAPER_LEDGER_ENTRY", fill_id,
                                     "Asiento PAPER vinculado a un fill inexistente en esta cartera.")
 
-                reservation_by_id = {item.id: item for item in reservations}
+                active_reserved_reconstructed = Decimal("0")
                 grouped: dict[str, list[PaperCashReservationMovementModel]] = {}
                 for movement in reservation_movements:
                     grouped.setdefault(movement.reservation_id, []).append(movement)
@@ -261,6 +264,8 @@ class PaperReconciliationService:
                     }:
                         self._issue(issues, "ACTIVE_RESERVATION_TERMINAL_ORDER", reservation.id,
                                     "Una orden terminal conserva efectivo reservado.")
+                    if remaining > 0:
+                        active_reserved_reconstructed += remaining
                     expected_status = "ACTIVE" if remaining > 0 else "RESOLVED"
                     if state is None or state.remaining_amount != remaining or state.status != expected_status:
                         self._issue(issues, "RESERVATION_PROJECTION_MISMATCH", reservation.id,
@@ -269,6 +274,9 @@ class PaperReconciliationService:
                         self._issue(issues, "RESERVATION_STATUS_MISMATCH", reservation.id,
                                     "El estado de la reserva no coincide con su saldo reconstruido.")
 
+                if active_reserved_reconstructed > ledger_running_balance:
+                    self._issue(issues, "RESERVATIONS_EXCEED_LEDGER_CASH", portfolio.id,
+                                "El efectivo reservado reconstruido supera el saldo del libro.")
                 for fill_id in consumed_by_fill:
                     if fill_id not in fills_by_id:
                         self._issue(issues, "ORPHAN_RESERVATION_CONSUMPTION", fill_id,
