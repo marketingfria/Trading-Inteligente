@@ -876,3 +876,18 @@ Al retomar el proyecto:
 - Riesgo residual/decisión: antes de depender de estos backups, realizar un ensayo manual de restauración integral desde un objeto realmente almacenado fuera del host, medir RPO/RTO y definir retención/alertas. Mantener la copia privada age separada. No activar borrado automático ni dar por operativo el backup externo.
 - Seguridad: PAPER sin ejecución; riesgo `NOT_APPROVED`; sin Binance privado, claves API, órdenes reales ni dinero real.
 - Siguiente paso: auditar exposición de red, persistencia y recuperación de volúmenes del despliegue; no conectar R2 ni programar tareas hasta que exista un host/proveedor elegido y autorización explícita.
+
+
+
+## 62. Auditoría de exposición de red y persistencia de volúmenes — 2026-12-10
+
+- HEAD auditado: `aff0130a840e2770cd2975b448cc4247d8cfd6c3`; PR #3 permanece abierto, draft y sin fusionar. Base `feature/shared-python-persistence-runtime`, SHA `292431d19f8a9213833ef1b6c4a2b83b22e16291`.
+- Archivos revisados: `compose.yaml`, `Dockerfile`, `.dockerignore`, `.gitignore`, `scripts/backup.sh`, `docs/BACKUP_RUNBOOK.md` y workflow Python.
+- Red Docker: PostgreSQL no declara `ports`, por lo que no se publica directamente en el host; la API publica `127.0.0.1:${APP_PORT:-8000}:8000`, no todas las interfaces. El API escucha `0.0.0.0` dentro del contenedor, que es necesario para la red Docker; no significa que el puerto del host esté expuesto globalmente. PostgreSQL se alcanza por el nombre interno `db`.
+- Contenedores: la API corre como usuario no root `app`; no se observan modos `privileged`, montajes del socket Docker ni publicación de puertos para DB. La API y DB tienen política `restart: unless-stopped`; la migración es un servicio puntual.
+- Persistencia: `postgres_data` monta `/var/lib/postgresql/data`; `runtime_data` monta `/var/lib/trading`, que aloja los dos registros SQLite. Son volúmenes nombrados de Docker Compose y sobreviven a la recreación normal de contenedores. El workflow CI ya elimina/recrea contenedores y confirma que ambos registros SQLite persisten; el job de backup prueba la copia y restauración en archivos nuevos.
+- Hallazgo operativo importante (no defecto de código): `docker compose down -v` elimina los volúmenes nombrados y puede destruir PostgreSQL y ambos registros SQLite. No usarlo para reiniciar/actualizar el sistema ni ejecutar `docker volume prune` sin identificar y respaldar los volúmenes correctos. Para apagado ordinario, usar `docker compose down` sin `-v`; para reinicio, `docker compose restart`. Antes de migraciones o mantenimiento, crear y verificar un backup cifrado.
+- Límites: los volúmenes nombrados no equivalen a almacenamiento externo ni garantizan supervivencia ante pérdida del host/disco. No se verificó un host real ni configuración de firewall, TLS/reverse proxy, cifrado del disco, snapshots o política del proveedor. La API solo está ligada a localhost; para acceso remoto futuro se necesitará un reverse proxy HTTPS autenticado y firewall restrictivo, no cambiar el bind a `0.0.0.0` directamente.
+- Resultado: no se encontró una exposición de red o defecto de persistencia que requiera cambios de código/Compose. No se modificaron archivos de despliegue, volúmenes, Android, lógica PAPER ni secretos.
+- Seguridad: PAPER sin ejecución; riesgo `NOT_APPROVED`; sin Binance privado, claves API, órdenes reales ni dinero real.
+- Siguiente paso: mantener despliegue local/no desplegado hasta elegir host/proveedor. Si el usuario decide desplegar, preparar un procedimiento seguro de instalación y recuperación con prueba de restauración y acceso HTTPS; no publicar puertos ni borrar volúmenes.
