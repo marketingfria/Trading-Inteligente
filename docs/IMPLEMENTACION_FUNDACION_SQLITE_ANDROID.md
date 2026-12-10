@@ -31,10 +31,11 @@ El botón **Comprobar motor Python** ejecuta, mediante Chaquopy, una prueba de l
 - Versión inicial de esquema igual a 1.
 - Escritura y lectura de un marcador después de cerrar y reabrir la conexión.
 - Que el historial de migraciones no se duplique al reabrir.
+- Que el marcador de la base PAPER conserva el identificador del proceso anterior; tras cerrar y volver a iniciar la app, el resultado se informa por separado como `PASS` o `PENDING_RESTART`.
 
 La pantalla también muestra el resultado de esta comprobación. La prueba no equivale a persistencia de una cartera PAPER: solo verifica la infraestructura SQLite y un marcador técnico.
 
-La comprobación separada de persistencia entre procesos valida los almacenes de claves confiables y anti-repetición después de cerrar y volver a iniciar el proceso. No debe interpretarse como una prueba de reinicio de la futura base económica PAPER.
+La comprobación entre procesos ahora cubre también el marcador técnico de `paper-store.sqlite3`, además de los almacenes de claves confiables y anti-repetición. Esto demuestra que la base SQLite inicial sobrevive al reinicio del proceso, pero no demuestra todavía la recuperación de cartera, ledger, reservas, órdenes ni posiciones: esas tablas económicas aún no existen.
 
 ## Qué NO implementa
 
