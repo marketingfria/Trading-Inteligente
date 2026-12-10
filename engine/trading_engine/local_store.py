@@ -15,6 +15,8 @@ import sqlite3
 from typing import Literal
 from uuid import uuid4
 
+from trading_engine.android_database import connect_local_database
+
 _SCHEMA_VERSION = 1
 _MAX_DIGITS = 24
 _MAX_SCALE = 8
@@ -126,14 +128,7 @@ class SQLitePaperStore:
         self.initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database_path, timeout=15, isolation_level=None)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA busy_timeout = 15000")
-        if self.database_path != ":memory:":
-            connection.execute("PRAGMA journal_mode = WAL")
-            connection.execute("PRAGMA synchronous = FULL")
-        return connection
+        return connect_local_database(self.database_path, timeout_seconds=15.0)
 
     @contextmanager
     def _connection(self):
@@ -144,65 +139,10 @@ class SQLitePaperStore:
             connection.close()
 
     def initialize(self) -> None:
-        with self._connection() as connection:
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS schema_migrations "
-                "(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
-            )
-            applied = {
-                row["version"]
-                for row in connection.execute("SELECT version FROM schema_migrations")
-            }
-            if 1 not in applied:
-                connection.execute("BEGIN IMMEDIATE")
-                try:
-                    connection.execute(
-                        """CREATE TABLE IF NOT EXISTS paper_portfolios (
-                            portfolio_id TEXT PRIMARY KEY,
-                            currency TEXT NOT NULL CHECK (currency = 'USDT'),
-                            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                        )"""
-                    )
-                    connection.execute(
-                        """CREATE TABLE IF NOT EXISTS paper_ledger_entries (
-                            entry_id TEXT PRIMARY KEY,
-                            portfolio_id TEXT NOT NULL REFERENCES paper_portfolios(portfolio_id),
-                            entry_type TEXT NOT NULL CHECK (
-                                entry_type IN ('INITIAL_DEPOSIT', 'DEPOSIT', 'WITHDRAWAL')
-                            ),
-                            amount TEXT NOT NULL,
-                            currency TEXT NOT NULL CHECK (currency = 'USDT'),
-                            description TEXT NOT NULL,
-                            idempotency_key TEXT NOT NULL UNIQUE,
-                            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                        )"""
-                    )
-                    connection.execute(
-                        """CREATE UNIQUE INDEX IF NOT EXISTS one_initial_deposit_per_portfolio
-                        ON paper_ledger_entries(portfolio_id)
-                        WHERE entry_type = 'INITIAL_DEPOSIT'"""
-                    )
-                    connection.execute(
-                        """CREATE TRIGGER IF NOT EXISTS paper_ledger_no_update
-                        BEFORE UPDATE ON paper_ledger_entries
-                        BEGIN
-                            SELECT RAISE(ABORT, 'paper ledger is append-only');
-                        END"""
-                    )
-                    connection.execute(
-                        """CREATE TRIGGER IF NOT EXISTS paper_ledger_no_delete
-                        BEFORE DELETE ON paper_ledger_entries
-                        BEGIN
-                            SELECT RAISE(ABORT, 'paper ledger is append-only');
-                        END"""
-                    )
-                    connection.execute(
-                        "INSERT INTO schema_migrations(version) VALUES (?)", (1,)
-                    )
-                    connection.commit()
-                except Exception:
-                    connection.rollback()
-                    raise
+        # Economic tables are created by the same checksummed migration chain
+        # as metadata; opening the store never creates a parallel schema history.
+        with self._connection():
+            pass
 
     def create_portfolio(
         self,
