@@ -50,7 +50,7 @@ class PaperOrderResponse(BaseModel):
     quantity: Decimal
     limit_price: Decimal | None
     stop_price: Decimal
-    status: Literal["AWAITING_PRICE", "CANCELLED"]
+    status: Literal["AWAITING_PRICE", "OPEN", "PARTIALLY_FILLED", "FILLED", "CANCELLED", "EXPIRED", "REJECTED"]
     risk_decision: Literal["NOT_EVALUATED"]
     created_at: datetime
     cancelled_at: datetime | None = None
