@@ -319,13 +319,6 @@ def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
                 resolved_at=None,
             )
         )
-        if asset_amount is not None:
-            session.add(PaperAssetMovementModel(
-                id=ids["asset_movement"], portfolio_id=portfolio.id,
-                order_id=ids["order"], fill_id=ids["fill"], asset="BTC",
-                amount=asset_amount, movement_type="FILL_BUY",
-                idempotency_key=f"test-asset-{ids['asset_movement']}", created_at=now,
-            ))
         session.flush()
         session.add_all([
             PaperCashReservationMovementModel(
