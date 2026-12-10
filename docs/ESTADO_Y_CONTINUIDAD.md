@@ -1041,6 +1041,8 @@ Al retomar el proyecto:
 
 ## 73. Auditoría del contrato de conciliación read-only — 2026-12-10
 
+- CI del commit de auditoría documental `9bf93ac97944f1ba3be2ee25df4880a6d512b2dd`: ejecución [48605106811](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48605106811), **SUCCESS**. Pasaron los 13 pasos principales, incluidas migraciones, pruebas PostgreSQL, Docker runtime smoke y backup bundle. Esta CI valida el repositorio actual, no un conciliador nuevo, que sigue pendiente.
+
 - Se revisaron `PortfolioService.reconcile()`, `_validate_ledger_invariants()`, `_active_reserved_cash()`, los modelos de fills/ledger/movimientos de activo/reservas y la migración 0028.
 - Hallazgo confirmado: el reconciliador actual no consulta fills ni `paper_asset_movements`; solo entiende INITIAL_DEPOSIT, DEPOSIT y WITHDRAWAL. Un asiento PAPER_BUY_SETTLEMENT válido sería reportado como `INVALID_ENTRY`. No se cambió código para aceptar el tipo sin las comprobaciones económicas completas.
 - `_active_reserved_cash()` ya calcula RESERVED menos CONSUMED y RELEASED y compara el estado proyectado, pero exige orden y lifecycle AWAITING_PRICE, reserva ACTIVE y remanente positivo. El servicio actual no soporta aún OPEN/PARTIALLY_FILLED ni reserva parcialmente consumida. No modificar ese filtro de forma aislada.
