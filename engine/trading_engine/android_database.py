@@ -1,0 +1,208 @@
+"""Versioned, app-private SQLite foundation for Android PAPER persistence.
+
+This module deliberately creates no portfolio, ledger, reservation, order, fill,
+or position tables yet. Those economic tables are gated on the approved schema
+and accounting invariants. It only establishes safe connection defaults,
+transactional schema migrations, and migration-history integrity.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+from pathlib import Path
+import sqlite3
+from typing import Iterable
+
+
+class LocalDatabaseError(RuntimeError):
+    """Raised when the local database cannot be opened or safely migrated."""
+
+
+@dataclass(frozen=True, slots=True)
+class SQLiteMigration:
+    version: int
+    name: str
+    statements: tuple[str, ...]
+
+    @property
+    def checksum(self) -> str:
+        payload = "\\n".join((str(self.version), self.name, *self.statements))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+MIGRATIONS: tuple[SQLiteMigration, ...] = (
+    SQLiteMigration(
+        version=1,
+        name="create_local_store_metadata",
+        statements=(
+            """
+            CREATE TABLE paper_store_metadata (
+                key TEXT PRIMARY KEY NOT NULL,
+                value TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TRIGGER paper_store_metadata_no_delete
+            BEFORE DELETE ON paper_store_metadata
+            BEGIN
+                SELECT RAISE(ABORT, 'paper store metadata cannot be deleted');
+            END
+            """,
+        ),
+    ),
+)
+
+
+def _utc_timestamp() -> str:
+    return (
+        datetime.now(timezone.utc)
+        .isoformat(timespec="microseconds")
+        .replace("+00:00", "Z")
+    )
+
+
+def configure_connection(connection: sqlite3.Connection) -> None:
+    """Apply connection-local safety settings; callers own connection lifetime."""
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA busy_timeout = 10000")
+    connection.execute("PRAGMA synchronous = FULL")
+
+
+def verify_database_integrity(connection: sqlite3.Connection) -> None:
+    """Reject corrupt databases and unresolved foreign-key violations."""
+    rows = connection.execute("PRAGMA quick_check").fetchall()
+    if len(rows) != 1 or rows[0][0] != "ok":
+        details = "; ".join(str(row[0]) for row in rows[:5])
+        raise LocalDatabaseError(f"SQLite quick_check falló: {details or 'sin detalle'}")
+
+    violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+    if violations:
+        raise LocalDatabaseError(
+            f"SQLite contiene {len(violations)} violación(es) de claves foráneas."
+        )
+
+
+def _validate_migration_set(migrations: Iterable[SQLiteMigration]) -> tuple[SQLiteMigration, ...]:
+    ordered = tuple(sorted(migrations, key=lambda item: item.version))
+    expected = list(range(1, len(ordered) + 1))
+    actual = [item.version for item in ordered]
+    if actual != expected:
+        raise LocalDatabaseError("Las migraciones deben ser consecutivas y comenzar en la versión 1.")
+    if any(not item.name or not item.statements for item in ordered):
+        raise LocalDatabaseError("Cada migración debe tener nombre y al menos una sentencia.")
+    return ordered
+
+
+def migrate_database(
+    connection: sqlite3.Connection,
+    *,
+    migrations: Iterable[SQLiteMigration] = MIGRATIONS,
+    applied_at_utc: str | None = None,
+) -> int:
+    """Apply sequential migrations atomically and verify immutable checksums."""
+    ordered = _validate_migration_set(migrations)
+    timestamp = applied_at_utc or _utc_timestamp()
+
+    try:
+        connection.execute("BEGIN EXCLUSIVE")
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS paper_schema_migrations (
+                version INTEGER PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                checksum TEXT NOT NULL,
+                applied_at_utc TEXT NOT NULL
+            )
+            """
+        )
+        history = connection.execute(
+            "SELECT version, name, checksum FROM paper_schema_migrations ORDER BY version"
+        ).fetchall()
+        current_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+        recorded_versions = [int(row["version"]) for row in history]
+
+        if recorded_versions != list(range(1, len(recorded_versions) + 1)):
+            raise LocalDatabaseError("El historial de migraciones tiene saltos o versiones duplicadas.")
+        if current_version != len(recorded_versions):
+            raise LocalDatabaseError(
+                "PRAGMA user_version no coincide con el historial de migraciones."
+            )
+        if current_version > len(ordered):
+            raise LocalDatabaseError(
+                "La base de datos fue creada por una versión más reciente de la aplicación."
+            )
+
+        for row in history:
+            migration = ordered[int(row["version"]) - 1]
+            if row["name"] != migration.name or row["checksum"] != migration.checksum:
+                raise LocalDatabaseError(
+                    f"La migración {migration.version} no coincide con su checksum original."
+                )
+
+        for migration in ordered[current_version:]:
+            if migration.version != current_version + 1:
+                raise LocalDatabaseError("No se permite saltar versiones de esquema.")
+            for statement in migration.statements:
+                connection.execute(statement)
+            connection.execute(
+                """
+                INSERT INTO paper_schema_migrations
+                    (version, name, checksum, applied_at_utc)
+                VALUES (?, ?, ?, ?)
+                """,
+                (migration.version, migration.name, migration.checksum, timestamp),
+            )
+            current_version = migration.version
+            connection.execute(f"PRAGMA user_version = {current_version}")
+
+        connection.commit()
+    except Exception as exc:
+        if connection.in_transaction:
+            connection.rollback()
+        if isinstance(exc, LocalDatabaseError):
+            raise
+        raise LocalDatabaseError(f"No se pudo migrar la base SQLite: {exc}") from exc
+
+    verify_database_integrity(connection)
+    return current_version
+
+
+def connect_local_database(
+    database_path: str | Path,
+    *,
+    timeout_seconds: float = 10.0,
+) -> sqlite3.Connection:
+    """Open and migrate an app-private SQLite database, returning its connection.
+
+    The caller must pass a path inside Android's private app storage. This
+    function does not choose a path, expose the database, or start trading.
+    """
+    raw_path = str(database_path)
+    if not raw_path:
+        raise ValueError("database_path no puede estar vacío.")
+    if raw_path != ":memory:":
+        path = Path(raw_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw_path = str(path)
+
+    connection = sqlite3.connect(
+        raw_path,
+        timeout=timeout_seconds,
+        isolation_level=None,
+    )
+    try:
+        configure_connection(connection)
+        if raw_path != ":memory:":
+            mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+            if str(mode).lower() != "wal":
+                raise LocalDatabaseError("SQLite no pudo activar el modo WAL.")
+        version = migrate_database(connection)
+        if version != len(MIGRATIONS):
+            raise LocalDatabaseError("La versión local de SQLite no coincide con el código.")
+        verify_database_integrity(connection)
+        return connection
+    except Exception:
+        connection.close()
+        raise
