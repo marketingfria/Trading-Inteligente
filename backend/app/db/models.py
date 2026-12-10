@@ -42,8 +42,6 @@ class LedgerEntryModel(Base):
     )
     order_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     fill_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    order_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    fill_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     entry_type: Mapped[str] = mapped_column(String(32), nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     currency: Mapped[str] = mapped_column(String(8), nullable=False)
@@ -652,7 +650,7 @@ class PaperAssetMovementModel(Base):
     fill_id: Mapped[str] = mapped_column(String(36), nullable=False)
     asset: Mapped[str] = mapped_column(String(20), nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
-    movement_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    movement_type: Mapped[str] = mapped_column(String(24), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
