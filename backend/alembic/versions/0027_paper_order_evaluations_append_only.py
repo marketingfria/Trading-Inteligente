@@ -1,12 +1,12 @@
 """Protect paper order evaluation history from mutation.
 
-Revision ID: 0027_paper_order_evaluations_append_only
+Revision ID: 0027_eval_append_only
 Revises: 0026_paper_rule_price_bounds
 """
 from alembic import op
 
 
-revision = "0027_paper_order_evaluations_append_only"
+revision = "0027_eval_append_only"
 down_revision = "0026_paper_rule_price_bounds"
 branch_labels = None
 depends_on = None
