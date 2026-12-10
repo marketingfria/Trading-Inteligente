@@ -195,6 +195,8 @@ class CreateVirtualPortfolio:
             raise ValueError("initial_balance debe ser un Decimal finito mayor que cero.")
         if self.initial_balance > _MAX_MONEY:
             raise ValueError("initial_balance supera el máximo permitido.")
+        if max(0, -self.initial_balance.as_tuple().exponent) > 8:
+            raise ValueError("initial_balance admite como máximo 8 decimales.")
         if self.currency != "USDT":
             raise ValueError("La cartera inicial solo admite USDT.")
 
