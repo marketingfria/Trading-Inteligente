@@ -216,3 +216,36 @@ La migración debe ser reversible solo mientras no haya liquidaciones nuevas. Si
 - Cualquier operación real o integración privada de exchange.
 
 **Conclusión:** primero se construye un libro contable auditable; las posiciones son proyecciones, no dinero ni inventario. Ningún fill futuro se considera liquidado si no produce, en la misma transacción, un posting de efectivo y un movimiento del activo base con referencias únicas. Hasta aprobar el riesgo y probar esas invariantes, el sistema permanece en modo diagnóstico/PAPER no ejecutable.
+
+
+## 13. Precisión de compatibilidad con el esquema existente
+
+Esta sección concreta la propuesta después de inspeccionar los modelos y las migraciones existentes hasta 0027.
+
+### 13.1 No crear una tabla puente por defecto
+
+La opción preferida es mantener el vínculo directo con columnas nullable, porque los modelos actuales ya usan claves compuestas para asegurar que un fill pertenece a un evento y a una orden determinados:
+
+- En paper_fills ya existe UNIQUE(id, order_id), además de UNIQUE(order_id, fill_sequence), y FK (execution_event_id, order_id) hacia el evento.
+- En paper_cash_reservation_movements ya existen FK compuestas hacia reserva/orden y fill/orden; también hay un índice único parcial que impide más de un CONSUMED por fill.
+- ledger_entries no tiene actualmente fill_id ni order_id; solamente tiene id, portfolio_id y una clave idempotente global.
+
+Por tanto, para la futura migración se prefiere:
+
+1. Añadir a ledger_entries order_id y fill_id, ambos nullable para conservar depósitos/retiros y filas históricas. CHECK: ambos NULL o ambos no NULL. Añadir FK (fill_id, order_id) hacia paper_fills(id, order_id), FK (order_id, portfolio_id) hacia paper_orders(id, portfolio_id), y UNIQUE(fill_id) para los postings de fill. Antes deben añadirse las claves únicas compuestas de destino (id, portfolio_id) a paper_orders y (id, portfolio_id) a ledger_entries, si el motor no las reconoce como claves referenciables.
+2. En paper_asset_movements incluir portfolio_id, order_id y fill_id, con FK compuestas equivalentes hacia paper_orders y paper_fills; UNIQUE(fill_id) asegura un solo movimiento base por fill. El signo debe coincidir con movement_type.
+3. Mantener el movimiento de activo y el posting ledger ligados al mismo fill. Las claves compuestas y la validación del servicio deben garantizar que orden, cartera, fill y movimiento coinciden.
+
+Con este enfoque, una tabla paper_fill_settlements no es necesaria inicialmente. Solo se reconsiderará si la auditoría de migraciones SQLite/PostgreSQL demuestra que las FKs directas no son compatibles o que se necesita representar estados de liquidación adicionales. No se debe añadir simultáneamente el vínculo directo y una tabla puente redundante.
+
+### 13.2 Reserva: estructura ya existente, servicio pendiente
+
+La tabla paper_cash_reservation_movements ya admite RESERVED, CONSUMED, RELEASED y LEGACY_CLOSED. CONSUMED exige fill_id y execution_event_id, y existe unicidad parcial por fill. La reserva tiene además una proyección de estado separada.
+
+La inspección del servicio actual confirma que no implementa todavía la liquidación CONSUMED de un fill ni el consumo parcial. Por tanto, la migración del libro de activos no debe recrear otra tabla de movimientos de reserva. El trabajo futuro debe completar el servicio y probar, dentro de la misma transacción del fill, el importe consumido, la secuencia del movimiento y el remanente de la reserva. La liberación total ya existente debe reutilizarse y ampliarse solo donde las pruebas detecten una carencia real.
+
+### 13.3 Migraciones encontradas y límite de esta revisión
+
+La rama contiene migraciones hasta 0027_paper_order_evaluations_append_only.py. La migración 0021 crea eventos y fills inmutables; 0022 crea movimientos de reserva; 0023 crea proyecciones lifecycle; 0024 congela identidad base/quote en reglas de mercado; 0025 añade trade_action a órdenes; 0026 añade límites de precio; 0027 protege evaluaciones de órdenes.
+
+Esta inspección es un diseño de compatibilidad, no una prueba de que una migración nueva ya sea segura. Antes de escribirla se deben revisar los cuerpos completos de 0022–0027 y los triggers/índices reales de ledger y órdenes, ejecutar upgrade/downgrade en SQLite y PostgreSQL y probar bases con datos legacy. No se ha modificado código ni esquema.
