@@ -292,7 +292,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint("amount > 0", name="ck_paper_asset_movements_amount_positive"),
         sa.CheckConstraint("movement_type = 'FILL_BUY'", name="ck_paper_asset_movements_type"),
-        sa.CheckConstraint("length(trim(asset)) > 0", name="ck_paper_asset_movements_asset_present"),
+        sa.CheckConstraint("length(trim(asset)) > 0 AND asset = upper(asset)", name="ck_paper_asset_movements_asset_present"),
         sa.ForeignKeyConstraint(
             ["order_id", "portfolio_id"], ["paper_orders.id", "paper_orders.portfolio_id"],
             name="fk_paper_asset_movements_order_portfolio", ondelete="RESTRICT",
