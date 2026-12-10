@@ -651,6 +651,7 @@ class PaperAssetMovementModel(Base):
         CheckConstraint("movement_type = 'FILL_BUY'", name="ck_paper_asset_movements_type"),
         CheckConstraint("amount > 0", name="ck_paper_asset_movements_amount_positive"),
         CheckConstraint("length(trim(asset)) > 0", name="ck_paper_asset_movements_asset_present"),
+        Index("ix_paper_asset_movements_portfolio_asset", "portfolio_id", "asset", "created_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
