@@ -952,3 +952,16 @@ Al retomar el proyecto:
 - Commits de código/prueba: db370578ef3570131b956d6c1a801a0ac6ca7848 y 6173cf29794e60e7acf69086e2dfaf25a7480172. CI del SHA de prueba estaba en curso al registrar esta sección; verificar el resultado exacto antes de declarar superado.
 - Estado operativo inmutable: risk_policy=NOT_APPROVED, execution_authorized=false, sin fills, sin cambios de posición/ledger, sin ciclo automático, sin claves privadas ni dinero real.
 - Siguiente paso: verificar CI del código y de esta documentación; luego auditar coherencia entre generación de sesión del feed, cotización aceptada y decisión persistida. No implementar matching/fill applier.
+
+
+## 67. Idempotencia de evaluación: evidencia de frescura del feed — 2026-12-10
+
+- HEAD de código/prueba: `2f1405f97d02c137abbb9e44b922f83df8748f2d`. CI exacto [48442241814](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48442241814), evento push, `completed / success`. Se verificó el SHA exacto y el job completo: instalación, migraciones SQLite/PostgreSQL, configuración y build Docker, runtime smoke, suite PostgreSQL y validación del paquete de backup, todo SUCCESS.
+- Hallazgo: la clave idempotente de `PaperOrderEvaluationService` ya incorporaba orden, cotización, regla, evidencia PERCENT_PRICE y decisión, pero no incorporaba `feed_enabled`, `feed_active`, `connected` ni `last_message_at`. Dos evaluaciones con el mismo resto de evidencia, pero con distinta frescura/estado del feed, podían reutilizar una fila previa y devolver un payload con evidencia de feed obsoleta.
+- Corrección en `backend/app/services/paper_order_evaluation_service.py`: se incorpora a la clave un componente estable `feed_key` con los tres flags booleanos y el timestamp ISO del último mensaje; cuando no existe timestamp se usa el marcador `NO_FEED_MESSAGE`. Así, cambios en estado o frescura del feed producen una identidad idempotente distinta.
+- Prueba añadida: `test_changed_feed_freshness_snapshot_creates_distinct_evaluation`. Mantiene la misma orden y cotización, cambia el timestamp del último mensaje manteniendo la decisión, y comprueba IDs diferentes, timestamps respectivos y dos filas persistidas.
+- Commits de implementación y prueba: `b402bed42346468ebd914aa0bec6b0785815df49` y `2f1405f97d02c137abbb9e44b922f83df8748f2d`. CI exacto del segundo commit: run `48442241814`, SUCCESS.
+- Esta corrección completa la trazabilidad de los flags/timestamp del feed en la identidad idempotente, pero no introduce una generación inmutable de sesión. Antes de conectar el evaluador a cualquier consumidor/runtime futuro, seguirá siendo obligatorio capturar un identificador de generación y descartar/repetir la evaluación si cambia tras I/O externo o antes de confirmar el resultado.
+- El evaluador permanece estrictamente read-only: `risk_policy=NOT_APPROVED`, `execution_authorized=false`, sin fills, cambios de posiciones o ledger. No hay endpoint ni ciclo automático de evaluación; sin matching/fill applier, Binance privado, claves API ni dinero real.
+- PR #3 permanece abierto, draft y sin fusionar. La rama base no se modifica. No se ha realizado merge ni activación operativa.
+- Siguiente paso: auditar la coherencia entre generación de sesión del feed, cotización aceptada y decisión persistida. No implementar matching/fill applier ni conectar el evaluador al runtime.
