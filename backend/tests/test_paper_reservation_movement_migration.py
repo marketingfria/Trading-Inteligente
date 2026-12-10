@@ -172,5 +172,48 @@ def test_reservation_movement_migration_backfills_legacy_rows_and_is_reversible(
             assert connection.scalar(
                 text("SELECT COUNT(*) FROM paper_cash_reservations")
             ) == 3
+
+        # A clean downgrade is allowed because only migration-owned backfill
+        # rows existed. Re-upgrade, append a runtime movement, and prove that
+        # downgrade now aborts without dropping the economic history.
+        migrate("head")
+        with engine.begin() as connection:
+            original = connection.execute(
+                text(
+                    "SELECT order_id, amount, currency FROM paper_cash_reservation_movements "
+                    "WHERE reservation_id = :reservation_id AND movement_sequence = 1"
+                ),
+                {"reservation_id": reservation_ids["ACTIVE"]},
+            ).mappings().one()
+            connection.execute(
+                text(
+                    "INSERT INTO paper_cash_reservation_movements "
+                    "(id, reservation_id, order_id, movement_sequence, movement_type, "
+                    "amount, currency, fill_id, execution_event_id, idempotency_key, "
+                    "reason, created_at) "
+                    "VALUES (:id, :reservation_id, :order_id, 2, 'LEGACY_CLOSED', "
+                    ":amount, :currency, NULL, NULL, :idempotency_key, :reason, :created_at)"
+                ),
+                {
+                    "id": str(uuid4()),
+                    "reservation_id": reservation_ids["ACTIVE"],
+                    "order_id": original["order_id"],
+                    "amount": original["amount"],
+                    "currency": original["currency"],
+                    "idempotency_key": "runtime-test-preserve-history",
+                    "reason": "Synthetic runtime marker used only to test downgrade protection.",
+                    "created_at": now,
+                },
+            )
+        with pytest.raises(RuntimeError, match="movimientos runtime"):
+            migrate("0021_paper_execution_records", downgrade=True)
+        assert "paper_cash_reservation_movements" in set(inspect(engine).get_table_names())
+        with engine.connect() as connection:
+            assert connection.scalar(
+                text(
+                    "SELECT COUNT(*) FROM paper_cash_reservation_movements "
+                    "WHERE idempotency_key = 'runtime-test-preserve-history'"
+                )
+            ) == 1
     finally:
         engine.dispose()
