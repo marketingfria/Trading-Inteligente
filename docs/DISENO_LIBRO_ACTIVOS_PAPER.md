@@ -1,7 +1,7 @@
 # Diseño del libro de activos y liquidación PAPER
 
 Fecha: 2026-12-10  
-Estado: propuesta técnica para revisión; **no implementada y no autoriza ejecución**.
+Estado: diseño contable con fundación pasiva 0028 implementada; **los servicios de liquidación no están implementados y este documento no autoriza ejecución**.
 
 ## 1. Objetivo y límites
 
@@ -333,17 +333,17 @@ La ejecución CI `48592492364`, asociada al SHA exacto `968015b2bb0be61443b60ddd
 
 **Límite de la garantía:** la prueba de downgrade con fila runtime se ejecuta explícitamente en SQLite; PostgreSQL pasó la validación de migración y el conjunto de pruebas CI, pero no se debe describir esta prueba específica de downgrade como ejecutada en ambos motores. La protección evita la pérdida accidental por rollback; no sustituye un procedimiento de backup, exportación y reconciliación.
 
-Con esta corrección, la salvaguarda de downgrade de 0022 queda cerrada. El diseño del libro de activos sigue siendo una propuesta: no se ha creado `paper_asset_movements`, no hay fill applier, la política de riesgo continúa sin aprobar y no se habilita ejecución PAPER automática ni operaciones reales.
+Con esta corrección, la salvaguarda de downgrade de 0022 queda cerrada. **Este párrafo refleja el estado histórico al cierre de la sección 15, antes de implementar 0028.** La situación posterior se audita en la sección 17.
 
 
-## 16. Especificación concreta de la migración pasiva propuesta
+## 16. Especificación previa de la migración pasiva
 
-Esta sección aterriza la siguiente migración sobre el esquema real inspeccionado en 0021–0027 y los modelos/servicios actuales. Es una especificación de implementación, no una migración ejecutada.
+Esta sección recoge la especificación que sirvió de base para 0028, antes de su implementación. Las diferencias entre el diseño y el código efectivamente incorporado, así como las pruebas que siguen pendientes, se registran en la sección 17.
 
 ### 16.1 Nombre y alcance
 
-- Siguiente revisión prevista: `0028_paper_asset_ledger_foundation`, después de `0027_eval_append_only`.
-- Solo prepara identidad y relaciones contables. No crea fills, postings, movimientos de inventario, consumo de reservas ni transiciones de lifecycle.
+- Revisión implementada: `0028_paper_asset_ledger_foundation`, después de `0027_eval_append_only`.
+- Prepara identidad y relaciones contables. No crea fills, postings, movimientos de inventario, consumo de reservas ni transiciones de lifecycle desde servicios de aplicación.
 - No modifica órdenes ni fills históricos. Todas las columnas nuevas de identidad en fills y vínculos económicos en ledger serán nullable para conservar filas existentes.
 
 ### 16.2 Identidad congelada en el fill
@@ -440,7 +440,7 @@ Si cualquiera de esas condiciones se cumple, abortar antes de eliminar tablas, c
 
 SQLite puede requerir reconstrucción controlada mediante `batch_alter_table` para incorporar/eliminar FKs y CHECKs en `ledger_entries`; PostgreSQL seguirá la ruta nativa. Ambas rutas deben producir el mismo contrato lógico.
 
-### 16.8 Pruebas obligatorias para cerrar la migración
+### 16.8 Matriz objetivo de pruebas de la migración
 
 - Upgrade desde 0027 en SQLite y PostgreSQL, tanto vacío como con órdenes, reservas, movimientos de reserva, fills legacy y ledger existente.
 - Verificar que todas las filas legacy conservan exactamente sus valores y que las nuevas columnas quedan NULL.
@@ -452,3 +452,53 @@ SQLite puede requerir reconstrucción controlada mediante `batch_alter_table` pa
 - Ejecutar las mismas pruebas de integridad en SQLite y PostgreSQL; no extrapolar el resultado de un motor al otro.
 
 **Criterio de salida:** solo después de superar esta matriz se considera preparada la estructura pasiva. Seguirán pendientes la conciliación read-only, definición de equity, política de riesgo versionada/aprobada y revisión separada del futuro fill applier. La migración no autoriza fills ni activa PAPER.
+
+
+## 17. Auditoría de la migración 0028 implementada (10-12-2026)
+
+La revisión de la rama `feature/platform-neutral-domain-contracts` confirma que la fundación pasiva descrita arriba **sí está implementada**. La documentación anterior no reflejaba todavía ese avance; esta sección separa lo que ya existe de lo que continúa pendiente.
+
+### 17.1 Implementación confirmada
+
+- Migración: `backend/alembic/versions/0028_paper_asset_ledger_foundation.py`, revisión `0028_asset_ledger_foundation`, dependiente de `0027_eval_append_only`.
+- Modelos: `PaperFillModel` incluye la identidad congelada; `LedgerEntryModel` incluye `order_id` y `fill_id`; existe `PaperAssetMovementModel`.
+- La tabla `paper_asset_movements` es append-only, tiene unicidad por fill y clave idempotente, exige importe positivo y tipo `FILL_BUY`, y relaciona movimiento, fill, orden, cartera y activo base.
+- La migración conserva NULL en las nuevas columnas de fills legacy. No infiere activos ni crea movimientos contables retroactivos.
+- Los nuevos fills quedan limitados en esta primera fase a BUY/LONG Spot, quote USDT y fee USDT; la identidad debe coincidir con la orden, una regla aprobada/validada y un evento de ejecución de esa misma orden.
+- El ledger admite estructuralmente `PAPER_BUY_SETTLEMENT` con referencias a fill/orden, importe negativo y USDT. Los asientos PAPER quedan protegidos contra UPDATE/DELETE.
+- El downgrade de 0028 comprueba primero movimientos de activo, asientos vinculados e identidades nuevas de fill; si encuentra datos runtime, aborta antes de borrar objetos.
+
+### 17.2 Diferencias entre motores
+
+- PostgreSQL utiliza claves foráneas compuestas y CHECK constraints para relacionar fill, orden, regla, cartera y moneda, además de triggers de validación e inmutabilidad.
+- SQLite utiliza triggers para proteger la identidad de fills y los vínculos del ledger alterado; la tabla nueva de movimientos sí declara sus claves foráneas compuestas.
+- Por tanto, no se debe describir la implementación SQLite como si tuviera exactamente las mismas FKs declarativas que PostgreSQL. El contrato se protege mediante mecanismos distintos y debe probarse en ambos motores.
+
+### 17.3 Evidencia de CI
+
+La ejecución `48601092565`, asociada al commit `5bfd395d940ca79ef0ad18eead5dddc442349a84`, terminó en `SUCCESS`. Completó validación de migración SQLite, validación de migración PostgreSQL, pruebas contra PostgreSQL, Docker runtime smoke tests y validación del bundle de backup.
+
+La prueba `backend/tests/test_paper_asset_ledger_migration.py` cubre en SQLite conservación de fills legacy, rechazo de un fill nuevo sin identidad, inserción de un asiento y movimiento válidos, downgrade limpio y bloqueo del downgrade cuando ya existen datos económicos.
+
+La suite PostgreSQL comprueba la inserción de un fill con identidad y regla/evento coincidentes, rechaza un evento perteneciente a otra orden y protege la inmutabilidad de fills/eventos. La ejecución CI valida además la migración PostgreSQL.
+
+**Límite de cobertura:** la prueba dedicada de liquidación y movimiento de activo es SQLite; todavía falta una prueba de comportamiento PostgreSQL que intente asientos y movimientos válidos e inválidos y compruebe explícitamente sus triggers/FKs. Tampoco se debe interpretar la validación de upgrade PostgreSQL como cobertura completa de todas las ramas de los triggers.
+
+### 17.4 Lo que sigue sin estar implementado
+
+- No existe un servicio de aplicación que convierta un fill en posting de ledger y movimiento de activo dentro de una transacción.
+- `PortfolioService._validate_ledger_invariants` todavía reconoce solo INITIAL_DEPOSIT, DEPOSIT y WITHDRAWAL; no concilia aún `PAPER_BUY_SETTLEMENT`.
+- El servicio de reservas no consume `CONSUMED` desde fills ni admite el ciclo parcial OPEN/PARTIALLY_FILLED; la validación actual sigue exigiendo lifecycle AWAITING_PRICE.
+- No hay snapshots read-only completos que concilien ledger, movimientos de activo, fills y reservas.
+- No existe definición validada de equity Spot total ni política de riesgo persistente versionada y aprobada.
+- No hay fill applier, matching ni ciclo PAPER operativo. SELL, SHORT, operaciones privadas y operaciones reales siguen deshabilitados.
+
+### 17.5 Próximo orden de trabajo
+
+1. Añadir pruebas de comportamiento PostgreSQL para los guards de ledger y movimientos de activo, incluyendo referencias cruzadas, signos, moneda, cantidad e inmutabilidad; mantener la cobertura SQLite.
+2. Cerrar cualquier diferencia real encontrada sin debilitar constraints ni reescribir datos legacy.
+3. Ampliar el lector/conciliador del ledger para reconocer el tipo PAPER solo cuando exista una liquidación válida y vinculada; sin crear todavía un writer.
+4. Diseñar conciliación read-only de fills, efectivo, inventario y reservas; toda discrepancia debe bloquear y quedar explicada.
+5. Definir y validar equity con cotizaciones frescas y costes sin doble conteo. Después, y por separado, abordar la política de riesgo versionada y su aprobación.
+
+**Conclusión:** la migración 0028 ya proporciona la estructura pasiva inicial para identidad de fills, ledger quote e inventario base. No equivale a una contabilidad PAPER operativa ni autoriza ejecución. El siguiente paso es cerrar la cobertura PostgreSQL de sus protecciones y construir lectores de conciliación antes de cualquier servicio que contabilice fills.
