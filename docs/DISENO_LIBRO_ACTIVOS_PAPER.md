@@ -617,3 +617,122 @@ Antes de implementar el ciclo parcial, cerrar un contrato único que defina:
 
 **Conclusión:** el comportamiento actual es coherente para órdenes pendientes sin fills y cancelación íntegra. La incompatibilidad con estados parciales es una limitación real, pero no un defecto que deba corregirse con un cambio aislado mientras no exista un flujo de fills. La decisión correcta es conservar el bloqueo y cerrar el contrato antes de ampliar el ciclo.
 
+
+
+
+## 21. Contrato propuesto de lifecycle y reservas parciales — 2026-12-10
+
+**Estado: diseño técnico; no implementado ni autorizado para contabilizar fills.** Este contrato cierra las reglas para que una fase posterior pueda implementar consumo, cancelación parcial y expiración sin alterar silenciosamente el libro económico.
+
+### 21.1 Fuentes de verdad y proyecciones
+
+- `paper_cash_reservation_movements` es el libro append-only de reservas. La proyección `paper_cash_reservation_state` se reconstruye desde esos movimientos y nunca es la fuente económica primaria.
+- `paper_execution_events` conserva el historial append-only de transiciones. `paper_order_lifecycle` es su proyección mutable con versión monotónica.
+- `paper_orders.status` debe permanecer sincronizado con `paper_order_lifecycle.status`. La migración actual restringe `paper_orders.status` a `AWAITING_PRICE/CANCELLED`; antes de admitir estados no terminales adicionales se requiere una migración explícita de su CHECK para admitir los estados definidos abajo. No actualizar solo una de las dos proyecciones.
+- La reserva inicial es inmutable: `RESERVED` exactamente una vez, secuencia 1, por el total reservado y en la moneda quote USDT. No crear una segunda reserva para la misma orden.
+- Toda cantidad monetaria se maneja como Decimal canónico con escala máxima 8; nunca float ni redondeo silencioso. Importes de movimiento estrictamente positivos.
+
+### 21.2 Máquina de estados
+
+Estados no terminales: `AWAITING_PRICE`, `OPEN`, `PARTIALLY_FILLED`.
+
+Estados terminales: `FILLED`, `CANCELLED`, `EXPIRED`, `REJECTED`.
+
+Transiciones permitidas:
+
+| Estado actual | Evento | Estado siguiente |
+|---|---|---|
+| AWAITING_PRICE | ORDER_OPENED | OPEN |
+| AWAITING_PRICE | VALIDATION_REJECTED | REJECTED |
+| OPEN | PARTIALLY_FILLED | PARTIALLY_FILLED |
+| OPEN | FILLED | FILLED |
+| PARTIALLY_FILLED | PARTIALLY_FILLED | PARTIALLY_FILLED |
+| PARTIALLY_FILLED | FILLED | FILLED |
+| OPEN | CANCELLED | CANCELLED |
+| PARTIALLY_FILLED | CANCELLED | CANCELLED |
+| AWAITING_PRICE | CANCELLED | CANCELLED |
+| OPEN | EXPIRED | EXPIRED |
+| PARTIALLY_FILLED | EXPIRED | EXPIRED |
+| AWAITING_PRICE | EXPIRED | EXPIRED |
+
+No se permiten transiciones desde un estado terminal, salvo repetición idempotente del mismo comando que devuelve el resultado previo sin añadir movimientos. Una clave idempotente ya usada con otra orden, otro evento o payload distinto es conflicto y bloquea la operación. Las transiciones requieren comparar estado y versión esperados; cada transición aceptada incrementa lifecycle.version exactamente en uno.
+
+El primer fill puede llevar OPEN directamente a PARTIALLY_FILLED o FILLED. El estado terminal FILLED solo se acepta cuando la suma de cantidades de fills contabilizados alcanza exactamente la cantidad de la orden, conforme a la precisión y reglas congeladas. No inferir FILLED por agotamiento de la reserva.
+
+### 21.3 Contrato de movimientos y cálculo de remanente
+
+Para cada reserva:
+
+- `reserved_total` = importe del único movimiento RESERVED.
+- `consumed_total` = suma de movimientos CONSUMED.
+- `released_total` = suma de movimientos RELEASED.
+- `remaining` = `reserved_total - consumed_total - released_total`.
+
+Invariantes obligatorios: `reserved_total > 0`; `consumed_total >= 0`; `released_total >= 0`; `remaining >= 0`; y nunca se admite un consumo/liberación que haga el remanente negativo. No se corrigen discrepancias automáticamente: se bloquea la disponibilidad y se informa INCONSISTENT.
+
+**Consumo por fill BUY:** exactamente un movimiento CONSUMED por fill, con `fill_id`, `execution_event_id` de la misma orden, moneda USDT e importe `fill.quote_quantity + fill.fee_amount`. La primera fase solo admite fee USDT. El importe consumido es el coste liquidado real, no el slippage allowance ni el nominal estimado. El fill, el movimiento CONSUMED, posting negativo del ledger, movimiento positivo de activo base, evento y proyecciones deberán confirmarse en una única transacción del futuro fill applier. Cualquier fallo revierte todo.
+
+La reserva incluye nominal estimado, fee allowance y slippage allowance. Si el coste real de un fill supera el remanente disponible, el fill se rechaza/bloquea; no se permite sobregiro ni reserva adicional automática. La diferencia no consumida permanece reservada hasta que un evento terminal la libere.
+
+**Liberación:** solo un evento terminal puede liberar el remanente positivo. Insertar un único movimiento RELEASED por exactamente el remanente, con referencia al evento CANCELLED/EXPIRED (o FILLED cuando se libere allowance no utilizado al completar la orden), sin fill_id. No crear movimiento RELEASED de importe cero. La liberación y cambio de estado/proyección son atómicos.
+
+### 21.4 Estados de reserva y proyección
+
+- Si `remaining > 0` y la orden sigue no terminal: reserva.status = ACTIVE; state.status = ACTIVE; state.remaining_amount = remaining.
+- Si la orden se vuelve terminal y `remaining > 0`: insertar RELEASED por el remanente y dejar remaining = 0; reserva.status = RELEASED; state.status = RESOLVED; state.remaining_amount = 0; resolved_at no nulo.
+- Si `remaining = 0` por consumo total sin liberación: reserva.status = CONSUMED; state.status = RESOLVED; state.remaining_amount = 0; resolved_at no nulo.
+- Si una orden termina FILLED y queda allowance: liberar ese remanente en la misma transacción del último fill; el estado final de la reserva será RELEASED. Si el consumo agotó exactamente la reserva, será CONSUMED.
+- Una orden CANCELLED o EXPIRED con fills previos conserva todos sus fills/settlements; solo libera el efectivo restante. Nunca revierte ni borra un fill ya contabilizado.
+- La proyección se actualiza con version = version anterior + 1 por cada operación que cambie el remanente o resuelva la reserva. Si movimientos y proyección no coinciden al iniciar la operación, bloquear sin reparar.
+
+### 21.5 Cancelación y expiración
+
+**Cancelación parcial:** después de adquirir locks y revalidar lifecycle, reconstruir movimientos; exigir que la proyección coincida; liberar exclusivamente remaining; registrar evento CANCELLED y movimiento RELEASED vinculados; actualizar orden/lifecycle y reserva/proyección en la misma transacción. Los fills previos permanecen inmutables. Si remaining ya es cero, no insertar RELEASED; resolver como CONSUMED si los movimientos lo justifican.
+
+**Expiración:** aplicar el mismo algoritmo de resolución que cancelación, con evento EXPIRED y una regla explícita de vencimiento versionada (instante límite, zona/UTC, comportamiento ante reloj futuro o discrepante). El proceso debe ser idempotente y no puede expirar una orden basándose solo en un temporizador local sin revalidar el estado persistido. La política temporal exacta queda pendiente de especificación antes del servicio de expiración.
+
+**Carreras:** fill vs cancelación, fill vs expiración y cancelación vs expiración se serializan sobre la misma orden/reserva. Solo gana la primera transacción que confirme una transición válida; la segunda relee el estado terminal y devuelve resultado idempotente o conflicto, sin añadir movimientos. Un fill que no obtuvo el lock antes del cierre terminal no puede contabilizarse después.
+
+### 21.6 Orden de locks y atomicidad
+
+Orden canónico para todo writer que toque una orden/reserva: cartera → orden → lifecycle → reserva → proyección de reserva → movimientos de reserva, siempre en ese orden. El futuro fill applier debe mantener este prefijo y añadir locks de otras entidades en un orden global documentado, sin invertir el orden en otros servicios. Después de adquirir locks se vuelven a leer/revalidar estado, versión, secuencia e idempotencia. PostgreSQL usa locks de fila; SQLite serializa escritores mediante transacción de escritura apropiada. Reintentos por conflicto de concurrencia no reutilizan una operación con payload distinto.
+
+No introducir llamadas de red, espera de feed ni cálculos externos mientras se mantienen locks. La evaluación de precio/reglas debe aportar evidencia ya capturada y validada; la transacción vuelve a comprobar identidad/versiones y vigencia requeridas antes de confirmar.
+
+### 21.7 Cartera y efectivo disponible
+
+El lector de efectivo reservado debe incluir órdenes no terminales con lifecycle AWAITING_PRICE, OPEN o PARTIALLY_FILLED y reserva ACTIVE. Debe derivar remaining desde movimientos y comparar la proyección; no sumar el importe original de la reserva después de fills parciales. Orden y lifecycle deben coincidir. Cualquier estado desconocido, reserva activa en orden terminal, proyección divergente, movimiento huérfano o saldo reservado superior al efectivo contable produce bloqueo fail-closed, no un saldo disponible optimista.
+
+`available_cash = reconciled_ledger_cash - sum(active_remaining)`. Este cálculo solo es efectivo disponible; no es equity Spot total ni PnL. La aceptación de PAPER_BUY_SETTLEMENT por los lectores de cartera existentes sigue siendo una fase separada y requiere validar el vínculo fill↔ledger↔asset movement↔reservation.
+
+### 21.8 Migraciones y compatibilidad requeridas
+
+Antes de escribir servicios parciales:
+
+1. Migrar el CHECK de `paper_orders.status` para reflejar el conjunto de estados y validar igualdad con lifecycle; preservar datos legacy y downgrade seguro.
+2. Confirmar que triggers de append-only y constraints de movimientos admiten los eventos y referencias aquí definidos; no debilitar protecciones existentes.
+3. Añadir, si la auditoría de migración lo exige, constraints/índices para secuencia, evento terminal único y coherencia de estados; no duplicar restricciones que ya existen.
+4. Mantener compatibilidad SQLite/PostgreSQL y downgrade bloqueado si existen datos económicos nuevos que se perderían.
+5. No añadir tablas ni columnas de expiración hasta cerrar la política temporal y demostrar que los campos actuales no bastan.
+
+### 21.9 Matriz mínima de pruebas antes de habilitar los writers
+
+- Reserva inicial y cero fills; uno y varios fills parciales; fill final exacto.
+- Consumo exacto nominal+fee; fee no USDT rechazada; coste superior al remanente bloqueado.
+- Duplicación de fill, evento, clave idempotente o secuencia; misma clave con payload diferente.
+- Remanente positivo, cero exacto y proyección divergente.
+- Cancelación sin fills, cancelación después de uno/varios fills, cancelación con remanente cero.
+- Expiración sin fills y después de fills parciales; reloj límite, reloj futuro y reintento.
+- Carreras fill/cancel, fill/expire y cancel/expire, con dos sesiones/conexiones.
+- Fallos inyectados tras cada escritura: evento, fill, CONSUMED, ledger, asset movement, RELEASED y proyecciones; toda la transacción debe revertirse.
+- SQLite y PostgreSQL: integridad referencial, append-only, secuencias, constraints, aislamiento, deadlocks/reintentos y downgrade guard.
+- Conciliador read-only debe confirmar consistencia después de cada caso válido y detectar cada caso inválido.
+
+### 21.10 Decisiones todavía no aprobadas
+
+- La duración y criterio exactos de expiración de una orden.
+- Si una orden MARKET/LIMIT tiene un vencimiento por defecto o solo vencimiento explícito.
+- Tratamiento futuro de cambios de regla/coste después de reservar; la reserva actual congela versiones y allowances, no debe actualizarse silenciosamente.
+- Política de redondeo de cantidad/quote/fee en el borde de precisión; se conserva exactitud Decimal y se rechazan valores fuera de escala, sin redondeo implícito.
+
+**Decisión:** este contrato es la base propuesta para la siguiente fase de implementación, pero no aprueba parámetros de riesgo ni ejecución. El orden de trabajo permanece: cerrar política de riesgo versionada y contabilidad/equity; implementar primero migraciones pasivas; ampliar y probar conciliación; revisar/aprobar política; solo después implementar fill applier y writers parciales bajo barreras fail-closed. PAPER seguirá sin ejecución autónoma hasta que esas fases tengan aprobación y pruebas independientes.
