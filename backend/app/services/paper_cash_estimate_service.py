@@ -91,13 +91,14 @@ class PaperCashEstimateService:
         if (
             order.status != "AWAITING_PRICE"
             or order.side != "LONG"
+            or order.trade_action != "BUY"
             or order.order_type != "LIMIT"
             or order.limit_price is None
             or portfolio.currency != "USDT"
             or not order.symbol.endswith("USDT")
         ):
             raise UnsupportedCashEstimateOrderError(
-                "Solo se estiman órdenes LIMIT LONG pendientes, Spot y cotizadas en USDT."
+                "Solo se estiman órdenes BUY LIMIT LONG pendientes, Spot y cotizadas en USDT."
             )
 
         policies = session.scalars(
