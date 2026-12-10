@@ -216,3 +216,38 @@ def test_local_store_uses_shared_versioned_migration_history(tmp_path):
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
         ).fetchone() is None
+
+
+def test_recovery_rejects_ledger_rows_with_sign_inconsistent_with_type(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLitePaperStore(path)
+    portfolio = store.create_portfolio("100")
+
+    with sqlite3.connect(path) as connection:
+        connection.execute("PRAGMA ignore_check_constraints = ON")
+        connection.execute(
+            """
+            INSERT INTO paper_ledger_entries
+                (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+            VALUES ('corrupt-deposit-0001', ?, 'DEPOSIT', '-5', 'USDT', 'Corrupto', 'corrupt-deposit-0001')
+            """,
+            (portfolio.portfolio_id,),
+        )
+
+    with pytest.raises(LocalStoreInvariantError, match="depósito"):
+        SQLitePaperStore(path)
+
+
+def test_recovery_rejects_portfolio_without_initial_deposit(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLitePaperStore(path)
+    store.create_portfolio("100")
+
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TRIGGER paper_ledger_no_delete")
+        connection.execute(
+            "DELETE FROM paper_ledger_entries WHERE entry_type='INITIAL_DEPOSIT'"
+        )
+
+    with pytest.raises(LocalStoreInvariantError, match="depósito inicial"):
+        SQLitePaperStore(path)
