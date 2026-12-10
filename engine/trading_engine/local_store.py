@@ -20,6 +20,7 @@ _MAX_DIGITS = 24
 _MAX_SCALE = 8
 _MAX_BALANCE = Decimal("1000000000")
 _KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
+_DECIMAL_TEXT_PATTERN = re.compile(r"^-?[0-9]+(?:\.[0-9]+)?$")
 
 
 class LocalStoreError(RuntimeError):
@@ -61,6 +62,10 @@ def canonical_decimal(value: Decimal | str) -> str:
     if isinstance(value, bool) or isinstance(value, float):
         raise TypeError("Los importes deben recibirse como Decimal o texto, nunca float/bool.")
     if isinstance(value, str):
+        # Locale-independent input: reject whitespace, plus signs, exponents,
+        # comma separators, and Unicode lookalikes before Decimal parsing.
+        if _DECIMAL_TEXT_PATTERN.fullmatch(value) is None:
+            raise ValueError("El importe debe usar decimal canónico con dígitos ASCII y punto.")
         try:
             number = Decimal(value)
         except InvalidOperation as exc:
