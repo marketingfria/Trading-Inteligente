@@ -1,13 +1,13 @@
 """Create passive PAPER cash and base-asset ledger foundations.
 
-Revision ID: 0028_paper_asset_ledger_foundation
+Revision ID: 0028_asset_ledger_foundation
 Revises: 0027_eval_append_only
 """
 from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0028_paper_asset_ledger_foundation"
+revision = "0028_asset_ledger_foundation"
 down_revision = "0027_eval_append_only"
 branch_labels = None
 depends_on = None
