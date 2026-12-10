@@ -12,9 +12,9 @@ Este registro mantiene una fuente única para las decisiones que afectan a más 
 |---|---|---|
 | D-001 | Trading Inteligente es un proyecto independiente de Dinero Inteligente. | Aprobada |
 | D-002 | La primera plataforma será Android. | Aprobada |
-| D-003 | La aplicación móvil será interfaz de visualización y control; el ciclo de trading se ejecutará en un servidor independiente. | Aprobada |
-| D-004 | El motor principal se desarrollará en Python y el backend se propone con FastAPI. | Aprobada como diseño |
-| D-005 | PostgreSQL será la fuente de verdad para cartera virtual, operaciones, configuración y auditoría. | Aprobada como diseño |
+| D-003 | Android será la plataforma operativa principal: el ciclo de análisis y PAPER se ejecutará localmente en el dispositivo, sin depender de un servidor permanente. | Aprobada |
+| D-004 | El motor de dominio y análisis se desarrollará en Python integrado en Android mediante Chaquopy; Kotlin controlará el ciclo de vida, los servicios del sistema y la interfaz. FastAPI queda como backend opcional de desarrollo, investigación o sincronización futura, no como dependencia del ciclo local. | Aprobada como diseño objetivo |
+| D-005 | La persistencia local transaccional del dispositivo será la fuente de verdad del modo Android/PAPER. SQLite es la opción inicial a validar; PostgreSQL queda para servicios remotos opcionales, investigación o sincronización futura, sin autoridad sobre el estado local mientras no exista un protocolo de sincronización aprobado. | Aprobada como diseño objetivo |
 | D-006 | El mercado inicial propuesto será criptomonedas y la fuente inicial será Binance, comenzando con datos públicos de solo lectura. | Aprobada para el alcance inicial |
 | D-007 | La primera operativa será exclusivamente paper trading con saldo virtual. | Obligatoria |
 | D-008 | Las operaciones reales, retiros y custodia de fondos quedan fuera del alcance inicial. | Obligatoria |
@@ -63,6 +63,32 @@ La documentación define lo que se quiere construir. No demuestra que la aplicac
 4. Actualizar este registro y todos los documentos afectados en un mismo conjunto de commits.
 5. Añadir pruebas o criterios de aceptación cuando el cambio afecte al comportamiento del sistema.
 
+
+### 6.1 Cambio aprobado: arquitectura Android-first (2026-12-10)
+
+**Decisión:** el motor principal funcionará dentro del dispositivo Android. No se exigirá VPS, servidor cloud ni backend remoto para iniciar, analizar o mantener el modo PAPER local.
+
+**Responsabilidades por capa**
+- **Kotlin/Android:** interfaz, permisos, notificaciones, controles de inicio/pausa/detención, supervisión del proceso, conectividad, batería, recuperación y coordinación del ciclo.
+- **Python/Chaquopy:** lógica de dominio portable, análisis de mercado, indicadores, estrategias, evaluación de riesgo y simulación PAPER. Python no debe controlar directamente componentes Android ni asumir que el proceso permanecerá vivo.
+- **Persistencia local:** base transaccional en el dispositivo para cartera virtual, órdenes, cotizaciones necesarias, fills PAPER, ledger, configuración y auditoría. SQLite es la opción inicial; su esquema, migraciones, cifrado/backup y pruebas de recuperación deben diseñarse para Android, sin reutilizar a ciegas las migraciones SQLAlchemy/Alembic del backend.
+- **FastAPI/PostgreSQL:** se conservan para desarrollo, pruebas de integración, investigación y posibles servicios remotos futuros. No son requisito de ejecución ni fuente de verdad del estado PAPER local.
+
+**Ejecución en segundo plano y límites Android**
+- El ciclo continuo solo podrá iniciarse por acción explícita del usuario y deberá mostrar una notificación persistente y controles claros mientras esté activo.
+- Antes de implementar un servicio continuo, se debe verificar el tipo de Foreground Service y permisos aplicables a las versiones Android objetivo y a las políticas de distribución. No declarar dataSync como solución permanente por defecto ni asumir que un Foreground Service garantiza ejecución ininterrumpida.
+- La app debe detectar pérdida de red, suspensión, proceso terminado, reinicio del dispositivo, batería baja y restricciones del fabricante. Al recuperar el proceso debe reconstruir el estado desde persistencia y reconciliarlo antes de reanudar; nunca continuar desde memoria volátil ni duplicar eventos.
+- Si el dispositivo no puede garantizar condiciones seguras, el sistema debe pasar a PAUSED/STOPPED, registrar la causa y no generar decisiones ejecutables. WorkManager sirve para tareas diferibles de mantenimiento/recuperación, no para mantener un WebSocket de mercado continuo.
+- La app debe mostrar claramente si el motor está activo, pausado, desconectado o recuperándose. El modo local no promete operación 24/7 ni disponibilidad comparable a un servidor dedicado.
+
+**Consecuencias y límites aprobados**
+- Ventajas: no hay coste obligatorio de hosting; control local de datos; funcionamiento PAPER sin conectividad a un backend propio; menor dependencia de infraestructura externa.
+- Costes: autonomía limitada por batería, calor, conectividad y políticas de Android; dependencia del dispositivo encendido y de la app; mayor responsabilidad de Kotlin en supervisión, persistencia y recuperación; pruebas reales necesarias en el teléfono.
+- El prototipo Android actual es diagnóstico y no equivale a un motor local operativo. No se afirma que exista ya un Foreground Service, persistencia local de trading ni ciclo PAPER integrado.
+- La separación de contratos portables Python se conserva. No se trasladará todo FastAPI/SQLAlchemy a Android ni se duplicará la lógica de negocio en Kotlin.
+- Cualquier sincronización remota futura será secundaria, autenticada, idempotente y reconciliable; nunca podrá sobrescribir silenciosamente el ledger o el estado local.
+
+**Criterios previos a declarar operativo el motor Android:** persistencia local transaccional; reinicio y recuperación probados; idempotencia tras muerte del proceso; gestión de sesiones del feed; control explícito de batería/red; notificación y controles del servicio; pruebas prolongadas en el dispositivo; conciliación de cartera y auditoría.
 
 ## 7. Parámetros iniciales de la cartera y del cálculo de riesgo
 
