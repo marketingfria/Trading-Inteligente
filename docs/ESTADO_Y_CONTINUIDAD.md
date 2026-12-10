@@ -1052,3 +1052,17 @@ Al retomar el proyecto:
 - Se actualizó `docs/DISENO_LIBRO_ACTIVOS_PAPER.md`, sección 18, con el contrato mínimo read-only, controles por fill, ledger, inventario y reserva, tratamiento legacy, snapshot/concurrencia y límites. Commit: `64510d89b24a4446f77a0e21abe1bf062f54b1a7`.
 - No se modificó código de ejecución ni de contabilidad; no se añadieron writers, fill applier, matching, cálculo de equity, política de riesgo aprobada ni ciclo PAPER operativo.
 - Próximo paso: implementar y probar un lector de conciliación aislado, SQLite y PostgreSQL, solo lectura y fail-closed. No ampliar todavía el writer del ledger ni el servicio de reservas.
+
+
+
+## 74. Primera implementación del conciliador PAPER read-only — 2026-12-10
+
+- Se crearon los contratos de informe en backend/app/schemas/paper_reconciliation.py y el servicio independiente backend/app/services/paper_reconciliation_service.py.
+- Se mantuvo intacto PortfolioService.reconcile() y no se tocó ningún writer económico.
+- El lector toma un snapshot único: REPEATABLE READ en PostgreSQL y transacción de lectura explícita en SQLite. No usa FOR UPDATE ni contiene escrituras.
+- Comprueba capital inicial, saldo no negativo, fills legacy/incompletos, identidad orden/evento, liquidación USDT exacta, movimiento base exacto, cardinalidad/huérfanos y secuencia/proyección/lifecycle de reservas.
+- Se añadieron cuatro pruebas iniciales: libro vacío consistente, solo lectura sin locks, reserva activa consistente y divergencia de proyección.
+- Commits de implementación en la rama feature/platform-neutral-domain-contracts: contrato 2e6fcdd1; servicio a6005d17; pruebas iniciales f7225bcf/eb97eb4f; validaciones adicionales b3fc586e/b126d16c/faf231ba. La documentación de diseño quedó actualizada en c1dc9074.
+- **CI de la implementación aún no está confirmada.** La consulta de ejecuciones para el último SHA no devolvió runs ni estados; no se interpreta como SUCCESS. Revisar la asociación del workflow y ejecutar/esperar la CI correspondiente antes de declarar superada esta fase.
+- La cobertura aún no incluye un fill completo contabilizado con su posting, movimiento base y consumo de reserva, ni pruebas de concurrencia del snapshot. No exponer endpoint todavía.
+- No se calculan equity/PnL; no se habilita fill applier, matching, SELL/SHORT ni ejecución PAPER autónoma. PR #3 sigue abierto, draft y sin fusionar.
