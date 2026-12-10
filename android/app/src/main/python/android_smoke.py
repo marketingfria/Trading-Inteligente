@@ -138,7 +138,8 @@ def run_probe(private_data_dir: str) -> str:
             if paper_connection.execute("PRAGMA user_version").fetchone()[0] != 1:
                 raise RuntimeError("La versión inicial de la base PAPER no es 1.")
             paper_connection.execute(
-                "INSERT OR REPLACE INTO paper_store_metadata (key, value) VALUES (?, ?)",
+                "INSERT INTO paper_store_metadata (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 ("android_smoke_marker", _PROCESS_ID),
             )
         finally:
