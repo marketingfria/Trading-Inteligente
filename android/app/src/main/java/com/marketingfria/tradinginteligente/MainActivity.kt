@@ -62,6 +62,14 @@ class MainActivity : Activity() {
                     append("\n")
                     append("SQLite PAPER (WAL/migración/reapertura): ").append(result.optString("paper_database"))
                     append("\n")
+                    append("SQLite PAPER tras reinicio de proceso: ").append(
+                        when (result.optString("paper_database_process_persistence")) {
+                            "PASS" -> "PASS"
+                            "PENDING_RESTART" -> "PENDIENTE · requiere cerrar y reabrir la app"
+                            else -> result.optString("paper_database_process_persistence")
+                        }
+                    )
+                    append("\\n")
                     append("Ed25519: ").append(result.optString("ed25519"))
                     append("\n")
                     append("Claves SQLite: ").append(result.optString("trusted_keys"))
