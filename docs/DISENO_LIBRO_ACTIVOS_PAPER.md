@@ -197,14 +197,19 @@ La migración debe ser reversible solo mientras no haya liquidaciones nuevas. Si
 
 ## 11. Orden de implementación recomendado
 
-1. Aprobar primero el contrato de política de riesgo versionada y definir equity/valoración sin llamar equity al saldo de efectivo.
-2. Cerrar el contrato de liquidación y la identidad congelada del fill.
-3. Implementar migración de esquema, constraints, triggers y pruebas SQLite/PostgreSQL; todavía sin fill applier.
-4. Implementar ledger posting y libro de activos en una transacción de servicio aislada, con pruebas exhaustivas.
-5. Implementar consumo parcial/liberación parcial de reservas BUY y lifecycle.
-6. Implementar matching/fill applier solo después de aprobar política de riesgo y superar todos los gates.
-7. Mantener SELL deshabilitado hasta que el bloqueo de inventario y las pruebas de concurrencia estén completas.
-8. Portar el contrato económico al SQLite PAPER de Android con Decimal/TEXT y pruebas Chaquopy reales; no asumir que las migraciones Alembic se ejecutan dentro de Android.
+La política de riesgo y el libro de activos tienen una dependencia mutua de diseño, pero no deben bloquearse circularmente. Se separa preparar y probar la contabilidad de autorizar su uso:
+
+1. Cerrar conjuntamente los contratos de identidad del fill, ledger quote, libro de activos, fees, reservas parciales y definición de equity. Esta fase es de diseño; no aprueba parámetros cuantitativos ni ejecución.
+2. Implementar únicamente el esquema pasivo: migraciones, constraints, claves foráneas, triggers append-only y protecciones de downgrade en SQLite/PostgreSQL. No añadir todavía un camino que cree fills o contabilice operaciones.
+3. Implementar conciliación y snapshots de solo lectura para ledger, reservas, fills legacy e inventario. Deben bloquearse las discrepancias; no inferir inventario a partir de posiciones ni completar fills legacy.
+4. Validar la fórmula de equity y la valoración conservadora con fixtures y pruebas de precisión/frescura. Si hay fills legacy no conciliables, el snapshot no puede declararse completo.
+5. Definir los parámetros de riesgo con sus unidades y aprobar una versión explícita mediante el mecanismo autenticado previsto. Los valores provisionales 1 % y 10 % no son defaults aprobados.
+6. Construir y probar el servicio transaccional de liquidación/fill applier detrás de una barrera fail-closed. La existencia del código o de las tablas no activa el servicio; sin política aprobada y todas las evidencias, debe seguir rechazando.
+7. Habilitar un ciclo PAPER solo tras revisión independiente de política, quotes, reglas/costes, reservas, atomicidad, idempotencia, conciliación y recuperación. Sin conexión privada ni operaciones reales.
+8. Mantener SELL deshabilitado hasta implementar bloqueo de inventario y superar pruebas de concurrencia de ventas.
+9. Portar el contrato económico al SQLite PAPER de Android con Decimal/TEXT y pruebas Chaquopy reales; no asumir que las migraciones Alembic se ejecutan dentro de Android.
+
+Así se puede preparar y verificar la base contable antes de autorizar cualquier fill, sin exigir que la política esté aprobada para crear el esquema y sin permitir que la mera existencia del esquema autorice operaciones.
 
 ## 12. Decisiones aún no autorizadas
 
