@@ -19,7 +19,7 @@ from app.db.models import (
     PaperOrderModel, PaperTradingRuleModel, PortfolioModel,
 )
 from trading_engine.domain_contracts import LedgerMovement
-from app.services.portfolio_service import (
+from app.services.paper_reconciliation_service import PaperReconciliationService\nfrom app.services.portfolio_service import (
     InsufficientBalanceError,
     PortfolioLedgerInvariantError,
     PortfolioService,
@@ -647,3 +647,46 @@ def test_create_portfolio_rolls_back_if_failure_occurs_after_initial_ledger_inse
         assert session.query(LedgerEntryModel).count() == 0
 
     assert client.get("/api/v1/portfolio").status_code == 404
+
+
+
+def test_paper_reconciliation_reader_reports_empty_economic_books_consistent():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    report = PaperReconciliationService(SessionLocal).reconcile()
+    assert report.status == "CONSISTENT"
+    assert report.ledger_entries_checked == 1
+    assert report.fills_checked == 0
+    assert report.asset_movements_checked == 0
+    assert report.reservations_checked == 0
+    assert report.issues == ()
+
+
+def test_paper_reconciliation_reader_is_read_only_and_does_not_lock_rows():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    statements = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement.upper())
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        report = PaperReconciliationService(SessionLocal).reconcile()
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+
+    assert report.status == "CONSISTENT"
+    assert not any(" FOR UPDATE" in statement for statement in statements)
+    assert not any(statement.lstrip().startswith(("INSERT", "UPDATE", "DELETE")) for statement in statements)
+    with SessionLocal() as session:
+        assert session.query(LedgerEntryModel).count() == 1
+
+
+def test_paper_reconciliation_reader_includes_active_reservation_without_mutating_it():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("500"))
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+    assert report.status == "CONSISTENT"
+    assert report.reservations_checked == 1
+    assert report.reservation_movements_checked == 1
+    assert report.issues == ()
