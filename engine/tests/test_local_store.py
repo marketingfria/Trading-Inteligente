@@ -403,3 +403,26 @@ def test_concurrent_withdrawals_cannot_overdraw_paper_cash(tmp_path):
     snapshot = SQLitePaperStore(path).snapshot()
     assert snapshot.ledger_balance == Decimal("30")
     assert snapshot.ledger_entries == 2
+
+def test_create_portfolio_rolls_back_if_initial_ledger_insert_fails(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLitePaperStore(path)
+
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """
+            CREATE TRIGGER reject_initial_deposit
+            BEFORE INSERT ON paper_ledger_entries
+            WHEN NEW.entry_type = 'INITIAL_DEPOSIT'
+            BEGIN
+                SELECT RAISE(ABORT, 'injected initial ledger failure');
+            END
+            """
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="injected initial ledger failure"):
+        store.create_portfolio("100")
+
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM paper_portfolios").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM paper_ledger_entries").fetchone()[0] == 0
