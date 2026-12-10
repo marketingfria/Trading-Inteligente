@@ -1,0 +1,159 @@
+from decimal import Decimal
+import sqlite3
+
+import pytest
+
+from trading_engine.local_store import (
+    LocalStoreConflictError,
+    LocalStoreInsufficientFundsError,
+    LocalStoreInvariantError,
+    SQLitePaperStore,
+    canonical_decimal,
+)
+
+
+def test_canonical_decimal_uses_exact_text_and_no_exponent():
+    assert canonical_decimal(Decimal("1000.00000000")) == "1000"
+    assert canonical_decimal("1.23000000") == "1.23"
+    assert canonical_decimal("1E+3") == "1000"
+    assert canonical_decimal("-0.00000000") == "0"
+
+
+@pytest.mark.parametrize("value", [1.25, True, False, float("nan"), "NaN", "Infinity"])
+def test_canonical_decimal_rejects_unsafe_values(value):
+    with pytest.raises((TypeError, ValueError)):
+        canonical_decimal(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "1.000000001",
+        "10000000000000000",
+        "1234567890123456789012345",
+    ],
+)
+def test_canonical_decimal_rejects_precision_outside_numeric_24_8(value):
+    with pytest.raises(ValueError):
+        canonical_decimal(value)
+
+
+def test_create_portfolio_writes_initial_deposit_atomically(tmp_path):
+    store = SQLitePaperStore(tmp_path / "paper.sqlite3")
+
+    snapshot = store.create_portfolio("1000.25000000")
+
+    assert snapshot.currency == "USDT"
+    assert snapshot.ledger_balance == Decimal("1000.25")
+    assert snapshot.ledger_entries == 1
+    entries = store.ledger()
+    assert len(entries) == 1
+    assert entries[0].entry_type == "INITIAL_DEPOSIT"
+    assert entries[0].amount == Decimal("1000.25")
+
+
+def test_portfolio_and_ledger_survive_store_recreation(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    first = SQLitePaperStore(path)
+    first.create_portfolio("1000")
+    first.post_cash_movement(
+        "DEPOSIT", "25.50", idempotency_key="deposit-0001", description="Aporte"
+    )
+
+    reopened = SQLitePaperStore(path)
+
+    assert reopened.snapshot().ledger_balance == Decimal("1025.5")
+    assert reopened.snapshot().ledger_entries == 2
+
+
+def test_create_portfolio_is_idempotent_for_same_initial_balance(tmp_path):
+    store = SQLitePaperStore(tmp_path / "paper.sqlite3")
+
+    first = store.create_portfolio("1000")
+    second = store.create_portfolio("1000")
+
+    assert first.portfolio_id == second.portfolio_id
+    assert second.ledger_entries == 1
+
+
+def test_create_portfolio_rejects_conflicting_initial_balance(tmp_path):
+    store = SQLitePaperStore(tmp_path / "paper.sqlite3")
+    store.create_portfolio("1000")
+
+    with pytest.raises(LocalStoreConflictError):
+        store.create_portfolio("1001")
+
+
+def test_deposit_and_withdrawal_are_signed_append_only_movements(tmp_path):
+    store = SQLitePaperStore(tmp_path / "paper.sqlite3")
+    store.create_portfolio("1000")
+
+    deposit = store.post_cash_movement(
+        "DEPOSIT", "50", idempotency_key="deposit-0001"
+    )
+    withdrawal = store.post_cash_movement(
+        "WITHDRAWAL", "20.25", idempotency_key="withdraw-0001"
+    )
+
+    assert deposit.amount == Decimal("50")
+    assert withdrawal.amount == Decimal("-20.25")
+    assert store.snapshot().ledger_balance == Decimal("1029.75")
+    assert store.snapshot().ledger_entries == 3
+
+
+def test_same_idempotency_key_and_payload_returns_original_entry(tmp_path):
+    store = SQLitePaperStore(tmp_path / "paper.sqlite3")
+    store.create_portfolio("1000")
+
+    first = store.post_cash_movement(
+        "DEPOSIT", "50.00", idempotency_key="deposit-0001", description="Aporte"
+    )
+    second = store.post_cash_movement(
+        "DEPOSIT", "50", idempotency_key="deposit-0001", description="Aporte"
+    )
+
+    assert first.entry_id == second.entry_id
+    assert store.snapshot().ledger_entries == 2
+
+
+def test_idempotency_key_reuse_with_different_payload_is_rejected(tmp_path):
+    store = SQLitePaperStore(tmp_path / "paper.sqlite3")
+    store.create_portfolio("1000")
+    store.post_cash_movement("DEPOSIT", "50", idempotency_key="deposit-0001")
+
+    with pytest.raises(LocalStoreConflictError):
+        store.post_cash_movement("DEPOSIT", "51", idempotency_key="deposit-0001")
+
+
+def test_withdrawal_cannot_make_cash_ledger_negative(tmp_path):
+    store = SQLitePaperStore(tmp_path / "paper.sqlite3")
+    store.create_portfolio("100")
+
+    with pytest.raises(LocalStoreInsufficientFundsError):
+        store.post_cash_movement(
+            "WITHDRAWAL", "100.01", idempotency_key="withdraw-0001"
+        )
+
+    assert store.snapshot().ledger_balance == Decimal("100")
+    assert store.snapshot().ledger_entries == 1
+
+
+def test_ledger_rows_cannot_be_updated_or_deleted(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLitePaperStore(path)
+    store.create_portfolio("100")
+
+    with sqlite3.connect(path) as connection:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute(
+                "UPDATE paper_ledger_entries SET amount='200'"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("DELETE FROM paper_ledger_entries")
+
+
+def test_snapshot_requires_an_initialized_portfolio(tmp_path):
+    store = SQLitePaperStore(tmp_path / "paper.sqlite3")
+
+    with pytest.raises(LocalStoreInvariantError):
+        store.snapshot()
