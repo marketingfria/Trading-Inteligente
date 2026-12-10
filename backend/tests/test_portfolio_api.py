@@ -769,29 +769,28 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
             executed_at=now, created_at=now,
         ))
         session.flush()
-        session.add_all([
-            LedgerEntryModel(
+        session.add(PaperCashReservationModel(
+            id=ids["reservation"], portfolio_id=portfolio.id,
+            order_id=ids["order"], cost_policy_id=ids["policy"],
+            cost_policy_version=1, notional=Decimal("100"),
+            fee_allowance=Decimal("1"), slippage_allowance=Decimal("0"),
+            trading_rule_id=ids["rule"], trading_rule_version=1,
+            tick_size=Decimal("0.01"), step_size=Decimal("0.00001"),
+            min_quantity=Decimal("0.00001"), max_quantity=Decimal("100"),
+            min_notional=Decimal("1"), min_price=Decimal("0.01"),
+            max_price=Decimal("1000000"), amount=Decimal("101"),
+            currency="USDT", status="CONSUMED",
+            idempotency_key=f"test-reservation-{ids['reservation']}",
+            created_at=now, resolved_at=now,
+        ))
+        if ledger_amount is not None:
+            session.add(LedgerEntryModel(
                 id=ids["ledger"], portfolio_id=portfolio.id, order_id=ids["order"],
                 fill_id=ids["fill"], entry_type="PAPER_BUY_SETTLEMENT",
                 amount=ledger_amount, currency="USDT",
                 description="Test-only PAPER BUY settlement.",
                 idempotency_key=f"test-ledger-{ids['ledger']}", created_at=now,
-            ),
-            PaperCashReservationModel(
-                id=ids["reservation"], portfolio_id=portfolio.id,
-                order_id=ids["order"], cost_policy_id=ids["policy"],
-                cost_policy_version=1, notional=Decimal("100"),
-                fee_allowance=Decimal("1"), slippage_allowance=Decimal("0"),
-                trading_rule_id=ids["rule"], trading_rule_version=1,
-                tick_size=Decimal("0.01"), step_size=Decimal("0.00001"),
-                min_quantity=Decimal("0.00001"), max_quantity=Decimal("100"),
-                min_notional=Decimal("1"), min_price=Decimal("0.01"),
-                max_price=Decimal("1000000"), amount=Decimal("101"),
-                currency="USDT", status="CONSUMED",
-                idempotency_key=f"test-reservation-{ids['reservation']}",
-                created_at=now, resolved_at=now,
-            ),
-        ])
+            ))
         session.flush()
         if asset_amount is not None:
             session.add(PaperAssetMovementModel(
@@ -840,6 +839,19 @@ def test_paper_reconciliation_reader_accepts_fully_linked_buy_fill():
     assert report.reservations_checked == 1
     assert report.reservation_movements_checked == 2
     assert report.issues == ()
+
+
+
+
+
+def test_paper_reconciliation_reader_detects_missing_buy_fill_ledger_posting():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_fully_reconciled_buy_fill(ledger_amount=None)
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+
+    assert report.status == "INCONSISTENT"
+    assert "FILL_LEDGER_CARDINALITY" in {issue.code for issue in report.issues}
 
 
 def test_paper_reconciliation_reader_detects_buy_fill_ledger_amount_mismatch():
