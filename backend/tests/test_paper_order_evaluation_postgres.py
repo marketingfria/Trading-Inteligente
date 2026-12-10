@@ -247,6 +247,9 @@ def test_postgresql_execution_records_are_append_only_and_fill_event_order_is_co
                 idempotency_key=key,
                 created_at=now,
             ))
+        # Flush parent orders before dependent execution events. The ORM mappings
+        # intentionally avoid relationship-driven persistence ordering.
+        session.flush()
         session.add(PaperTradingRuleModel(
             id=rule_id,
             symbol="BTCUSDT",
