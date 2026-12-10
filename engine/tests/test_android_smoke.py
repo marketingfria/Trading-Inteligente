@@ -42,6 +42,7 @@ def test_android_probe_checks_contracts_orm_and_persisted_replay_across_processe
     assert first["persistence"] == "PENDING_RESTART"
     assert first["paper_database"] == "PASS"
     assert first["paper_database_process_persistence"] == "PENDING_RESTART"
+    assert first["decimal_persistence"] == "PASS"
 
     monkeypatch.setattr(probe, "_PROCESS_ID", "android-probe-process-two")
     second = json.loads(probe.run_probe(str(tmp_path)))
@@ -55,3 +56,4 @@ def test_android_probe_checks_contracts_orm_and_persisted_replay_across_processe
     assert second["persistence"] == "PASS"
     assert second["paper_database"] == "PASS"
     assert second["paper_database_process_persistence"] == "PASS"
+    assert second["decimal_persistence"] == "PASS"
