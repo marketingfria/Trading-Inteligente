@@ -221,6 +221,9 @@ class SQLitePaperStore:
                 ).fetchone()
                 if portfolio is None:
                     raise LocalStoreInvariantError("No existe una cartera PAPER inicializada.")
+                # Audit the complete ledger before even returning an idempotent replay.
+                # A retry must never mask unrelated persisted corruption.
+                current = self._balance_from_connection(connection, portfolio["portfolio_id"])
                 existing = connection.execute(
                     "SELECT * FROM paper_ledger_entries WHERE idempotency_key=?",
                     (idempotency_key,),
@@ -237,7 +240,6 @@ class SQLitePaperStore:
                         )
                     connection.commit()
                     return self._entry_from_row(existing)
-                current = self._balance_from_connection(connection, portfolio["portfolio_id"])
                 if current + signed < 0:
                     raise LocalStoreInsufficientFundsError(
                         "El retiro dejaría el saldo PAPER negativo."
