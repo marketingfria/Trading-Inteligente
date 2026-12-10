@@ -90,7 +90,9 @@ La cadena almacenada debe ser el resultado de una única función de canonicaliz
 - pruebas de propiedades/generativas con valores aleatorios dentro y fuera de límites.
 
 ### Entorno Android real
-Antes de aprobar la decisión, ejecutar las mismas pruebas usando la versión SQLite del dispositivo objetivo y el Python 3.11 integrado mediante Chaquopy. Verificar inserción, lectura, transacción, rollback, cierre/reapertura de proceso, migración y recuperación en el teléfono. Registrar versiones exactas de Android, SQLite, Chaquopy y Python, además de resultados reproducibles.
+La prueba de compatibilidad integrada en `android/app/src/main/python/android_smoke.py` ahora incluye el almacén local `SQLitePaperStore`: crea/reabre una cartera, registra un movimiento de `0.00000001` USDT con clave idempotente, verifica el saldo `Decimal` exacto, comprueba que las columnas monetarias se almacenan como `TEXT` y rechaza entradas con exponente, espacios, signo `+` o coma decimal. La prueba host también ejecuta este bloque para comprobar su lógica.
+
+Esto solo prepara una comprobación reproducible; **no equivale a haber ejecutado el APK en un teléfono**. Antes de aprobar la decisión, ejecutar el probe en el dispositivo objetivo con Python 3.11 integrado mediante Chaquopy y su SQLite real. Verificar inserción, lectura, transacción, rollback, cierre/reapertura de proceso, migración y recuperación en el teléfono. Registrar versiones exactas de Android, SQLite, Chaquopy y Python, además de resultados reproducibles.
 
 ## 8. Criterio de aceptación
 
