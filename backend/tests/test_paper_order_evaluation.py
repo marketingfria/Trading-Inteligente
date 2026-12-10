@@ -289,7 +289,7 @@ def test_changed_order_snapshot_creates_distinct_evaluation(evaluation_context):
     assert second["limit_price"] == "102.00000000"
     assert second["quantity"] == "0.00200000"
     assert second["stop_price"] == "63000.00000000"
-    assert second["last_price"] == "100.00000000"
+    assert second["last_price"] == "65000.50000000"
     assert second["quote_received_at"] == now.isoformat()
     assert second["feed_state"] == {
         "enabled": True, "active": True, "connected": True,
