@@ -708,7 +708,7 @@ def test_paper_reconciliation_reader_detects_reservation_projection_mismatch():
 
 
 
-def _create_fully_reconciled_buy_fill():
+def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101")):
     now = datetime.now(timezone.utc)
     ids = {key: str(uuid4()) for key in (
         "order", "rule", "event", "fill", "reservation",
@@ -773,7 +773,7 @@ def _create_fully_reconciled_buy_fill():
             LedgerEntryModel(
                 id=ids["ledger"], portfolio_id=portfolio.id, order_id=ids["order"],
                 fill_id=ids["fill"], entry_type="PAPER_BUY_SETTLEMENT",
-                amount=Decimal("-101"), currency="USDT",
+                amount=ledger_amount, currency="USDT",
                 description="Test-only PAPER BUY settlement.",
                 idempotency_key=f"test-ledger-{ids['ledger']}", created_at=now,
             ),
@@ -838,3 +838,13 @@ def test_paper_reconciliation_reader_accepts_fully_linked_buy_fill():
     assert report.reservations_checked == 1
     assert report.reservation_movements_checked == 2
     assert report.issues == ()
+
+
+def test_paper_reconciliation_reader_detects_buy_fill_ledger_amount_mismatch():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_fully_reconciled_buy_fill(ledger_amount=Decimal("-100"))
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+
+    assert report.status == "INCONSISTENT"
+    assert "FILL_LEDGER_MISMATCH" in {issue.code for issue in report.issues}
