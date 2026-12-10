@@ -480,9 +480,9 @@ La ejecución `48601092565`, asociada al commit `5bfd395d940ca79ef0ad18eead5dddc
 
 La prueba `backend/tests/test_paper_asset_ledger_migration.py` cubre en SQLite conservación de fills legacy, rechazo de un fill nuevo sin identidad, inserción de un asiento y movimiento válidos, downgrade limpio y bloqueo del downgrade cuando ya existen datos económicos.
 
-La suite PostgreSQL comprueba la inserción de un fill con identidad y regla/evento coincidentes, rechaza un evento perteneciente a otra orden y protege la inmutabilidad de fills/eventos. La ejecución CI valida además la migración PostgreSQL.
+La suite PostgreSQL comprueba la inserción de un fill con identidad y regla/evento coincidentes, rechaza un evento perteneciente a otra orden y protege la inmutabilidad de fills/eventos. Además, el test ampliado en `backend/tests/test_paper_order_evaluation_postgres.py`, commit `a813b2860a29ec6cdfb82774e3fef93625caf021`, comprueba asientos PAPER y movimientos de activo válidos e inválidos, referencias de activo/cantidad, y rechazo de UPDATE/DELETE. CI del SHA exacto: [48603478314](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48603478314), **SUCCESS**.
 
-**Límite de cobertura:** la prueba dedicada de liquidación y movimiento de activo es SQLite; todavía falta una prueba de comportamiento PostgreSQL que intente asientos y movimientos válidos e inválidos y compruebe explícitamente sus triggers/FKs. Tampoco se debe interpretar la validación de upgrade PostgreSQL como cobertura completa de todas las ramas de los triggers.
+**Límite de cobertura:** estas pruebas validan los guards de settlement en PostgreSQL, pero no prueban una conciliación económica end-to-end: no existe aún un writer transaccional ni un lector que compare cada fill con sus dos registros económicos y con el consumo de su reserva. Tampoco prueban todavía escenarios de múltiples fills parciales y recuperación de una transacción interrumpida.
 
 ### 17.4 Lo que sigue sin estar implementado
 
@@ -495,10 +495,52 @@ La suite PostgreSQL comprueba la inserción de un fill con identidad y regla/eve
 
 ### 17.5 Próximo orden de trabajo
 
-1. Añadir pruebas de comportamiento PostgreSQL para los guards de ledger y movimientos de activo, incluyendo referencias cruzadas, signos, moneda, cantidad e inmutabilidad; mantener la cobertura SQLite.
-2. Cerrar cualquier diferencia real encontrada sin debilitar constraints ni reescribir datos legacy.
-3. Ampliar el lector/conciliador del ledger para reconocer el tipo PAPER solo cuando exista una liquidación válida y vinculada; sin crear todavía un writer.
-4. Diseñar conciliación read-only de fills, efectivo, inventario y reservas; toda discrepancia debe bloquear y quedar explicada.
+1. Mantener la cobertura de guards SQLite/PostgreSQL ya añadida y corregir solo diferencias demostradas por pruebas.
+2. Especificar y probar el lector/conciliador read-only de fills, efectivo, inventario y reservas; cada discrepancia debe bloquear y quedar explicada.
+3. Ampliar el lector de cartera para reconocer PAPER_BUY_SETTLEMENT solo cuando esté completamente vinculado y validado; no añadir todavía un writer.
+4. Resolver el lifecycle y consumo parcial de reservas como contrato separado, sin alterar la contabilidad histórica.
 5. Definir y validar equity con cotizaciones frescas y costes sin doble conteo. Después, y por separado, abordar la política de riesgo versionada y su aprobación.
 
 **Conclusión:** la migración 0028 ya proporciona la estructura pasiva inicial para identidad de fills, ledger quote e inventario base. No equivale a una contabilidad PAPER operativa ni autoriza ejecución. El siguiente paso es cerrar la cobertura PostgreSQL de sus protecciones y construir lectores de conciliación antes de cualquier servicio que contabilice fills.
+
+
+## 18. Auditoría del contrato de conciliación read-only — 2026-12-10
+
+### 18.1 Hallazgos confirmados en el código actual
+
+- `PortfolioService.reconcile()` no concilia fills ni `paper_asset_movements`. Solo revisa el ledger legacy y reservas activas; cualquier tipo distinto de INITIAL_DEPOSIT, DEPOSIT o WITHDRAWAL genera `INVALID_ENTRY`. Por ello, un `PAPER_BUY_SETTLEMENT` válido se marcaría actualmente como inválido.
+- `PortfolioService._validate_ledger_invariants()` y `_active_reserved_cash()` también mantienen la interpretación anterior al settlement. No deben modificarse para aceptar el nuevo tipo hasta que validen la correspondencia exacta fill↔ledger↔asset movement↔reservation.
+- `_active_reserved_cash()` deriva el remanente desde RESERVED menos CONSUMED y RELEASED, y compara la proyección; sin embargo, exige `paper_orders.status=AWAITING_PRICE`, lifecycle `AWAITING_PRICE` y reserva/proyección ACTIVE con remanente estrictamente positivo. Por tanto, no soporta actualmente órdenes OPEN/PARTIALLY_FILLED ni una reserva parcialmente consumida. No se debe cambiar ese filtro aisladamente.
+- Los movimientos de reserva tienen secuencia, idempotencia y referencias opcionales a fill/evento. Las FKs prueban que las referencias pertenecen a la misma orden, pero el lector debe comprobar también que el importe CONSUMED equivale al efectivo liquidado del fill, que cada fill se consume como máximo una vez y que la suma no supera RESERVED.
+- `paper_asset_movements` admite actualmente solo `FILL_BUY` positivo y tiene UNIQUE(fill_id). Esto es coherente con el alcance BUY/LONG inicial, pero el lector debe exigir que el importe sea exactamente `fill.quantity`, no limitarse a comprobar que sea positivo.
+- `ledger_entries` impone forma estructural para `PAPER_BUY_SETTLEMENT`, importe negativo y USDT; la FK compuesta relaciona fill, orden y quote asset. El lector aún debe comprobar la igualdad exacta `amount = -(fill.quote_quantity + fill.fee_amount)`, fee_currency=quote_asset=USDT y cartera correcta. Las FKs por sí solas no prueban esa aritmética.
+- Los fills legacy con identidad NULL deben quedar clasificados como LEGACY/UNRESOLVED y excluidos del inventario calculable. No se debe inferir base_asset, quote_asset ni movimientos históricos a partir del símbolo.
+- `PaperPositionModel` no es evidencia contable de inventario y queda fuera de los saldos derivados del libro de activos.
+- `reconcile()` usa actualmente `SELECT ... FOR UPDATE` para leer la cartera. Aunque no escribe filas, ese lock puede bloquear escritores y no es apropiado como base de un lector de auditoría sin efectos de bloqueo. El futuro conciliador debe leer un snapshot consistente sin mutar ni bloquear filas de negocio.
+
+### 18.2 Contrato mínimo del conciliador futuro
+
+El lector debe producir un informe por cartera y por fill, sin insertar, actualizar, borrar, reparar ni liberar fondos:
+
+1. **Ledger de efectivo:** validar cada asiento legacy según su tipo/signo; para PAPER, exigir exactamente un posting por fill BUY, referencias fill/order/portfolio coincidentes, moneda quote USDT, fee USDT e importe exacto `-(quote_quantity + fee_amount)`. Rechazar posting PAPER huérfano, duplicado o con otro signo.
+2. **Libro de activo base:** para cada fill BUY identificado, exigir exactamente un `FILL_BUY` con misma cartera/orden/fill/base_asset y `amount = fill.quantity`. Rechazar movimiento huérfano, duplicado o de cantidad/activo distinto. No computar fills legacy sin identidad.
+3. **Reserva:** reconstruir cada reserva desde su RESERVED inicial y movimientos posteriores en secuencia; comprobar moneda, orden, referencias de fill/evento, idempotencia, consumo exacto y remanente. Verificar que la proyección `paper_cash_reservation_state` coincide con la suma del libro append-only. Una discrepancia conserva el importe reservado de forma conservadora y bloquea disponibilidad.
+4. **Integridad cruzada:** exigir relación uno-a-uno entre cada fill BUY contabilizado, su posting de efectivo y su movimiento de activo; verificar que el consumo de reserva corresponde al mismo fill. Detectar también filas económicas sin fill y fills sin pareja económica.
+5. **Legacy y estados no soportados:** reportar por separado fills sin identidad, reservas legacy y lifecycle no reconocido. Nunca completar ni corregir esos registros automáticamente.
+6. **Resultado:** emitir CONSISTENT solo si todas las comprobaciones aplicables pasan; cualquier discrepancia produce INCONSISTENT/BLOCKED con códigos deterministas y evidencia identificable. No producir equity si existe inventario no conciliado.
+
+### 18.3 Snapshot y concurrencia
+
+- La conciliación debe observar un snapshot transaccional coherente entre tablas. PostgreSQL necesita una transacción con aislamiento snapshot/repeatable-read apropiado; SQLite debe mantener una única transacción de lectura durante todo el informe.
+- No usar `FOR UPDATE` como sustituto de consistencia del snapshot. El lector no debe bloquear órdenes, cartera, fills, reservas ni ledger.
+- Registrar en el informe el instante de captura, cartera, versión del contrato de conciliación y conteos/identificadores revisados. No escribir esos datos en tablas económicas en esta fase.
+- Ante cambios concurrentes que impidan obtener un snapshot coherente o ante error de lectura, no devolver CONSISTENT; devolver fallo cerrado y permitir reintento.
+
+### 18.4 Límites y secuencia
+
+- Esta fase es solo lectura: no crea fills, postings, movimientos, consumos ni liberaciones; no actualiza proyecciones ni cambia lifecycle.
+- No calcula todavía equity Spot total ni PnL. Primero debe quedar demostrada la conciliación de efectivo, inventario y reservas; la valoración requerirá después cotizaciones frescas y bid para valorar liquidación, reglas de activo explícitas y costes sin doble conteo.
+- No reutilizar `PaperPositionService` como fuente de inventario.
+- No habilitar SELL, SHORT, matching, fill applier, ejecución PAPER autónoma, credenciales privadas ni operaciones reales.
+
+**Decisión:** implementar primero un servicio/consulta de conciliación read-only aislado, con pruebas SQLite y PostgreSQL para relaciones válidas, huérfanos, duplicados, importes incorrectos, fills legacy, reservas parciales/no soportadas y lecturas concurrentes. Solo después ampliar los lectores existentes. No modificar ahora el writer de cartera ni el servicio de reservas.
