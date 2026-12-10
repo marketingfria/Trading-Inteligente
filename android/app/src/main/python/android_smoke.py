@@ -28,6 +28,7 @@ from trading_engine.replay_protection import (
     SQLiteReplayProtectionStore,
 )
 from trading_engine.runtime import TradingEngine
+from trading_engine.local_store import SQLitePaperStore, canonical_decimal
 from trading_engine.source_manifest import (
     SourceDatasetManifest,
     canonical_manifest_bytes,
@@ -50,6 +51,7 @@ def run_probe(private_data_dir: str) -> str:
         "sqlalchemy_sqlite": "NOT_TESTED",
         "paper_database": "NOT_TESTED",
         "paper_database_process_persistence": "NOT_TESTED",
+        "decimal_persistence": "NOT_TESTED",
         "trusted_keys": "NOT_TESTED",
         "replay_protection": "NOT_TESTED",
         "domain_contracts": "NOT_TESTED",
@@ -173,6 +175,41 @@ def run_probe(private_data_dir: str) -> str:
             else "PENDING_RESTART"
         )
 
+        # Exercise the actual PAPER cash-ledger store and Decimal/TEXT
+        # round-trip under the Android Python + SQLite runtime.
+        wallet_db_path = root / "paper-wallet.sqlite3"
+        wallet_store = SQLitePaperStore(wallet_db_path)
+        wallet_store.create_portfolio("1000")
+        wallet_store.post_cash_movement(
+            "DEPOSIT",
+            "0.00000001",
+            idempotency_key="android-decimal-0001",
+            description="Prueba de precisión Android",
+        )
+        reopened_wallet = SQLitePaperStore(wallet_db_path)
+        wallet_snapshot = reopened_wallet.snapshot()
+        if wallet_snapshot.ledger_balance != Decimal("1000.00000001"):
+            raise RuntimeError("SQLite/Decimal no conservó la precisión de ocho decimales.")
+        if wallet_snapshot.ledger_entries != 2:
+            raise RuntimeError("El ledger PAPER duplicó movimientos al reabrirse.")
+        if canonical_decimal("1234567890123456.12345678") != "1234567890123456.12345678":
+            raise RuntimeError("La canonicalización perdió precisión en el límite Numeric(24,8).")
+        for invalid_decimal in ("1E+3", " 1", "1 ", "+1", "1,25"):
+            try:
+                canonical_decimal(invalid_decimal)
+            except ValueError:
+                continue
+            raise RuntimeError("El parser aceptó una entrada decimal no canónica.")
+        with sqlite3.connect(wallet_db_path) as wallet_connection:
+            stored_amounts = wallet_connection.execute(
+                "SELECT amount, typeof(amount) FROM paper_ledger_entries ORDER BY rowid"
+            ).fetchall()
+        if not stored_amounts or any(storage_type != "text" for _, storage_type in stored_amounts):
+            raise RuntimeError("El ledger PAPER no almacenó los importes como TEXT.")
+        if "0.00000001" not in [amount for amount, _ in stored_amounts]:
+            raise RuntimeError("SQLite no conservó el importe mínimo de prueba.")
+        result["decimal_persistence"] = "PASS"
+
         private_key = Ed25519PrivateKey.generate()
         public_key = private_key.public_key()
         key_id = "android-smoke-" + uuid.uuid4().hex
@@ -274,12 +311,12 @@ def run_probe(private_data_dir: str) -> str:
         result["ok"] = True
         if persistence == PERSISTENCE_PASS:
             result["message"] = (
-                "Prueba local, contratos, SQLAlchemy/SQLite y persistencia entre procesos "
+                "Prueba local, contratos, SQLite/Decimal y persistencia entre procesos "
                 "superadas. No se conectó a Binance ni se generaron órdenes."
             )
         else:
             result["message"] = (
-                "Prueba local, contratos y SQLAlchemy/SQLite superados. Fuerza la detención "
+                "Prueba local, contratos y SQLite/Decimal superados. Fuerza la detención "
                 "de la app y vuelve a abrirla para verificar persistencia. No se conectó a "
                 "Binance ni se generaron órdenes."
             )
