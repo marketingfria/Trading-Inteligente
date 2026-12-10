@@ -275,7 +275,7 @@ Esta sección registra comprobaciones adicionales de los cuerpos completos de la
 
 El ledger actual admite INITIAL_DEPOSIT, DEPOSIT y WITHDRAWAL. PortfolioService._validate_ledger_invariants valida explícitamente esos tres tipos y rechaza cualquier otro. Por tanto, añadir un asiento PAPER de compra requiere una ampliación deliberada del contrato del servicio, no basta con insertar una fila:
 
-- Definir un tipo separado, por ejemplo PAPER_BUY_FILL, exclusivo del servicio interno de liquidación.
+- Definir un tipo separado, por ejemplo PAPER_BUY_SETTLEMENT, exclusivo del servicio interno de liquidación.
 - Para ese tipo, exigir amount negativo, currency USDT, fill_id y order_id no nulos, y que el fill pertenezca a la misma orden/cartera.
 - Para INITIAL_DEPOSIT, DEPOSIT y WITHDRAWAL, exigir fill_id y order_id NULL. Sus signos y validaciones actuales deben mantenerse.
 - No usar PortfolioService.deposit() ni withdraw() para contabilizar fills. El aplicador futuro debe escribir el asiento mediante su propia unidad transaccional y clave idempotente derivada del fill.
@@ -304,7 +304,7 @@ No se ejecutó downgrade ni se alteró 0022 en esta revisión. Antes de permitir
 - Migrar desde 0027 en SQLite y PostgreSQL con carteras, órdenes, reservas, movimientos de reserva y fills legacy presentes.
 - Confirmar que todas las filas legacy conservan NULL en los nuevos campos y no generan saldo de inventario ni postings.
 - Verificar las dos FKs compuestas y probar deliberadamente referencias cruzadas entre carteras/órdenes/fills.
-- Rechazar PAPER_BUY_FILL sin fill/order, con importe positivo, moneda distinta de USDT o importe distinto de quote_quantity + fee.
+- Rechazar PAPER_BUY_SETTLEMENT sin fill/order, con importe positivo, moneda distinta de USDT o importe distinto de quote_quantity + fee.
 - Rechazar depósitos/retiros con fill_id/order_id.
 - Simular fallo entre cada escritura de la transacción y verificar rollback completo.
 - Reintentar el mismo fill y comprobar exactamente un posting de efectivo, un movimiento base y un CONSUMED de reserva.
@@ -334,3 +334,121 @@ La ejecución CI `48592492364`, asociada al SHA exacto `968015b2bb0be61443b60ddd
 **Límite de la garantía:** la prueba de downgrade con fila runtime se ejecuta explícitamente en SQLite; PostgreSQL pasó la validación de migración y el conjunto de pruebas CI, pero no se debe describir esta prueba específica de downgrade como ejecutada en ambos motores. La protección evita la pérdida accidental por rollback; no sustituye un procedimiento de backup, exportación y reconciliación.
 
 Con esta corrección, la salvaguarda de downgrade de 0022 queda cerrada. El diseño del libro de activos sigue siendo una propuesta: no se ha creado `paper_asset_movements`, no hay fill applier, la política de riesgo continúa sin aprobar y no se habilita ejecución PAPER automática ni operaciones reales.
+
+
+## 16. Especificación concreta de la migración pasiva propuesta
+
+Esta sección aterriza la siguiente migración sobre el esquema real inspeccionado en 0021–0027 y los modelos/servicios actuales. Es una especificación de implementación, no una migración ejecutada.
+
+### 16.1 Nombre y alcance
+
+- Siguiente revisión prevista: `0028_paper_asset_ledger_foundation`, después de `0027_eval_append_only`.
+- Solo prepara identidad y relaciones contables. No crea fills, postings, movimientos de inventario, consumo de reservas ni transiciones de lifecycle.
+- No modifica órdenes ni fills históricos. Todas las columnas nuevas de identidad en fills y vínculos económicos en ledger serán nullable para conservar filas existentes.
+
+### 16.2 Identidad congelada en el fill
+
+Añadir a `paper_fills`, inicialmente nullable:
+
+- `symbol`, `side`, `trade_action`;
+- `base_asset`, `quote_asset`;
+- `trading_rule_id`, `trading_rule_version`.
+
+La combinación debe estar completa o totalmente NULL. NULL identifica un fill legacy no liquidable automáticamente. No se permite backfill por símbolo, posición, orden ni cotización actual.
+
+Para los nuevos fills, la barrera de base de datos debe exigir identidad completa, `side='LONG'`, `trade_action='BUY'`, `quote_asset='USDT'` y `fee_currency='USDT'`. SELL seguirá sin poder contabilizarse en esta primera fase. La aplicación futura tendrá que comprobar además que el snapshot de regla estaba APPROVED y validado en el momento de la evaluación; la FK no sustituye esa comprobación temporal.
+
+Para que las FKs compuestas prueben identidad, añadir claves únicas de soporte:
+
+- `paper_orders(id, symbol, side, trade_action)`;
+- `paper_trading_rules(id, version, symbol, quote_currency, base_asset)`;
+- en `paper_fills`, `(id, order_id, quote_asset)` y `(id, order_id, base_asset)`. Ya existe `(id, order_id)` desde 0022.
+
+Las nuevas FKs deben ligar el fill a la orden por `(order_id, symbol, side, trade_action)` y a la regla por `(trading_rule_id, trading_rule_version, symbol, quote_asset, base_asset)`. Así no basta con que el ID de regla exista: sus versión, símbolo y activos también deben coincidir. Las filas legacy quedan con todos esos campos NULL y no se fuerzan a cumplir la nueva identidad.
+
+### 16.3 Libro de efectivo: vínculo directo desde ledger_entries
+
+Añadir a `ledger_entries`:
+
+- `order_id` nullable;
+- `fill_id` nullable.
+
+Restricciones:
+
+1. Ambos campos deben ser NULL para INITIAL_DEPOSIT, DEPOSIT y WITHDRAWAL; ambos deben ser no NULL para un asiento de liquidación PAPER.
+2. FK `(fill_id, order_id, currency)` hacia `paper_fills(id, order_id, quote_asset)`, para que la moneda del asiento coincida con el activo cotizado congelado en el fill.
+3. FK `(order_id, portfolio_id)` hacia `paper_orders(id, portfolio_id)`. Esta es la razón para crear la clave única compuesta de órdenes.
+4. Unicidad de `fill_id` (múltiples NULL permitidos) y de `idempotency_key` existente.
+5. Tipo inicial `PAPER_BUY_SETTLEMENT`: importe negativo y moneda USDT. El tipo futuro `PAPER_SELL_SETTLEMENT` tendrá importe positivo, pero no se insertará ni habilitará en esta fase.
+
+El nombre `PAPER_BUY_SETTLEMENT` se adopta para mantener coherencia con `docs/ARQUITECTURA_CONTABLE_PAPER.md`; no se usarán DEPOSIT/WITHDRAWAL para simular una compra.
+
+Los nuevos asientos de liquidación deben quedar protegidos contra UPDATE/DELETE sin cambiar inadvertidamente la política histórica de los asientos de depósitos y retiros. La validación Python futura deberá comprobar que el importe sea exactamente `-(quote_quantity + fee_amount)`, con Decimal y sin redondeo silencioso. La restricción relacional no reemplaza esa comprobación aritmética.
+
+### 16.4 Libro de activo base
+
+Crear `paper_asset_movements` append-only con:
+
+- `id`, `portfolio_id`, `order_id`, `fill_id`;
+- `asset`, `amount NUMERIC(24,8)`, `movement_type`;
+- `idempotency_key`, `created_at`.
+
+Restricciones:
+
+- `FILL_BUY` exige importe positivo; `FILL_SELL` exigiría importe negativo, pero SELL no se habilita.
+- FK `(fill_id, order_id, asset)` hacia `paper_fills(id, order_id, base_asset)`.
+- FK `(order_id, portfolio_id)` hacia `paper_orders(id, portfolio_id)`.
+- UNIQUE(fill_id), UNIQUE(idempotency_key), importe distinto de cero y asset normalizado/no vacío.
+- Triggers de inmutabilidad UPDATE/DELETE en SQLite y PostgreSQL.
+
+Con ello, el motor de base de datos puede impedir que un movimiento use otra cartera, orden o activo base. La validación del servicio seguirá verificando que el signo y cantidad coincidan con el fill.
+
+### 16.5 Reservas y lifecycle: reutilizar, no duplicar
+
+No se crea una segunda tabla de reservas. Se reutilizan `paper_cash_reservation_movements` y `paper_cash_reservation_state`:
+
+- Cada fill BUY genera como máximo un CONSUMED, por el efectivo real `quote_quantity + fee_amount`.
+- La reserva permanece ACTIVE mientras el remanente sea positivo.
+- El lifecycle lateral puede pasar a OPEN/PARTIALLY_FILLED; la columna legacy `paper_orders.status` permanece en AWAITING_PRICE mientras la orden siga abierta, porque su CHECK actual solo admite AWAITING_PRICE/CANCELLED.
+- `PortfolioService._active_reserved_cash` deberá dejar de exigir lifecycle exclusivamente AWAITING_PRICE y aceptar los estados abiertos definidos, sin dejar de comprobar que la columna legacy de la orden es AWAITING_PRICE.
+- Remanente esperado: importe RESERVED menos la suma de CONSUMED y RELEASED. La proyección debe coincidir exactamente; una divergencia bloquea efectivo disponible.
+- Al completar o cancelar, liberar solo el remanente. No permitir consumo superior a la reserva.
+
+Esta ampliación pertenece al servicio transaccional futuro, no a la migración pasiva.
+
+### 16.6 Compatibilidad del contrato de cartera
+
+El validador actual `PortfolioService._validate_ledger_invariants` solo reconoce INITIAL_DEPOSIT, DEPOSIT y WITHDRAWAL, y el esquema de respuesta HTTP también expone esos tres tipos. Antes de que exista un servicio que escriba liquidaciones, habrá que ampliar de forma coordinada:
+
+- modelo/constraints de ledger;
+- contrato de respuesta portable y esquema HTTP;
+- validación de tipo, moneda, signo y referencias;
+- saldo acumulado y conciliación;
+- pruebas SQLite/PostgreSQL.
+
+No se debe desplegar un writer PAPER mientras el lector/conciliador de cartera siga rechazando sus asientos. La migración pasiva por sí sola no introduce nuevas filas en ledger.
+
+### 16.7 Downgrade y protección de datos
+
+El downgrade de 0028 debe comprobar, antes de borrar nada:
+
+- que no existe ninguna fila en `paper_asset_movements`;
+- que no hay `ledger_entries` con `fill_id` u `order_id` no nulos;
+- que ningún fill contiene alguno de los nuevos campos de identidad no nulo.
+
+Si cualquiera de esas condiciones se cumple, abortar antes de eliminar tablas, columnas, índices o triggers. Solo permitir rollback cuando el esquema nuevo no haya recibido identidad de fill ni datos económicos runtime. No borrar fills, asientos o movimientos para hacer posible el downgrade.
+
+SQLite puede requerir reconstrucción controlada mediante `batch_alter_table` para incorporar/eliminar FKs y CHECKs en `ledger_entries`; PostgreSQL seguirá la ruta nativa. Ambas rutas deben producir el mismo contrato lógico.
+
+### 16.8 Pruebas obligatorias para cerrar la migración
+
+- Upgrade desde 0027 en SQLite y PostgreSQL, tanto vacío como con órdenes, reservas, movimientos de reserva, fills legacy y ledger existente.
+- Verificar que todas las filas legacy conservan exactamente sus valores y que las nuevas columnas quedan NULL.
+- Aceptar una identidad BUY completa y rechazar identidad incompleta, SELL, SHORT, quote distinto de USDT, fee distinta de USDT o regla/orden con símbolo, versión o activos cruzados.
+- Rechazar FKs cruzadas de cartera, orden, fill, moneda cotizada y activo base.
+- Comprobar UNIQUE(fill_id) en ambos libros y múltiples NULL históricos.
+- Comprobar append-only del libro de activos y de los asientos PAPER.
+- Downgrade limpio permitido sin datos nuevos; downgrade abortado sin pérdida cuando exista identidad congelada, posting o movimiento de activo.
+- Ejecutar las mismas pruebas de integridad en SQLite y PostgreSQL; no extrapolar el resultado de un motor al otro.
+
+**Criterio de salida:** solo después de superar esta matriz se considera preparada la estructura pasiva. Seguirán pendientes la conciliación read-only, definición de equity, política de riesgo versionada/aprobada y revisión separada del futuro fill applier. La migración no autoriza fills ni activa PAPER.
