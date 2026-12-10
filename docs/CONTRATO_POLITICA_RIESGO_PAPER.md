@@ -156,3 +156,71 @@ Este documento no decide quién será el actor autenticado ni cómo se proteger�
 - Qué hacer con posiciones legacy no respaldadas por fills (propuesta: no vendibles ni computables como inventario hasta reconciliación auditada).
 
 Hasta resolver las decisiones necesarias, el estado debe permanecer `NOT_APPROVED`/informativo y no crear fills, posiciones ni cambios de ledger por evaluación de riesgo.
+
+
+## 10. Auditoría del código actual frente al contrato (10-12-2026)
+
+Se contrastó este diseño con las implementaciones actuales de riesgo, posiciones, cartera, reservas, evaluación de órdenes y modelos SQLAlchemy. Resultado: el sistema sigue sin tener una política de riesgo persistente; la evaluación de órdenes permanece bloqueada. No se modificó código.
+
+### 10.1 Riesgo informativo actual
+
+En `backend/app/services/risk_service.py`:
+
+- `RISK_LIMIT_PERCENT = 1.00` y `MAX_EXPOSURE_PERCENT = 10.00` son constantes del cálculo informativo, no registros de política aprobada.
+- `RiskAssessmentService.assess()` obtiene `equity` sumando `LedgerEntryModel.amount`; esa cifra es efectivo contable, no patrimonio total Spot cuando exista inventario.
+- `existing_exposure` se obtiene sumando `PaperPositionModel.notional_usdt` de posiciones OPEN. No incorpora reservas activas ni compromisos pendientes de órdenes.
+- La evaluación se guarda como `INFORMATIONAL_ONLY`; el response declara `approved_for_simulation=False`.
+- El contrato de entrada permite LONG y SHORT para cálculo informativo. Eso no habilita SHORT: el servicio de posiciones lo rechaza y el alcance de ejecución continúa siendo Spot LONG.
+
+Conclusión: este resultado no puede alimentar autorización de órdenes ni utilizarse como cálculo de equity definitivo. En la futura implementación, separar `ledger_cash`, inventario valorado, efectivo disponible, exposición de inventario y exposición pendiente.
+
+### 10.2 Posiciones no equivalen a inventario liquidado
+
+En `backend/app/services/paper_position_service.py` y `PaperPositionModel`:
+
+- `open_position()` crea un registro de posición y una auditoría después de calcular el tamaño con las mismas constantes informativas.
+- La tabla de posiciones no tiene referencia a fill ni a movimientos del activo base.
+- `close_position()` cambia el estado a CLOSED y registra auditoría; no genera un fill, asiento de ledger ni movimiento de activo.
+- SHORT se rechaza, pero LONG todavía es un registro de posición independiente de una liquidación.
+
+Por tanto, `paper_positions` no es una fuente válida de inventario ni de patrimonio. No se debe sumar su notional a equity ni inferir unidades vendibles desde esas filas. Mantener el servicio aislado; no conectarlo al futuro ciclo de órdenes ni reutilizarlo como aplicador de fills.
+
+### 10.3 Reservas y órdenes pendientes
+
+En `backend/app/services/portfolio_service.py`:
+
+- El efectivo reservado se deriva de movimientos append-only y se compara con la proyección de reserva; ante incoherencias se bloquea el cálculo.
+- La validación actual exige lifecycle `AWAITING_PRICE`. No representa todavía OPEN/PARTIALLY_FILLED ni permite consumo parcial.
+- `RiskAssessmentService` no incorpora ese importe reservado ni la exposición pendiente al cálculo de exposición actual.
+
+Antes de autorizar una evaluación futura, se debe derivar el remanente desde `RESERVED - CONSUMED - RELEASED`, comprobarlo contra la proyección y contabilizar el compromiso pendiente sin duplicar la parte ya convertida en fill. Este trabajo pertenece al contrato transaccional de reservas/liquidación, no debe simularse con un porcentaje.
+
+### 10.4 Evidencia de mercado y valoración
+
+El modelo `MarketQuoteModel` conserva bid, ask, last, proveedor, timestamp de origen y recepción; además impone precios positivos y bid <= ask. Es una base de evidencia, pero no basta por sí sola para valorar inventario:
+
+- El snapshot debe corresponder al símbolo y a la identidad base/quote de la regla aprobada.
+- Debe validarse la frescura y el desfase futuro para el uso concreto de valoración.
+- Para inventario Spot que se valora como liquidable, usar bid, no last ni ask.
+- Aplicar costes de salida de una política versionada, sin descontar una comisión dos veces si ya fue contabilizada en el ledger.
+- Si no existe libro de activos conciliado o falta una cotización válida, equity no está disponible y la evaluación debe bloquearse.
+
+### 10.5 Ausencias confirmadas en el esquema
+
+En `backend/app/db/models.py` no existe actualmente `RiskPolicyModel`, tabla `risk_policies` ni campo `risk_policy_version`. `RiskAssessmentModel` guarda request/result/decision, pero no vincula una política aprobada versionada ni contiene por sí mismo el snapshot económico completo definido en este contrato.
+
+Tampoco existe vínculo fill→posición ni libro `paper_asset_movements`. Esto confirma que el esquema actual no permite probar patrimonio e inventario a partir de liquidaciones conciliadas.
+
+### 10.6 Orden de trabajo corregido
+
+No crear todavía la tabla de políticas ni migraciones de riesgo: primero deben quedar definidos y verificables los contratos de sus dependencias. El orden seguro es:
+
+1. Cerrar el libro de activos y la identidad congelada del fill, sin crear el fill applier.
+2. Cerrar el contrato de reservas parciales y el tratamiento de órdenes pendientes.
+3. Definir la valoración conservadora del inventario y la convención contable de fees.
+4. Definir los parámetros de riesgo y sus unidades; mantenerlos sin aprobar hasta decisión explícita del usuario.
+5. Diseñar la política versionada, aprobación autenticada, snapshots y constraints SQLite/PostgreSQL.
+6. Implementar evaluación fail-closed sin ejecución y probar conciliación, precisión, frescura, idempotencia y recuperación.
+7. Someter cualquier futura autorización PAPER a revisión separada.
+
+No usar el 1 % ni el 10 % como defaults aprobados, ni inferir límites por defecto. Hasta completar y aprobar la cadena, `risk_policy=NOT_APPROVED` y `execution_authorized=false` siguen siendo invariantes.
