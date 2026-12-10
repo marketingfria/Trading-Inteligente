@@ -154,6 +154,25 @@ def test_ledger_rows_cannot_be_updated_or_deleted(tmp_path):
             connection.execute("DELETE FROM paper_ledger_entries")
 
 
+def test_snapshot_rejects_noncanonical_persisted_decimal_text(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLitePaperStore(path)
+    snapshot = store.create_portfolio("100")
+
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """
+            INSERT INTO paper_ledger_entries
+                (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+            VALUES (?, ?, 'DEPOSIT', ?, 'USDT', ?, ?)
+            """,
+            ("tampered-entry-0001", snapshot.portfolio_id, "1E+3", "Registro alterado", "tampered-0001"),
+        )
+
+    with pytest.raises(LocalStoreInvariantError, match="decimal"):
+        store.snapshot()
+
+
 def test_snapshot_requires_an_initialized_portfolio(tmp_path):
     store = SQLitePaperStore(tmp_path / "paper.sqlite3")
 
