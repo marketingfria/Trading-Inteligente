@@ -81,6 +81,7 @@ class PaperOrderEvaluationService:
             order_snapshot = (
                 initial_order.id, initial_order.portfolio_id, initial_order.symbol,
                 initial_order.side, initial_order.trade_action, initial_order.order_type,
+                initial_order.quantity, initial_order.stop_price,
                 initial_order.limit_price, initial_order.status,
             )
             rule_row = session.scalar(
@@ -162,7 +163,8 @@ class PaperOrderEvaluationService:
 
             current_order_snapshot = (
                 order.id, order.portfolio_id, order.symbol, order.side,
-                order.trade_action, order.order_type, order.limit_price, order.status,
+                order.trade_action, order.order_type, order.quantity,
+                order.stop_price, order.limit_price, order.status,
             )
             order_changed = current_order_snapshot != order_snapshot
 
@@ -284,7 +286,11 @@ class PaperOrderEvaluationService:
                         )
 
             quote_key = (
-                f"{quote.provider}:{quote.source_event_at.isoformat()}"
+                "|".join((
+                    quote.provider, quote.source_event_at.isoformat(),
+                    quote.received_at.isoformat(), str(quote.bid_price),
+                    str(quote.ask_price), str(quote.last_price),
+                ))
                 if quote is not None else f"NO_QUOTE:{decision}"
             )
             percent_key = (
@@ -293,7 +299,26 @@ class PaperOrderEvaluationService:
                 if percent_reference is not None and rule_snapshot is not None
                 else f"PERCENT_PRICE:{percent_error or 'NOT_APPLICABLE'}"
             )
-            raw_key = f"{order.id}|{order.trade_action}|{order.side}|{quote_key}|{percent_key}|{decision}"
+            audit_rule = rule_snapshot or current_rule
+            rule_key = (
+                "NO_RULE" if audit_rule is None else "|".join((
+                    str(audit_rule.id), str(audit_rule.version),
+                    str(audit_rule.validation_status), str(audit_rule.status),
+                    str(audit_rule.tick_size), str(audit_rule.min_price),
+                    str(audit_rule.max_price), str(audit_rule.step_size),
+                    str(audit_rule.min_quantity), str(audit_rule.max_quantity),
+                    str(audit_rule.min_notional),
+                    str(audit_rule.percent_price_multiplier_up),
+                    str(audit_rule.percent_price_multiplier_down),
+                    str(audit_rule.percent_price_avg_price_mins),
+                ))
+            )
+            order_key = "|".join((
+                order.id, order.symbol, order.side, str(order.trade_action),
+                order.order_type, str(order.quantity), str(order.stop_price),
+                str(order.limit_price),
+            ))
+            raw_key = f"{order_key}|{quote_key}|{rule_key}|{percent_key}|{decision}"
             idempotency_key = "eval-" + sha256(raw_key.encode("utf-8")).hexdigest()
             prior = session.scalar(
                 select(PaperOrderEvaluationModel).where(
@@ -308,6 +333,39 @@ class PaperOrderEvaluationService:
                 market_reference_price = quote.ask_price if order.trade_action == "BUY" else None
 
             evaluation_id = str(uuid4())
+            rule_payload = None
+            if audit_rule is not None:
+                rule_payload = {
+                    "id": str(audit_rule.id),
+                    "symbol": audit_rule.symbol,
+                    "base_asset": audit_rule.base_asset,
+                    "quote_currency": audit_rule.quote_currency,
+                    "version": audit_rule.version,
+                    "provider": audit_rule.provider,
+                    "source_reference": audit_rule.source_reference,
+                    "captured_at": audit_rule.captured_at.isoformat(),
+                    "tick_size": str(audit_rule.tick_size),
+                    "min_price": str(audit_rule.min_price) if audit_rule.min_price is not None else None,
+                    "max_price": str(audit_rule.max_price) if audit_rule.max_price is not None else None,
+                    "step_size": str(audit_rule.step_size),
+                    "min_quantity": str(audit_rule.min_quantity),
+                    "max_quantity": str(audit_rule.max_quantity),
+                    "min_notional": str(audit_rule.min_notional),
+                    "percent_price_multiplier_up": (
+                        str(audit_rule.percent_price_multiplier_up)
+                        if audit_rule.percent_price_multiplier_up is not None else None
+                    ),
+                    "percent_price_multiplier_down": (
+                        str(audit_rule.percent_price_multiplier_down)
+                        if audit_rule.percent_price_multiplier_down is not None else None
+                    ),
+                    "percent_price_avg_price_mins": audit_rule.percent_price_avg_price_mins,
+                    "validation_status": audit_rule.validation_status,
+                    "status": audit_rule.status,
+                    "approved_at": audit_rule.approved_at.isoformat() if audit_rule.approved_at else None,
+                    "approved_by": audit_rule.approved_by,
+                    "approval_reason": audit_rule.approval_reason,
+                }
             payload = {
                 "evaluation_id": evaluation_id,
                 "order_id": order.id,
@@ -315,12 +373,17 @@ class PaperOrderEvaluationService:
                 "side": order.side,
                 "trade_action": order.trade_action,
                 "order_type": order.order_type,
+                "quantity": str(order.quantity),
+                "stop_price": str(order.stop_price),
                 "decision": decision,
+                "market_rule": rule_payload,
                 "reason": reason,
                 "quote_provider": quote.provider if quote else None,
                 "quote_source_event_at": quote.source_event_at.isoformat() if quote else None,
+                "quote_received_at": quote.received_at.isoformat() if quote else None,
                 "bid_price": str(quote.bid_price) if quote else None,
                 "ask_price": str(quote.ask_price) if quote else None,
+                "last_price": str(quote.last_price) if quote else None,
                 "reference_price": str(market_reference_price) if market_reference_price is not None else None,
                 "limit_price": str(order.limit_price) if order.limit_price is not None else None,
                 "percent_price": {
@@ -339,6 +402,11 @@ class PaperOrderEvaluationService:
                     "rule_changed_during_evaluation": rule_changed,
                 },
                 "feed_last_message_at": last_message.isoformat() if last_message else None,
+                "feed_state": {
+                    "enabled": feed_enabled,
+                    "active": feed_active,
+                    "connected": connected,
+                },
                 "market_symbol_health": "FRESH" if quote is not None else "UNAVAILABLE",
                 "risk_policy": "NOT_APPROVED",
                 "execution_authorized": False,
