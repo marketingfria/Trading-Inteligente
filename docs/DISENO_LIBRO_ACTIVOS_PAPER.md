@@ -550,3 +550,16 @@ El lector debe producir un informe por cartera y por fill, sin insertar, actuali
 
 - La actualización de las secciones 18 y del orden de trabajo se validó en CI del commit `9bf93ac97944f1ba3be2ee25df4880a6d512b2dd`: ejecución [48605106811](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48605106811), **SUCCESS**. Pasaron migraciones SQLite/PostgreSQL, Docker runtime smoke, suite PostgreSQL y backup bundle.
 - Esta ejecución valida el estado del repositorio y sus pruebas existentes; no equivale a pruebas del nuevo conciliador, que aún no está implementado.
+
+
+## 19. Primera implementación del lector read-only — 2026-12-10
+
+- Se añadieron backend/app/schemas/paper_reconciliation.py y backend/app/services/paper_reconciliation_service.py.
+- El servicio es independiente de PortfolioService.reconcile(); no modifica el reconciliador tradicional ni el writer de cartera/reservas.
+- El informe es inmutable e incluye estado CONSISTENT/INCONSISTENT, cartera, instante de captura, versión de contrato, conteos y hallazgos con códigos/referencias.
+- La lectura usa una única conexión/transacción: PostgreSQL con aislamiento REPEATABLE READ y SQLite con BEGIN explícito. No utiliza SELECT FOR UPDATE ni contiene operaciones INSERT/UPDATE/DELETE.
+- Primera cobertura: asiento inicial y saldo negativo; identidad de fill legacy/incompleta/no soportada; relación fill↔orden↔evento; liquidación exacta nominal+fee USDT; movimiento de activo base exacto; huérfanos y cardinalidad; reconstrucción secuencial de reservas; referencia de consumo/liberación; lifecycle y proyección de reserva.
+- Pruebas añadidas a backend/tests/test_portfolio_api.py: libro económico vacío, ausencia de escrituras/locks, reserva activa consistente y proyección de reserva divergente.
+- Límite deliberado: todavía no se ha probado un fill completo con posting, movimiento base y consumo real de reserva; tampoco concurrencia bajo carga. No exponer endpoint ni usar el informe para autorizar ejecución hasta ampliar esas pruebas.
+- Los commits de implementación y pruebas están en la rama del PR #3. CI de este nuevo código está pendiente de confirmación; no declarar esta fase superada hasta revisar los resultados del SHA exacto.
+- No se ha implementado equity/PnL, fill applier, matching, SELL/SHORT ni ejecución PAPER autónoma.
