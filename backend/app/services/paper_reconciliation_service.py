@@ -191,6 +191,10 @@ class PaperReconciliationService:
                     if [row.movement_sequence for row in rows] != list(range(1, len(rows) + 1)):
                         self._issue(issues, "RESERVATION_SEQUENCE_GAP", reservation.id,
                                     "La secuencia de movimientos de reserva no es continua.")
+                    reserved_rows = [row for row in rows if row.movement_type == "RESERVED"]
+                    if len(reserved_rows) != 1:
+                        self._issue(issues, "RESERVATION_ORIGIN_CARDINALITY", reservation.id,
+                                    "La reserva debe tener exactamente un movimiento RESERVED inicial.")
                     first = rows[0]
                     if (first.movement_type != "RESERVED" or first.amount != reservation.amount
                             or first.currency != reservation.currency or first.order_id != reservation.order_id):
@@ -233,6 +237,19 @@ class PaperReconciliationService:
                                                 "La liberación no referencia un evento de la misma orden.")
                     state = session.scalar(select(PaperCashReservationStateModel).where(
                         PaperCashReservationStateModel.reservation_id == reservation.id))
+                    lifecycle = session.scalar(select(PaperOrderLifecycleModel).where(
+                        PaperOrderLifecycleModel.order_id == reservation.order_id))
+                    if lifecycle is None or lifecycle.status not in {
+                        "AWAITING_PRICE", "OPEN", "PARTIALLY_FILLED", "FILLED",
+                        "CANCELLED", "EXPIRED", "REJECTED",
+                    }:
+                        self._issue(issues, "RESERVATION_LIFECYCLE_MISSING", reservation.id,
+                                    "La reserva no tiene una proyección de ciclo de vida reconocida.")
+                    elif remaining > 0 and lifecycle.status not in {
+                        "AWAITING_PRICE", "OPEN", "PARTIALLY_FILLED",
+                    }:
+                        self._issue(issues, "ACTIVE_RESERVATION_TERMINAL_ORDER", reservation.id,
+                                    "Una orden terminal conserva efectivo reservado.")
                     expected_status = "ACTIVE" if remaining > 0 else "RESOLVED"
                     if state is None or state.remaining_amount != remaining or state.status != expected_status:
                         self._issue(issues, "RESERVATION_PROJECTION_MISMATCH", reservation.id,
