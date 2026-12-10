@@ -232,11 +232,14 @@ La opción preferida es mantener el vínculo directo con columnas nullable, porq
 
 Por tanto, para la futura migración se prefiere:
 
-1. Añadir a ledger_entries order_id y fill_id, ambos nullable para conservar depósitos/retiros y filas históricas. CHECK: ambos NULL o ambos no NULL. Añadir FK (fill_id, order_id) hacia paper_fills(id, order_id), FK (order_id, portfolio_id) hacia paper_orders(id, portfolio_id), y UNIQUE(fill_id) para los postings de fill. Antes deben añadirse las claves únicas compuestas de destino (id, portfolio_id) a paper_orders y (id, portfolio_id) a ledger_entries, si el motor no las reconoce como claves referenciables.
+1. Añadir a ledger_entries order_id y fill_id, ambos nullable para conservar depósitos/retiros y filas históricas. CHECK: ambos NULL o ambos no NULL. Añadir FK (fill_id, order_id) hacia paper_fills(id, order_id), FK (order_id, portfolio_id) hacia paper_orders(id, portfolio_id), y UNIQUE(fill_id) para los postings de fill.
 2. En paper_asset_movements incluir portfolio_id, order_id y fill_id, con FK compuestas equivalentes hacia paper_orders y paper_fills; UNIQUE(fill_id) asegura un solo movimiento base por fill. El signo debe coincidir con movement_type.
-3. Mantener el movimiento de activo y el posting ledger ligados al mismo fill. Las claves compuestas y la validación del servicio deben garantizar que orden, cartera, fill y movimiento coinciden.
+3. Crear en paper_orders una clave única compuesta (id, portfolio_id), necesaria para que SQLite y PostgreSQL acepten la FK compuesta desde ambos libros. paper_fills ya tiene la clave única compuesta (id, order_id), creada en 0022. No añadir una clave (id, portfolio_id) a ledger_entries: ningún diseño propuesto la referencia como tabla padre.
+4. Mantener el movimiento de activo y el posting ledger ligados al mismo fill. Las claves compuestas y la validación del servicio deben garantizar que orden, cartera, fill y movimiento coinciden.
 
 Con este enfoque, una tabla paper_fill_settlements no es necesaria inicialmente. Solo se reconsiderará si la auditoría de migraciones SQLite/PostgreSQL demuestra que las FKs directas no son compatibles o que se necesita representar estados de liquidación adicionales. No se debe añadir simultáneamente el vínculo directo y una tabla puente redundante.
+
+Las restricciones UNIQUE sobre fill_id admiten múltiples NULL en SQLite y PostgreSQL, por lo que depósitos, retiros y filas históricas pueden conservarse sin una referencia artificial.
 
 ### 13.2 Reserva: estructura ya existente, servicio pendiente
 
@@ -249,3 +252,58 @@ La inspección del servicio actual confirma que no implementa todavía la liquid
 La rama contiene migraciones hasta 0027_paper_order_evaluations_append_only.py. La migración 0021 crea eventos y fills inmutables; 0022 crea movimientos de reserva; 0023 crea proyecciones lifecycle; 0024 congela identidad base/quote en reglas de mercado; 0025 añade trade_action a órdenes; 0026 añade límites de precio; 0027 protege evaluaciones de órdenes.
 
 Esta inspección es un diseño de compatibilidad, no una prueba de que una migración nueva ya sea segura. Antes de escribirla se deben revisar los cuerpos completos de 0022–0027 y los triggers/índices reales de ledger y órdenes, ejecutar upgrade/downgrade en SQLite y PostgreSQL y probar bases con datos legacy. No se ha modificado código ni esquema.
+
+
+## 14. Auditoría detallada de migraciones y servicios (10-12-2026)
+
+Esta sección registra comprobaciones adicionales de los cuerpos completos de las migraciones 0021–0027, los modelos y los servicios que mantienen el efectivo y las reservas. No implementa cambios de esquema ni habilita liquidación.
+
+### 14.1 Compatibilidad real de claves foráneas
+
+- 0021 crea paper_fills con UNIQUE(order_id, fill_sequence), clave primaria id y FK compuesta (execution_event_id, order_id) hacia paper_execution_events.
+- 0022 añade UNIQUE(id, order_id) a paper_fills y paper_cash_reservations. Esa clave de paper_fills ya sirve como destino de la futura FK (fill_id, order_id).
+- paper_orders tiene id como clave primaria y portfolio_id como FK simple, pero no tiene UNIQUE(id, portfolio_id). La migración futura debe crear esa clave compuesta antes de crear FKs (order_id, portfolio_id).
+- ledger_entries tiene id como PK, portfolio_id como FK simple y UNIQUE(idempotency_key). No tiene fill_id ni order_id. No necesita una clave compuesta propia para el diseño directo propuesto.
+- La relación de cada posting/movimiento con la cartera se debe probar mediante FK (order_id, portfolio_id) hacia paper_orders; su relación con la ejecución mediante FK (fill_id, order_id) hacia paper_fills. Ambas juntas impiden atribuir a otra cartera un fill que pertenece a una orden diferente.
+
+### 14.2 Contrato del posting de efectivo y servicios existentes
+
+El ledger actual admite INITIAL_DEPOSIT, DEPOSIT y WITHDRAWAL. PortfolioService._validate_ledger_invariants valida explícitamente esos tres tipos y rechaza cualquier otro. Por tanto, añadir un asiento PAPER de compra requiere una ampliación deliberada del contrato del servicio, no basta con insertar una fila:
+
+- Definir un tipo separado, por ejemplo PAPER_BUY_FILL, exclusivo del servicio interno de liquidación.
+- Para ese tipo, exigir amount negativo, currency USDT, fill_id y order_id no nulos, y que el fill pertenezca a la misma orden/cartera.
+- Para INITIAL_DEPOSIT, DEPOSIT y WITHDRAWAL, exigir fill_id y order_id NULL. Sus signos y validaciones actuales deben mantenerse.
+- No usar PortfolioService.deposit() ni withdraw() para contabilizar fills. El aplicador futuro debe escribir el asiento mediante su propia unidad transaccional y clave idempotente derivada del fill.
+- El saldo de efectivo continuará siendo la suma de todos los asientos del ledger; el posting de compra reduce ese saldo exactamente una vez por fill.
+
+La futura migración debe incluir CHECK para la pareja de referencias y para el tipo/signo/moneda del posting PAPER. La unicidad UNIQUE(fill_id) evita más de un asiento de compra por fill. La lógica Python deberá validar además que el amount coincide exactamente con quote_quantity + fee_amount y que no hay redondeo silencioso.
+
+### 14.3 Invariante pendiente en el servicio de reservas
+
+PortfolioService._active_reserved_cash deriva el remanente de los movimientos append-only y lo compara con paper_cash_reservation_state. Actualmente también exige que la orden y su lifecycle permanezcan en AWAITING_PRICE. Esa condición no admite un ciclo de fills parciales: después del primer fill la proyección correcta sería PARTIALLY_FILLED, aunque la reserva continúe activa por su remanente.
+
+Antes de implementar CONSUMED parcial, el servicio deberá aceptar únicamente los estados de lifecycle compatibles con una reserva aún abierta (OPEN o PARTIALLY_FILLED, según la transición definida), mantener la reserva ACTIVE mientras remaining_amount sea mayor que cero y verificar:
+remaining_amount = RESERVED - SUM(CONSUMED) - SUM(RELEASED).
+Al agotarse o liberarse el remanente, la reserva pasa a RESOLVED. La columna legacy paper_orders.status solo admite AWAITING_PRICE/CANCELLED; no debe confundirse con la proyección de lifecycle ni convertirse en autoridad de ejecución. La transición de lifecycle y la proyección de reserva deberán actualizarse en la misma transacción del fill/cancelación.
+
+PaperCashReservationService.reserve() seguirá siendo una operación previa a la ejecución: exige una orden pendiente y no se debe reutilizar como aplicador de fills.
+
+### 14.4 Precaución de rollback detectada
+
+La migración 0022 crea movimientos append-only y backfillea RESERVED/LEGACY_CLOSED, pero su downgrade actual elimina la tabla y sus índices sin comprobar si ya existen movimientos runtime. Como el servicio ya puede crear movimientos de reserva y liberación, ese downgrade puede destruir historial que ahora sirve como fuente de verdad del remanente.
+
+No se ejecutó downgrade ni se alteró 0022 en esta revisión. Antes de permitir rollback de esa migración se debe añadir una salvaguarda que distinga filas generadas exclusivamente por el backfill 0022 de movimientos runtime, o exigir exportación/reconciliación explícita. La nueva migración del libro de activos debe abortar su downgrade si encuentra cualquier fill con identidad congelada, posting PAPER o movimiento de activo; nunca debe borrar liquidaciones para volver a una versión anterior.
+
+### 14.5 Pruebas que se deben añadir antes de habilitar el servicio
+
+- Migrar desde 0027 en SQLite y PostgreSQL con carteras, órdenes, reservas, movimientos de reserva y fills legacy presentes.
+- Confirmar que todas las filas legacy conservan NULL en los nuevos campos y no generan saldo de inventario ni postings.
+- Verificar las dos FKs compuestas y probar deliberadamente referencias cruzadas entre carteras/órdenes/fills.
+- Rechazar PAPER_BUY_FILL sin fill/order, con importe positivo, moneda distinta de USDT o importe distinto de quote_quantity + fee.
+- Rechazar depósitos/retiros con fill_id/order_id.
+- Simular fallo entre cada escritura de la transacción y verificar rollback completo.
+- Reintentar el mismo fill y comprobar exactamente un posting de efectivo, un movimiento base y un CONSUMED de reserva.
+- Probar fill parcial, segundo fill, cancelación y liberación exacta del remanente; conciliar ledger, movimientos, estado de reserva y lifecycle.
+- Ejecutar rollback con y sin nuevas liquidaciones: sin datos runtime debe ser explícito y reversible; con cualquier dato económico debe abortar sin borrar registros.
+
+**Resultado de esta auditoría:** el diseño de vínculos directos es viable en principio, pero exige la clave compuesta de paper_orders, la ampliación explícita del validador del ledger y una actualización del cálculo de reservas para lifecycle parcial. Se detectó además el riesgo de pérdida de historial en el downgrade de 0022. No se creó migración, no se cambió el motor y no se habilitó ejecución.
