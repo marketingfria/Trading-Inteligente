@@ -49,6 +49,7 @@ def run_probe(private_data_dir: str) -> str:
         "ed25519": "NOT_TESTED",
         "sqlalchemy_sqlite": "NOT_TESTED",
         "paper_database": "NOT_TESTED",
+        "paper_database_process_persistence": "NOT_TESTED",
         "trusted_keys": "NOT_TESTED",
         "replay_protection": "NOT_TESTED",
         "domain_contracts": "NOT_TESTED",
@@ -130,6 +131,7 @@ def run_probe(private_data_dir: str) -> str:
         # Android app-private directory, including WAL and close/reopen.
         paper_db_path = root / "paper-store.sqlite3"
         paper_connection = connect_local_database(paper_db_path)
+        previous_paper_process_id = None
         try:
             if str(paper_connection.execute("PRAGMA journal_mode").fetchone()[0]).lower() != "wal":
                 raise RuntimeError("La base PAPER no activó WAL en Android.")
@@ -137,6 +139,12 @@ def run_probe(private_data_dir: str) -> str:
                 raise RuntimeError("La base PAPER no activó claves foráneas.")
             if paper_connection.execute("PRAGMA user_version").fetchone()[0] != 1:
                 raise RuntimeError("La versión inicial de la base PAPER no es 1.")
+            previous_marker = paper_connection.execute(
+                "SELECT value FROM paper_store_metadata WHERE key = ?",
+                ("android_smoke_marker",),
+            ).fetchone()
+            if previous_marker is not None:
+                previous_paper_process_id = previous_marker["value"]
             paper_connection.execute(
                 "INSERT INTO paper_store_metadata (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -160,6 +168,10 @@ def run_probe(private_data_dir: str) -> str:
         finally:
             reopened_paper.close()
         result["paper_database"] = "PASS"
+        result["paper_database_process_persistence"] = (
+            "PASS" if previous_paper_process_id and previous_paper_process_id != _PROCESS_ID
+            else "PENDING_RESTART"
+        )
 
         private_key = Ed25519PrivateKey.generate()
         public_key = private_key.public_key()
