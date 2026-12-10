@@ -287,7 +287,7 @@ class SQLitePaperStore:
                 raise LocalStoreInvariantError("No existe una cartera PAPER inicializada.")
             self._audit_portfolio_ledger(connection, portfolio["portfolio_id"])
             rows = connection.execute(
-                "SELECT * FROM paper_ledger_entries ORDER BY created_at, rowid"
+                "SELECT * FROM paper_ledger_entries ORDER BY rowid"
             ).fetchall()
             return tuple(self._entry_from_row(row) for row in rows)
 
@@ -305,15 +305,20 @@ class SQLitePaperStore:
 
         rows = connection.execute(
             """
-            SELECT entry_type, amount, currency
+            SELECT rowid, entry_type, amount, currency
             FROM paper_ledger_entries
             WHERE portfolio_id=?
-            ORDER BY created_at, rowid
+            ORDER BY rowid
             """,
             (portfolio_id,),
         ).fetchall()
         if not rows:
             raise LocalStoreInvariantError("La cartera PAPER no tiene depósito inicial.")
+
+        if rows[0]["entry_type"] != "INITIAL_DEPOSIT":
+            raise LocalStoreInvariantError(
+                "El depósito inicial debe ser el primer movimiento del ledger."
+            )
 
         initial_deposits = 0
         balance = Decimal("0")
