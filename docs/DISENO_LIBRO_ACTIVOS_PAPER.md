@@ -825,3 +825,33 @@ Esta reproducción es una prueba aislada de viabilidad del patrón, no sustituye
 La sección 22.2 anterior queda sustituida por esta decisión para los estados futuros. La cancelación actual no se modifica en este paso. No se habilitan fills, liquidaciones, riesgo aprobado ni ejecución PAPER.
 
 **Resultado:** se evita una reconstrucción de una tabla central con múltiples FKs entrantes RESTRICT. El siguiente paso es inventariar y clasificar cada lector/writer de paper_orders.status y planificar su migración hacia paper_order_lifecycle antes de añadir transiciones nuevas.
+
+
+### 22.7 Inventario inicial de dependencias de paper_orders.status
+
+Se inspeccionaron los servicios, esquema API, modelo ORM y pruebas en el head actual. Antes de habilitar cualquier estado nuevo, estos puntos deben dejar de depender del campo legacy:
+
+| Archivo / componente | Dependencia actual | Migración requerida |
+|---|---|---|
+| PaperOrderService.create | Idempotencia decide ALREADY_CREATED leyendo order.status | Consultar lifecycle y verificar que existe y corresponde a la orden |
+| PaperOrderService.cancel | Exige order.status y lifecycle.status AWAITING_PRICE; cambia ambos | Validar exclusivamente lifecycle + versión; mantener el campo legacy sin asignarle estados no admitidos |
+| PaperOrderService._response | Respuesta se construye desde order.status | Construir status desde lifecycle y ampliar el contrato API de forma explícita |
+| PaperCashReservationService.reserve | Snapshot preflight y revalidación leen order.status; después comprueban lifecycle | Consultar lifecycle de forma consistente en preflight y transacción; no reservar órdenes terminales |
+| PortfolioService._active_reserved_cash | Filtra order.status y lifecycle.status por AWAITING_PRICE | Derivar estados activos desde lifecycle y admitir OPEN/PARTIALLY_FILLED solo cuando el contrato de movimientos parciales esté implementado |
+| PortfolioService.reconciliation | Verifica elegibilidad y consistencia de órdenes con estado legacy | Conciliar contra lifecycle como autoridad y reportar lifecycle ausente/divergente |
+| PaperOrderEvaluationService.evaluate | Snapshot incluye order.status y CANCELLED se decide desde ese campo | Usar lifecycle para determinar terminalidad; conservar fail-closed ante lifecycle ausente |
+| schemas/orders.py | PaperOrderResponse.status solo permite AWAITING_PRICE/CANCELLED | Ampliar el enum de respuesta cuando el servicio exponga lifecycle completo; no ampliar el CHECK de base de datos legacy |
+| PaperReconciliationService | Ya lee lifecycle para validar reservas y fills; usa paper_orders para identidad/portfolio | Mantener el join de identidad, sin inferir estado desde el campo legacy |
+
+Las pruebas actuales también construyen y verifican ambos campos, lo cual es correcto para el comportamiento hoy implementado. Se actualizarán junto con cada writer/reader, no mediante una sustitución masiva que oculte diferencias.
+
+**Orden recomendado de migración de código:**
+
+1. Añadir una lectura común y estricta del lifecycle (incluida comprobación de existencia, versión positiva y estado reconocido); no autocrear ni reparar proyecciones.
+2. Cambiar primero lecturas idempotentes, evaluación y respuestas para consultar lifecycle.
+3. Cambiar reserva y cartera únicamente después de cerrar el contrato de transiciones y movimientos parciales; hasta entonces se conserva el rechazo de OPEN/PARTIALLY_FILLED.
+4. Cambiar cancelación con control de versión, locks, idempotencia y liberación atómica; mantener el flujo actual intacto hasta que todas las lecturas relevantes estén migradas.
+5. Añadir pruebas de divergencia legacy/lifecycle, lifecycle ausente, transición concurrente, respuesta API y regresión de cancelación.
+6. Solo entonces implementar writers para OPEN/PARTIALLY_FILLED/FILLED/EXPIRED/REJECTED según las barreras de riesgo y contabilidad ya documentadas.
+
+No se realizó cambio de código en esta auditoría. El campo status y la respuesta API siguen limitados a los dos estados actuales; no se habilitan estados nuevos.
