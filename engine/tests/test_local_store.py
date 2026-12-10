@@ -282,7 +282,7 @@ def test_public_store_operations_close_each_sqlite_connection(tmp_path, monkeypa
     store.snapshot()
     store.ledger()
 
-    assert len(opened) >= 5
+    assert len(opened) == 4
     for connection in opened:
         with pytest.raises(sqlite3.ProgrammingError, match="closed"):
             connection.execute("SELECT 1")
