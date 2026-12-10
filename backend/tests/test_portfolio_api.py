@@ -708,7 +708,7 @@ def test_paper_reconciliation_reader_detects_reservation_projection_mismatch():
 
 
 
-def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_amount=Decimal("0.01")):
+def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_amount=Decimal("0.01"), include_consumed_movement=True):
     now = datetime.now(timezone.utc)
     ids = {key: str(uuid4()) for key in (
         "order", "rule", "event", "fill", "reservation",
@@ -809,14 +809,14 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
                 idempotency_key=f"test-reserved-{ids['reserved_movement']}",
                 reason="Test-only initial reservation.", created_at=now,
             ),
-            PaperCashReservationMovementModel(
+            *([PaperCashReservationMovementModel(
                 id=ids["consumed_movement"], reservation_id=ids["reservation"],
                 order_id=ids["order"], movement_sequence=2,
                 movement_type="CONSUMED", amount=Decimal("101"), currency="USDT",
                 fill_id=ids["fill"], execution_event_id=ids["event"],
                 idempotency_key=f"test-consumed-{ids['consumed_movement']}",
                 reason="Test-only fill settlement.", created_at=now,
-            ),
+            )] if include_consumed_movement else []),
             PaperCashReservationStateModel(
                 id=ids["state"], reservation_id=ids["reservation"],
                 status="RESOLVED", remaining_amount=Decimal("0"),
@@ -842,6 +842,19 @@ def test_paper_reconciliation_reader_accepts_fully_linked_buy_fill():
 
 
 
+
+
+
+
+
+def test_paper_reconciliation_reader_detects_missing_buy_fill_reservation_consumption():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_fully_reconciled_buy_fill(include_consumed_movement=False)
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+
+    assert report.status == "INCONSISTENT"
+    assert "FILL_RESERVATION_CARDINALITY" in {issue.code for issue in report.issues}
 
 
 def test_paper_reconciliation_reader_detects_missing_buy_fill_ledger_posting():
