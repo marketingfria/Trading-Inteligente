@@ -293,6 +293,11 @@ def test_postgresql_execution_records_are_append_only_and_fill_event_order_is_co
             payload={},
             created_at=now,
         ))
+        # Persist the approved market rule and matching execution event before
+        # inserting the fill: the PostgreSQL identity trigger validates both
+        # dependencies with immediate SELECTs, and these mappings have no
+        # relationship-driven flush ordering.
+        session.flush()
         session.add(PaperFillModel(
             id=fill_id,
             order_id=fill_order_id,
