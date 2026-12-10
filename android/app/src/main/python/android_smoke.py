@@ -147,11 +147,16 @@ def run_probe(private_data_dir: str) -> str:
             ).fetchone()
             if previous_marker is not None:
                 previous_paper_process_id = previous_marker["value"]
-            paper_connection.execute(
-                "INSERT INTO paper_store_metadata (key, value) VALUES (?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                ("android_smoke_marker", _PROCESS_ID),
-            )
+            if previous_marker is None:
+                paper_connection.execute(
+                    "INSERT INTO paper_store_metadata (key, value) VALUES (?, ?)",
+                    ("android_smoke_marker", _PROCESS_ID),
+                )
+            else:
+                paper_connection.execute(
+                    "UPDATE paper_store_metadata SET value = ? WHERE key = ?",
+                    (_PROCESS_ID, "android_smoke_marker"),
+                )
         finally:
             paper_connection.close()
 
