@@ -16,7 +16,7 @@ def test_connect_creates_versioned_private_store_and_enables_safe_pragmas(tmp_pa
 
     connection = connect_local_database(path)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
         assert connection.execute(
@@ -36,7 +36,7 @@ def test_reopening_database_does_not_repeat_migrations(tmp_path):
 
     second = connect_local_database(path)
     try:
-        assert second.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert second.execute("PRAGMA user_version").fetchone()[0] == 2
         assert second.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
         ).fetchone()[0] == 1
@@ -95,7 +95,7 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     try:
         with pytest.raises(LocalDatabaseError, match="No se pudo migrar"):
             migrate_database(connection, migrations=migration_set)
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
         ).fetchone()[0] == 1
@@ -122,7 +122,7 @@ def test_migration_set_must_be_contiguous(tmp_path):
 def test_memory_database_is_supported_for_unit_tests():
     connection = connect_local_database(":memory:")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     finally:
         connection.close()
