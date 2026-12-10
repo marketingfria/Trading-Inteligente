@@ -737,3 +737,45 @@ Antes de escribir servicios parciales:
 - Política de redondeo de cantidad/quote/fee en el borde de precisión; se conserva exactitud Decimal y se rechazan valores fuera de escala, sin redondeo implícito.
 
 **Decisión:** este contrato es la base propuesta para la siguiente fase de implementación, pero no aprueba parámetros de riesgo ni ejecución. El orden de trabajo permanece: cerrar política de riesgo versionada y contabilidad/equity; implementar primero migraciones pasivas; ampliar y probar conciliación; revisar/aprobar política; solo después implementar fill applier y writers parciales bajo barreras fail-closed. PAPER seguirá sin ejecución autónoma hasta que esas fases tengan aprobación y pruebas independientes.
+
+
+## 22. Auditoría del contrato de estados y migración pasiva — 2026-12-10
+
+**Estado: auditoría documental; no se modificó código ni esquema.** Se comprobó el esquema real en 0005_paper_order_intents, 0023_paper_lifecycle_projections, 0025_paper_order_trade_action, 0028_paper_asset_ledger_foundation, PaperOrderModel y PaperOrderService.
+
+### 22.1 Hechos confirmados
+
+1. paper_orders.status fue creado en 0005 con CHECK limitado a AWAITING_PRICE y CANCELLED. El modelo ORM conserva exactamente ese CHECK.
+2. 0023 creó paper_order_lifecycle.status con los siete estados del contrato (AWAITING_PRICE, OPEN, PARTIALLY_FILLED, FILLED, CANCELLED, EXPIRED, REJECTED), y realizó backfill desde el estado legacy. No añadió una restricción de igualdad entre ambas tablas.
+3. La creación de órdenes inserta ambas filas como AWAITING_PRICE. La cancelación actual exige ambas proyecciones en AWAITING_PRICE y, en una sola transacción, las cambia a CANCELLED. La respuesta API se construye desde paper_orders.status.
+4. No existe todavía un writer que transicione a OPEN, PARTIALLY_FILLED, FILLED, EXPIRED o REJECTED.
+5. La migración 0025 protege la inmutabilidad de trade_action; no restringe la columna status. Los triggers de identidad de fill en 0028 verifican la identidad BUY/LONG/LIMIT y la evidencia del evento, pero no hacen que el estado de orden y lifecycle sea automáticamente coherente.
+6. La migración 0023 no crea un mecanismo de sincronización entre las dos columnas de estado. Por tanto, ampliar solamente el CHECK permitiría que una escritura futura cambiara una proyección y olvidara la otra.
+
+### 22.2 Decisión de diseño
+
+- paper_order_lifecycle será la **fuente de verdad del estado de negocio** porque contiene la máquina de estados completa y la versión monotónica.
+- paper_orders.status se conservará como **proyección de compatibilidad** para modelos y respuestas legacy durante esta transición. No será una segunda autoridad.
+- Todo futuro writer deberá bloquear y leer lifecycle, validar estado + versión esperados y actualizar lifecycle y el campo legacy al mismo estado dentro de la misma transacción. Si al comenzar la operación ambas proyecciones no coinciden, se aborta fail-closed; nunca se autocorrige una divergencia durante una operación económica.
+- Los lectores que decidan si una orden está activa/terminal deberán migrar progresivamente a lifecycle. La respuesta legacy podrá seguir exponiendo el estado espejo mientras se mantenga la invariante.
+- No se añadirá un trigger cross-table en esta migración pasiva. La igualdad entre tablas no se puede expresar con un CHECK ordinario; se impondrá en el writer único y se verificará con conciliación/lectores estrictos. Si posteriormente se demuestra necesario un guard de base de datos, deberá diseñarse y probarse por separado para SQLite y PostgreSQL.
+
+### 22.3 Contrato de la futura migración pasiva
+
+1. Ampliar el CHECK de paper_orders.status para admitir exactamente los siete estados ya permitidos por lifecycle. No cambiar estados existentes ni inferir transiciones históricas.
+2. Actualizar el CHECK correspondiente en PaperOrderModel para que metadata ORM y esquema migrado no diverjan.
+3. Mantener el backfill histórico de 0023: órdenes antiguas continúan con estado idéntico en ambas tablas.
+4. Preservar todas las claves, índices, FKs, triggers de trade_action, referencias compuestas usadas por fills y restricciones append-only de eventos/movimientos.
+5. Downgrade: comprobar antes de cualquier DDL si existe una orden con estado distinto de AWAITING_PRICE/CANCELLED. Si existe, abortar sin destruir ni traducir silenciosamente el estado. Solo entonces restaurar el CHECK antiguo.
+6. SQLite requiere una estrategia de reconstrucción de tabla compatible con las FKs y triggers existentes; PostgreSQL puede reemplazar el CHECK directamente. No se debe asumir que la operación Alembic es equivalente en ambos motores: validar upgrade/downgrade en bases reales de prueba, con foreign_keys habilitado y los triggers recreados/verificados.
+7. La migración será estrictamente pasiva: no insertará fills, eventos, movimientos de reserva, ledger ni inventario; no habilitará writers ni ejecución.
+
+### 22.4 Secuencia y barreras
+
+- Primero, implementar y probar únicamente la migración pasiva y el cambio del CHECK ORM.
+- Verificar migración desde la base más antigua soportada y desde el head actual, SQLite y PostgreSQL; comprobar datos, FKs, índices, triggers, integridad y downgrade bloqueado con estados nuevos.
+- Después, en un cambio independiente, construir un único servicio de transición de lifecycle que actualice atómicamente la proyección legacy y la fuente de verdad, con concurrencia, idempotencia, rollback y reconciliación.
+- Solo tras cerrar ese servicio se podrá adaptar la lectura de reservas para OPEN/PARTIALLY_FILLED. No se cambia ahora PortfolioService._active_reserved_cash(), cancelación, expiración ni consumo parcial.
+- Fill applier y cualquier escritura económica siguen bloqueados hasta completar política de riesgo versionada/aprobada y contratos de liquidación/activo.
+
+**Resultado de la auditoría:** la propuesta de ampliar el CHECK es necesaria, pero insuficiente por sí sola. La decisión de fuente de verdad y sincronización queda ahora explícita. No se encontró razón para modificar el código actual: sus estados admitidos y su cancelación íntegra siguen siendo coherentes para la funcionalidad implementada.
