@@ -1,6 +1,6 @@
 # Implementación inicial de la fundación SQLite Android
 
-**Estado:** código inicial creado; validación CI pendiente para el commit más reciente.  
+**Estado:** código inicial creado; CI Android y Python superado en el commit `4e133a5b1bd81f1408be244e6fdd8de4a3736771` y CI de documentación superado en `22ab7c6ec62846b9b6eb4c98b6165308a518f9e4`. Validación en dispositivo Android real pendiente.  
 **Rama:** `feature/platform-neutral-domain-contracts`  
 **Alcance:** infraestructura local SQLite, sin operaciones económicas ni trading.
 
