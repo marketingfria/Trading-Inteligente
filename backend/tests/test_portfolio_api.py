@@ -19,7 +19,8 @@ from app.db.models import (
     PaperOrderModel, PaperTradingRuleModel, PortfolioModel,
 )
 from trading_engine.domain_contracts import LedgerMovement
-from app.services.paper_reconciliation_service import PaperReconciliationService\nfrom app.services.portfolio_service import (
+from app.services.paper_reconciliation_service import PaperReconciliationService
+from app.services.portfolio_service import (
     InsufficientBalanceError,
     PortfolioLedgerInvariantError,
     PortfolioService,
