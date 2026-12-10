@@ -318,7 +318,16 @@ class PaperOrderEvaluationService:
                 order.order_type, str(order.quantity), str(order.stop_price),
                 str(order.limit_price),
             ))
-            raw_key = f"{order_key}|{quote_key}|{rule_key}|{percent_key}|{decision}"
+            feed_key = "|".join((
+                str(bool(feed_enabled)),
+                str(bool(feed_active)),
+                str(bool(connected)),
+                last_message.isoformat() if last_message is not None else "NO_FEED_MESSAGE",
+            ))
+            raw_key = (
+                f"{order_key}|{quote_key}|{rule_key}|{percent_key}|"
+                f"{feed_key}|{decision}"
+            )
             idempotency_key = "eval-" + sha256(raw_key.encode("utf-8")).hexdigest()
             prior = session.scalar(
                 select(PaperOrderEvaluationModel).where(
