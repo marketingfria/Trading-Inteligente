@@ -90,6 +90,20 @@ class PaperReconciliationService:
                     .order_by(PaperCashReservationMovementModel.reservation_id,
                               PaperCashReservationMovementModel.movement_sequence)
                 ).all()
+                initial_entries = [entry for entry in entries if entry.entry_type == "INITIAL_DEPOSIT"]
+                if len(initial_entries) != 1:
+                    self._issue(issues, "INITIAL_DEPOSIT_COUNT", portfolio.id,
+                                "Debe existir exactamente un asiento de capital inicial.")
+                elif initial_entries[0].amount != portfolio.initial_balance:
+                    self._issue(issues, "INITIAL_BALANCE_MISMATCH", initial_entries[0].id,
+                                "El asiento inicial no coincide con el capital configurado.")
+                ledger_running_balance = Decimal("0")
+                for entry in entries:
+                    ledger_running_balance += entry.amount
+                if ledger_running_balance < 0:
+                    self._issue(issues, "NEGATIVE_LEDGER_BALANCE", portfolio.id,
+                                "El saldo agregado del libro de efectivo es negativo.")
+
                 ledger_by_fill: dict[str, list[LedgerEntryModel]] = {}
                 for entry in entries:
                     if entry.fill_id is not None:
