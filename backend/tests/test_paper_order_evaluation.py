@@ -255,6 +255,30 @@ def test_same_order_and_quote_event_is_idempotent(evaluation_context):
         ) == 1
 
 
+def test_changed_feed_freshness_snapshot_creates_distinct_evaluation(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    add_quote(market, now)
+
+    first = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
+    )
+    second_feed_message = now + timedelta(seconds=1)
+    second = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at_by_symbol={"BTCUSDT": second_feed_message}, now=now,
+    )
+
+    assert first["decision"] == second["decision"] == "BLOCKED_RISK_POLICY"
+    assert first["evaluation_id"] != second["evaluation_id"]
+    assert first["feed_last_message_at"] == now.isoformat()
+    assert second["feed_last_message_at"] == second_feed_message.isoformat()
+    with factory() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperOrderEvaluationModel)
+        ) == 2
+
+
 def test_changed_order_snapshot_creates_distinct_evaluation(evaluation_context):
     engine, factory, market, service, order_id, now = evaluation_context
     add_quote(market, now, bid="99", ask="100")
