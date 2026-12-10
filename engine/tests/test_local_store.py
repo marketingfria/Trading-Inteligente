@@ -265,6 +265,33 @@ def test_recovery_rejects_portfolio_without_initial_deposit(tmp_path):
         SQLitePaperStore(path)
 
 
+def test_recovery_rejects_movements_before_initial_deposit(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    SQLitePaperStore(path)
+
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "INSERT INTO paper_portfolios (portfolio_id, currency) VALUES ('portfolio-order-0001', 'USDT')"
+        )
+        connection.execute(
+            """
+            INSERT INTO paper_ledger_entries
+                (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+            VALUES ('deposit-before-initial', 'portfolio-order-0001', 'DEPOSIT', '5', 'USDT', 'Aporte', 'deposit-before-0001')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO paper_ledger_entries
+                (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+            VALUES ('initial-after-deposit', 'portfolio-order-0001', 'INITIAL_DEPOSIT', '100', 'USDT', 'Saldo inicial', 'initial-after-0001')
+            """
+        )
+
+    with pytest.raises(LocalStoreInvariantError, match="primer movimiento"):
+        SQLitePaperStore(path)
+
+
 def test_public_store_operations_close_each_sqlite_connection(tmp_path, monkeypatch):
     store = SQLitePaperStore(tmp_path / "paper.sqlite3")
     opened = []
