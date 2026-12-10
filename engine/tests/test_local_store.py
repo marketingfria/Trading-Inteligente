@@ -371,3 +371,35 @@ def test_concurrent_idempotent_deposit_creates_one_ledger_entry(tmp_path):
     snapshot = SQLitePaperStore(path).snapshot()
     assert snapshot.ledger_balance == Decimal("107.5")
     assert snapshot.ledger_entries == 2
+
+
+def test_concurrent_withdrawals_cannot_overdraw_paper_cash(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    path = tmp_path / "paper.sqlite3"
+    SQLitePaperStore(path).create_portfolio("100")
+    stores = [SQLitePaperStore(path), SQLitePaperStore(path)]
+    barrier = Barrier(2)
+
+    def withdraw(store, key):
+        barrier.wait(timeout=5)
+        try:
+            store.post_cash_movement(
+                "WITHDRAWAL", "70", idempotency_key=key
+            )
+            return "accepted"
+        except LocalStoreInsufficientFundsError:
+            return "rejected"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(
+            lambda item: withdraw(*item),
+            [(stores[0], "concurrent-withdraw-01"),
+             (stores[1], "concurrent-withdraw-02")],
+        ))
+
+    assert sorted(results) == ["accepted", "rejected"]
+    snapshot = SQLitePaperStore(path).snapshot()
+    assert snapshot.ledger_balance == Decimal("30")
+    assert snapshot.ledger_entries == 2
