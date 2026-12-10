@@ -140,7 +140,7 @@ def run_probe(private_data_dir: str) -> str:
             if paper_connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
                 raise RuntimeError("La base PAPER no activó claves foráneas.")
             if paper_connection.execute("PRAGMA user_version").fetchone()[0] != 2:
-                raise RuntimeError("La versión inicial de la base PAPER no es 1.")
+                raise RuntimeError("La versión de la base PAPER no es 2.")
             previous_marker = paper_connection.execute(
                 "SELECT value FROM paper_store_metadata WHERE key = ?",
                 ("android_smoke_marker",),
@@ -170,8 +170,8 @@ def run_probe(private_data_dir: str) -> str:
                 raise RuntimeError("La base PAPER no conservó datos tras cerrar y reabrir.")
             if reopened_paper.execute(
                 "SELECT COUNT(*) FROM paper_schema_migrations"
-            ).fetchone()[0] != 1:
-                raise RuntimeError("La migración inicial se duplicó al reabrir la base.")
+            ).fetchone()[0] != 2:
+                raise RuntimeError("El historial de migraciones PAPER no coincide al reabrir la base.")
         finally:
             reopened_paper.close()
         result["paper_database"] = "PASS"
