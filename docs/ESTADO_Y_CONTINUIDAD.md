@@ -816,3 +816,18 @@ Al retomar el proyecto:
 - Verificación PR #3 tras la corrección: head `f79e4ff279dd340bd53c9f20373c7411a8034d09`; abierto, draft, no fusionado; base sin cambios.
 - Seguridad: PAPER sigue sin ejecución autorizada; riesgo `NOT_APPROVED`; sin fill applier, matching, órdenes reales, Binance privado, claves ni dinero real.
 - Siguiente paso: continuar la auditoría de atomicidad/rollback de otros caminos transaccionales únicamente donde falten garantías relevantes; no implementar fill applier ni ciclo automático hasta aprobar política de riesgo y cerrar dependencias contables.
+
+
+## 58. Cobertura de rollback de cartera y ledger; CI del HEAD actualizado — 2026-12-09
+
+- Se añadieron pruebas de fallo inducido en `backend/tests/test_portfolio_api.py` para comprobar rollback de:
+  - depósito, después de insertar y hacer flush del asiento de ledger;
+  - retiro, después de insertar y hacer flush del asiento negativo;
+  - creación de cartera, después del segundo flush, cuando ya se insertó el depósito inicial. La prueba verifica que no permanezcan ni la cartera ni el asiento inicial.
+- La cobertura de retiro quedó validada en el commit `bf07ff2806fedc3453e31822eb8de176592048b7`, CI exacto [48432443456](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48432443456), completed/success.
+- La prueba de creación de cartera quedó validada en el commit `740085bd84aba10d6d1fead52fcf46049ea48909`, CI exacto [48433367908](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48433367908), completed/success. No hubo ejecución pull_request ni estados combinados adicionales, pero la ejecución push vinculada al SHA exacto terminó success.
+- Se comprobó después el HEAD del PR #3: `f392dc658f171952534f57c5928ad43935f9cd4f`. Su CI exacto [48434823770](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48434823770) terminó completed/success. El job `tests` y todos los pasos pasaron, incluidas migraciones SQLite/PostgreSQL, Docker Compose, build de imagen, runtime smoke, suite PostgreSQL y validación completa de backup.
+- PR #3 continúa abierto, draft y sin fusionar. Rama `feature/platform-neutral-domain-contracts`; base `feature/shared-python-persistence-runtime`, SHA `292431d19f8a9213833ef1b6c4a2b83b22e16291`, sin cambios.
+- Resultado: las pruebas inducen excepciones después de escrituras intermedias y verifican que las transacciones no dejen datos parciales. No se modificó lógica operativa de producción, modelos, migraciones, reglas de trading ni Android/Kotlin/APK.
+- Seguridad sin cambios: PAPER sin ejecución autorizada; riesgo `NOT_APPROVED`; el evaluador continúa read-only; sin matching/fill applier, SELL/SHORT/MARKET ejecutables, Binance privado, claves ni dinero real.
+- Siguiente paso: revisar si apertura/cierre de posiciones internas necesitan pruebas de rollback inducido equivalentes. Solo añadirlas si existe una brecha real de cobertura; no implementar ejecución ni fill applier y no cambiar la base ni fusionar el PR.
