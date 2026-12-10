@@ -6,6 +6,7 @@ All economic values are stored as canonical decimal TEXT, never SQLite REAL.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -72,8 +73,9 @@ def canonical_decimal(value: Decimal | str) -> str:
         raise ValueError("El importe debe ser finito.")
     if max(0, -number.as_tuple().exponent) > _MAX_SCALE:
         raise ValueError("El importe admite como máximo 8 decimales.")
-    if len(number.as_tuple().digits) > _MAX_DIGITS:
-        raise ValueError("El importe supera 24 dígitos.")
+    integer_digits = max(0, number.adjusted() + 1) if number else 0
+    if len(number.as_tuple().digits) > _MAX_DIGITS or integer_digits > 16:
+        raise ValueError("El importe supera la precisión Numeric(24,8): 16 enteros y 8 decimales.")
     # format(..., 'f') avoids exponent notation. Strip insignificant trailing
     # zeroes so numerically equal values have one stable idempotency form.
     rendered = format(number, "f")
@@ -115,8 +117,16 @@ class SQLitePaperStore:
             connection.execute("PRAGMA synchronous = FULL")
         return connection
 
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
     def initialize(self) -> None:
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS schema_migrations "
                 "(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
@@ -128,14 +138,15 @@ class SQLitePaperStore:
             if 1 not in applied:
                 connection.execute("BEGIN IMMEDIATE")
                 try:
-                    connection.executescript(
-                        """
-                        CREATE TABLE IF NOT EXISTS paper_portfolios (
+                    connection.execute(
+                        """CREATE TABLE IF NOT EXISTS paper_portfolios (
                             portfolio_id TEXT PRIMARY KEY,
                             currency TEXT NOT NULL CHECK (currency = 'USDT'),
                             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                        );
-                        CREATE TABLE IF NOT EXISTS paper_ledger_entries (
+                        )"""
+                    )
+                    connection.execute(
+                        """CREATE TABLE IF NOT EXISTS paper_ledger_entries (
                             entry_id TEXT PRIMARY KEY,
                             portfolio_id TEXT NOT NULL REFERENCES paper_portfolios(portfolio_id),
                             entry_type TEXT NOT NULL CHECK (
@@ -146,21 +157,26 @@ class SQLitePaperStore:
                             description TEXT NOT NULL,
                             idempotency_key TEXT NOT NULL UNIQUE,
                             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                        );
-                        CREATE UNIQUE INDEX IF NOT EXISTS one_initial_deposit_per_portfolio
+                        )"""
+                    )
+                    connection.execute(
+                        """CREATE UNIQUE INDEX IF NOT EXISTS one_initial_deposit_per_portfolio
                         ON paper_ledger_entries(portfolio_id)
-                        WHERE entry_type = 'INITIAL_DEPOSIT';
-                        CREATE TRIGGER IF NOT EXISTS paper_ledger_no_update
+                        WHERE entry_type = 'INITIAL_DEPOSIT'"""
+                    )
+                    connection.execute(
+                        """CREATE TRIGGER IF NOT EXISTS paper_ledger_no_update
                         BEFORE UPDATE ON paper_ledger_entries
                         BEGIN
                             SELECT RAISE(ABORT, 'paper ledger is append-only');
-                        END;
-                        CREATE TRIGGER IF NOT EXISTS paper_ledger_no_delete
+                        END"""
+                    )
+                    connection.execute(
+                        """CREATE TRIGGER IF NOT EXISTS paper_ledger_no_delete
                         BEFORE DELETE ON paper_ledger_entries
                         BEGIN
                             SELECT RAISE(ABORT, 'paper ledger is append-only');
-                        END;
-                        """
+                        END"""
                     )
                     connection.execute(
                         "INSERT INTO schema_migrations(version) VALUES (?)", (1,)
@@ -181,7 +197,7 @@ class SQLitePaperStore:
         if amount <= 0 or amount > _MAX_BALANCE:
             raise ValueError("initial_balance debe ser mayor que cero y no superar 1000000000.")
         _validate_key(idempotency_key)
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 existing = connection.execute(
