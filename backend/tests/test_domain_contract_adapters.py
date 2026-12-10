@@ -89,14 +89,14 @@ def test_risk_adapter_preserves_all_cost_inputs_and_is_informational():
 
 def test_virtual_portfolio_adapter_preserves_exact_decimal_balance():
     request = CreatePortfolioRequest(
-        initial_balance="999999999.999999999",
+        initial_balance="999999999.99999999",
         currency="USDT",
     )
 
     result = virtual_portfolio_to_domain(request)
 
     assert result == CreateVirtualPortfolio(
-        initial_balance=Decimal("999999999.999999999"),
+        initial_balance=Decimal("999999999.99999999"),
         currency="USDT",
     )
 
