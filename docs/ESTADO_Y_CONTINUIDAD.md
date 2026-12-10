@@ -941,3 +941,14 @@ Al retomar el proyecto:
 - El historial sigue sin ser un registro de ejecución: las decisiones continúan NOT_APPROVED; no se crean fills, no cambian posiciones ni ledger y no se conecta el evaluador a runtime/ciclo automático.
 - Resultado de este bloque: corrección de integridad aplicada; pendiente CI del nuevo HEAD exacto. No declarar superada hasta comprobar el run de ese SHA y verificar los pasos SQLite, PostgreSQL, Docker, runtime y backup.
 - Siguiente auditoría, después de CI: revisar cómo completar el snapshot de evaluación (cantidad/stop, identidad de cotización y snapshot de regla) sin crear endpoint ni conectar ejecución.
+## 66. Corrección complementaria de idempotencia y snapshot completo de evaluación — 2026-12-10
+
+- Seguimiento de la sección 65: la revisión del código detectó que una orden podía cambiar limit_price, quantity o stop_price entre evaluaciones manteniendo el mismo evento de mercado y decisión. Como esos campos no formaban parte de la clave SHA-256, la segunda llamada podía devolver el payload anterior y ocultar el snapshot nuevo.
+- Corrección de servicio en db370578ef3570131b956d6c1a801a0ac6ca7848: el snapshot de TOCTOU ahora también compara quantity y stop_price; la clave idempotente incorpora identidad/símbolo/acción/dirección/tipo/cantidad/stop/límite de orden, identidad y parámetros de regla, y valores y timestamps de cotización.
+- Payload ampliado: quantity y stop_price; snapshot completo de regla de mercado con identidad, activos, versión, filtros y datos de aprobación; last_price y quote_received_at; estado enabled/active/connected del feed. Se conservan las evidencias PERCENT_PRICE y los flags de no ejecución.
+- Prueba nueva en test_paper_order_evaluation.py: cambia límite, cantidad y stop manteniendo la misma cotización y decisión; exige IDs de evaluación distintos, payloads con los valores respectivos y dos filas persistidas.
+- Las protecciones append-only SQLite/PostgreSQL ya estaban cubiertas por la migración 0027 y su prueba específica SQLite, además de la prueba PostgreSQL; no se modificaron en este seguimiento.
+- No se creó endpoint/servicio de consulta histórica. El historial sigue siendo interno y no se conectó el evaluador al runtime. La generación inmutable de sesión del feed continúa como requisito antes de una futura integración.
+- Commits de código/prueba: db370578ef3570131b956d6c1a801a0ac6ca7848 y 6173cf29794e60e7acf69086e2dfaf25a7480172. CI del SHA de prueba estaba en curso al registrar esta sección; verificar el resultado exacto antes de declarar superado.
+- Estado operativo inmutable: risk_policy=NOT_APPROVED, execution_authorized=false, sin fills, sin cambios de posición/ledger, sin ciclo automático, sin claves privadas ni dinero real.
+- Siguiente paso: verificar CI del código y de esta documentación; luego auditar coherencia entre generación de sesión del feed, cotización aceptada y decisión persistida. No implementar matching/fill applier.
