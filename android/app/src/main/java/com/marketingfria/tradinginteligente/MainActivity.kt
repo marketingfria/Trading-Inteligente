@@ -59,6 +59,8 @@ class MainActivity : Activity() {
                     append("Contratos dominio: ").append(result.optString("domain_contracts"))
                     append("\n")
                     append("SQLAlchemy SQLite: ").append(result.optString("sqlalchemy_sqlite"))
+                    append("\\n")
+                    append("SQLite PAPER (WAL/migración/reapertura): ").append(result.optString("paper_database"))
                     append("\n")
                     append("Ed25519: ").append(result.optString("ed25519"))
                     append("\n")
