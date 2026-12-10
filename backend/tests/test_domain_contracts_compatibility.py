@@ -80,7 +80,7 @@ def test_order_contract_and_api_both_reject_invalid_key_length(key):
 
 
 def test_portfolio_contract_matches_api_decimal_precision():
-    payload = {"initial_balance": "1000.123456789", "currency": "USDT"}
+    payload = {"initial_balance": "1000.12345678", "currency": "USDT"}
     api_request = CreatePortfolioRequest(**payload)
     domain_request = CreateVirtualPortfolio(
         initial_balance=api_request.initial_balance,
@@ -90,13 +90,21 @@ def test_portfolio_contract_matches_api_decimal_precision():
 
 
 def test_portfolio_contract_matches_api_decimal_precision_near_upper_bound():
-    payload = {"initial_balance": "999999999.999999999", "currency": "USDT"}
+    payload = {"initial_balance": "999999999.99999999", "currency": "USDT"}
     api_request = CreatePortfolioRequest(**payload)
     domain_request = CreateVirtualPortfolio(
         initial_balance=api_request.initial_balance,
         currency=api_request.currency,
     )
     assert domain_request.initial_balance == api_request.initial_balance
+
+
+@pytest.mark.parametrize("value", ["1000.123456789", "999999999.999999999"])
+def test_portfolio_api_and_domain_reject_precision_beyond_numeric_storage(value):
+    with pytest.raises(ValidationError):
+        CreatePortfolioRequest(initial_balance=value, currency="USDT")
+    with pytest.raises(ValueError, match="8 decimales"):
+        CreateVirtualPortfolio(initial_balance=Decimal(value), currency="USDT")
 
 
 @pytest.mark.parametrize(
