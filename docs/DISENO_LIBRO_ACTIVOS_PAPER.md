@@ -795,3 +795,33 @@ Por ello, **no se autoriza todavía una reconstrucción SQLite por batch**. Ante
 Si no puede demostrarse una reconstrucción segura, se debe reconsiderar el contrato de compatibilidad (por ejemplo, mantener el estado legacy limitado y tratar lifecycle como estado completo, con una proyección legacy documentada) antes de forzar una migración destructiva. Esta alternativa exige ajustar explícitamente la decisión 22.2 y todos los lectores; no se aplicará silenciosamente.
 
 **Conclusión adicional:** la migración 0029 queda en espera de una prueba de viabilidad SQLite, no de más cambios de lógica. PostgreSQL por sí solo no basta para aprobarla.
+
+
+### 22.6 Resultado de la prueba aislada y cambio de decisión
+
+Se ejecutó una reproducción aislada con SQLite 3.46.1, SQLAlchemy/Alembic y el patrón de migración por reconstrucción de tabla usado por batch mode. La prueba incluyó:
+
+- Tabla padre paper_orders con el CHECK antiguo.
+- Tablas hijas con FK simple y FK compuesta entrante, incluyendo ON DELETE RESTRICT.
+- Índice sobre status y clave UNIQUE compuesta usada como destino de FK.
+- Trigger de inmutabilidad sobre trade_action.
+- PRAGMA foreign_keys=ON, igual que las pruebas del repositorio.
+- Reconstrucción Alembic para ampliar el CHECK, con y sin PRAGMA defer_foreign_keys=ON.
+
+**Resultado:** la reconstrucción falla al ejecutar DROP TABLE paper_orders por FOREIGN KEY constraint failed en ambos casos. La causa es coherente con la FK entrante ON DELETE RESTRICT de paper_order_lifecycle y otras relaciones. No se debe incorporar esta reconstrucción en una migración.
+
+Esta reproducción es una prueba aislada de viabilidad del patrón, no sustituye todavía a una prueba de integración sobre todas las migraciones del repositorio. Sin embargo, ya demuestra que el enfoque batch propuesto no es seguro con la política de FKs actual.
+
+**Decisión revisada: cancelar la ampliación del CHECK de paper_orders.status.** Se mantiene el CHECK actual de AWAITING_PRICE/CANCELLED y no se reconstruye la tabla. El contrato de lifecycle se ajusta así:
+
+1. paper_order_lifecycle.status es la única fuente de verdad del estado de negocio y admite los siete estados definidos.
+2. paper_orders.status queda como campo legacy, no como espejo obligatorio del estado actual. No se usará para decidir si una orden está activa, terminal, reservable, cancelable ni ejecutable.
+3. Los lectores, respuestas API y futuros servicios que necesiten el estado actual deberán consultar paper_order_lifecycle. Antes de habilitar transiciones nuevas, se migrarán todos los lectores/writers que todavía dependan de paper_orders.status.
+4. El campo legacy podrá conservar los valores históricos existentes. Para los flujos actuales AWAITING_PRICE/CANCELLED se puede seguir manteniendo su comportamiento mientras los lectores se migran; no se escribirá en él ningún estado que viole su CHECK ni se inventará una equivalencia semántica entre FILLED/EXPIRED/REJECTED y CANCELLED.
+5. La sincronización futura será sobre lifecycle + eventos de transición y cualquier proyección explícitamente compatible; no se exigirá duplicar todos los estados en paper_orders.
+6. La conciliación deberá detectar inconsistencias entre el historial legacy y lifecycle cuando sean verificables, pero no tratará la diferencia entre estados nuevos y el valor legacy como corrupción por sí sola.
+7. No se añade migración 0029 para modificar paper_orders.status. El cambio queda limitado al contrato, lecturas y writers futuros; cada adaptación se implementará y probará de forma independiente.
+
+La sección 22.2 anterior queda sustituida por esta decisión para los estados futuros. La cancelación actual no se modifica en este paso. No se habilitan fills, liquidaciones, riesgo aprobado ni ejecución PAPER.
+
+**Resultado:** se evita una reconstrucción de una tabla central con múltiples FKs entrantes RESTRICT. El siguiente paso es inventariar y clasificar cada lector/writer de paper_orders.status y planificar su migración hacia paper_order_lifecycle antes de añadir transiciones nuevas.
