@@ -73,6 +73,9 @@ def test_virtual_portfolio_is_usdt_only_and_immutable():
         portfolio.currency = "BTC"
     with pytest.raises(ValueError):
         CreateVirtualPortfolio(currency="BTC")
+    with pytest.raises(ValueError, match="máximo 8 decimales"):
+        CreateVirtualPortfolio(initial_balance=Decimal("1000.000000001"))
+    assert CreateVirtualPortfolio(initial_balance=Decimal("1000.00000000")).initial_balance == Decimal("1000.00000000")
 
 
 def test_domain_contract_module_imports_without_pydantic():
