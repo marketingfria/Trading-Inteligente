@@ -630,6 +630,7 @@ Antes de implementar el ciclo parcial, cerrar un contrato único que defina:
 - `paper_execution_events` conserva el historial append-only de transiciones. `paper_order_lifecycle` es su proyección mutable con versión monotónica.
 - `paper_orders.status` debe permanecer sincronizado con `paper_order_lifecycle.status`. La migración actual restringe `paper_orders.status` a `AWAITING_PRICE/CANCELLED`; antes de admitir estados no terminales adicionales se requiere una migración explícita de su CHECK para admitir los estados definidos abajo. No actualizar solo una de las dos proyecciones.
 - La reserva inicial es inmutable: `RESERVED` exactamente una vez, secuencia 1, por el total reservado y en la moneda quote USDT. No crear una segunda reserva para la misma orden.
+- **Alcance de fills actual:** la migración 0028 y sus triggers solo admiten fills de órdenes `LIMIT`, BUY + LONG Spot, quote USDT y fee USDT. MARKET no puede generar fills en esta primera fase; ampliar ese alcance exigiría una revisión independiente de reglas, evidencia de precio y pruebas.
 - Toda cantidad monetaria se maneja como Decimal canónico con escala máxima 8; nunca float ni redondeo silencioso. Importes de movimiento estrictamente positivos.
 
 ### 21.2 Máquina de estados
