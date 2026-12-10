@@ -124,6 +124,41 @@ def test_evaluation_audit_prevents_order_deletion_on_postgresql(postgres_order_c
 
 
 
+
+def test_paper_order_evaluation_history_is_append_only_on_postgresql(postgres_order_context):
+    order_id, now, evaluator, _ = postgres_order_context
+    result = evaluator.evaluate(
+        order_id,
+        feed_enabled=True,
+        feed_active=True,
+        connected=True,
+        last_message_at_by_symbol={"BTCUSDT": now},
+        now=now,
+    )
+    evaluation_id = result["evaluation_id"]
+
+    with pytest.raises(ProgrammingError):
+        with SessionLocal.begin() as session:
+            session.execute(
+                update(PaperOrderEvaluationModel)
+                .where(PaperOrderEvaluationModel.id == evaluation_id)
+                .values(payload={"decision": "FILLED"})
+            )
+
+    with pytest.raises(ProgrammingError):
+        with SessionLocal.begin() as session:
+            session.execute(
+                delete(PaperOrderEvaluationModel)
+                .where(PaperOrderEvaluationModel.id == evaluation_id)
+            )
+
+    with SessionLocal() as session:
+        record = session.get(PaperOrderEvaluationModel, evaluation_id)
+        assert record is not None
+        assert record.payload["decision"] == result["decision"]
+
+
+
 def test_concurrent_same_quote_evaluation_is_idempotent_on_postgresql(postgres_order_context):
     order_id, now, evaluator, _ = postgres_order_context
     barrier = Barrier(2)
