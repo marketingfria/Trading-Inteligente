@@ -39,6 +39,12 @@ def _sqlite_triggers() -> None:
               AND r.validation_status = 'VALIDATED'
               AND r.min_price IS NOT NULL AND r.max_price IS NOT NULL
           )
+          OR NOT EXISTS (
+            SELECT 1 FROM paper_execution_events e
+            WHERE e.id = NEW.execution_event_id
+              AND e.order_id = NEW.order_id
+              AND e.event_type IN ('PARTIALLY_FILLED', 'FILLED')
+          )
           OR (NEW.source_quote_id IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM market_quotes q
             WHERE q.id = NEW.source_quote_id AND q.symbol = NEW.symbol
@@ -67,7 +73,7 @@ def _sqlite_triggers() -> None:
             )
           ))
         BEGIN
-            SELECT RAISE(ABORT, 'invalid PAPER cash settlement linkage or amount');
+            SELECT RAISE(ABORT, 'invalid PAPER cash settlement linkage, sign or currency');
         END;
     """)
     op.execute("""
@@ -146,6 +152,12 @@ def _postgres_triggers() -> None:
                    AND r.validation_status = 'VALIDATED'
                    AND r.min_price IS NOT NULL AND r.max_price IS NOT NULL
                )
+               OR NOT EXISTS (
+                 SELECT 1 FROM paper_execution_events e
+                 WHERE e.id = NEW.execution_event_id
+                   AND e.order_id = NEW.order_id
+                   AND e.event_type IN ('PARTIALLY_FILLED', 'FILLED')
+               )
                OR (NEW.source_quote_id IS NOT NULL AND NOT EXISTS (
                  SELECT 1 FROM market_quotes q
                  WHERE q.id = NEW.source_quote_id AND q.symbol = NEW.symbol
@@ -183,7 +195,7 @@ def _postgres_triggers() -> None:
                      )
                    ))
                 THEN
-                    RAISE EXCEPTION 'invalid PAPER cash settlement linkage or amount';
+                    RAISE EXCEPTION 'invalid PAPER cash settlement linkage, sign or currency';
                 END IF;
                 IF TG_OP = 'UPDATE' AND (
                     OLD.fill_id IS NOT NULL OR OLD.entry_type = 'PAPER_BUY_SETTLEMENT'
