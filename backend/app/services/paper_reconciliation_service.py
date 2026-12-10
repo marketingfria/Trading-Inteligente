@@ -155,6 +155,17 @@ class PaperReconciliationService:
                         self._issue(issues, "UNSUPPORTED_FILL_SCOPE", fill.id,
                                     "El fill queda fuera del alcance BUY/LONG Spot con liquidación y comisión USDT.")
                         continue
+                    order = session.get(PaperOrderModel, fill.order_id)
+                    execution_event = session.get(PaperExecutionEventModel, fill.execution_event_id)
+                    if (order is None or order.portfolio_id != portfolio.id
+                            or order.symbol != fill.symbol or order.side != fill.side
+                            or order.trade_action != fill.trade_action):
+                        self._issue(issues, "FILL_ORDER_IDENTITY_MISMATCH", fill.id,
+                                    "La orden no coincide con la identidad congelada en el fill.")
+                    if (execution_event is None or execution_event.order_id != fill.order_id
+                            or execution_event.event_type not in {"PARTIALLY_FILLED", "FILLED"}):
+                        self._issue(issues, "FILL_EXECUTION_EVENT_MISMATCH", fill.id,
+                                    "El evento de ejecución no corresponde a la orden y estado del fill.")
                     postings = ledger_by_fill.get(fill.id, [])
                     if len(postings) != 1:
                         self._issue(issues, "FILL_LEDGER_CARDINALITY", fill.id,
