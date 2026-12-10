@@ -51,9 +51,46 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             """,
         ),
     ),
+    SQLiteMigration(
+        version=2,
+        name="create_paper_cash_ledger",
+        statements=(
+            """CREATE TABLE paper_portfolios (
+                portfolio_id TEXT PRIMARY KEY NOT NULL,
+                currency TEXT NOT NULL CHECK (currency = 'USDT'),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            "CREATE UNIQUE INDEX one_paper_portfolio_per_database ON paper_portfolios ((1))",
+            """CREATE TABLE paper_ledger_entries (
+                entry_id TEXT PRIMARY KEY NOT NULL,
+                portfolio_id TEXT NOT NULL REFERENCES paper_portfolios(portfolio_id),
+                entry_type TEXT NOT NULL CHECK (
+                    entry_type IN ('INITIAL_DEPOSIT', 'DEPOSIT', 'WITHDRAWAL')
+                ),
+                amount TEXT NOT NULL CHECK (length(amount) BETWEEN 1 AND 32 AND amount <> '0'),
+                currency TEXT NOT NULL CHECK (currency = 'USDT'),
+                description TEXT NOT NULL CHECK (length(description) BETWEEN 1 AND 240),
+                idempotency_key TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                CHECK (
+                    (entry_type IN ('INITIAL_DEPOSIT', 'DEPOSIT') AND substr(amount, 1, 1) <> '-')
+                    OR (entry_type = 'WITHDRAWAL' AND substr(amount, 1, 1) = '-')
+                )
+            )""",
+            """CREATE UNIQUE INDEX one_initial_deposit_per_portfolio
+            ON paper_ledger_entries(portfolio_id)
+            WHERE entry_type = 'INITIAL_DEPOSIT'""",
+            """CREATE TRIGGER paper_ledger_no_update
+            BEFORE UPDATE ON paper_ledger_entries
+            BEGIN SELECT RAISE(ABORT, 'paper ledger is append-only'); END""",
+            """CREATE TRIGGER paper_ledger_no_delete
+            BEFORE DELETE ON paper_ledger_entries
+            BEGIN SELECT RAISE(ABORT, 'paper ledger is append-only'); END""",
+        ),
+    ),
 )
 
-
+ 
 def _utc_timestamp() -> str:
     return (
         datetime.now(timezone.utc)
