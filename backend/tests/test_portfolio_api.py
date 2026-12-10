@@ -708,7 +708,7 @@ def test_paper_reconciliation_reader_detects_reservation_projection_mismatch():
 
 
 
-def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101")):
+def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_amount=Decimal("0.01")):
     now = datetime.now(timezone.utc)
     ids = {key: str(uuid4()) for key in (
         "order", "rule", "event", "fill", "reservation",
@@ -780,7 +780,7 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101")):
             PaperAssetMovementModel(
                 id=ids["asset_movement"], portfolio_id=portfolio.id,
                 order_id=ids["order"], fill_id=ids["fill"], asset="BTC",
-                amount=Decimal("0.01"), movement_type="FILL_BUY",
+                amount=asset_amount, movement_type="FILL_BUY",
                 idempotency_key=f"test-asset-{ids['asset_movement']}", created_at=now,
             ),
             PaperCashReservationModel(
@@ -848,3 +848,14 @@ def test_paper_reconciliation_reader_detects_buy_fill_ledger_amount_mismatch():
 
     assert report.status == "INCONSISTENT"
     assert "FILL_LEDGER_MISMATCH" in {issue.code for issue in report.issues}
+
+
+
+def test_paper_reconciliation_reader_detects_buy_fill_asset_quantity_mismatch():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_fully_reconciled_buy_fill(asset_amount=Decimal("0.02"))
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+
+    assert report.status == "INCONSISTENT"
+    assert "ASSET_MOVEMENT_MISMATCH" in {issue.code for issue in report.issues}
