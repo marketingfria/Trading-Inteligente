@@ -708,7 +708,7 @@ def test_paper_reconciliation_reader_detects_reservation_projection_mismatch():
 
 
 
-def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_amount=Decimal("0.01"), include_consumed_movement=True):
+def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_amount=Decimal("0.01"), consumed_amount=Decimal("101"), include_consumed_movement=True):
     now = datetime.now(timezone.utc)
     ids = {key: str(uuid4()) for key in (
         "order", "rule", "event", "fill", "reservation",
@@ -812,7 +812,7 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
             *([PaperCashReservationMovementModel(
                 id=ids["consumed_movement"], reservation_id=ids["reservation"],
                 order_id=ids["order"], movement_sequence=2,
-                movement_type="CONSUMED", amount=Decimal("101"), currency="USDT",
+                movement_type="CONSUMED", amount=consumed_amount, currency="USDT",
                 fill_id=ids["fill"], execution_event_id=ids["event"],
                 idempotency_key=f"test-consumed-{ids['consumed_movement']}",
                 reason="Test-only fill settlement.", created_at=now,
@@ -845,6 +845,18 @@ def test_paper_reconciliation_reader_accepts_fully_linked_buy_fill():
 
 
 
+
+
+def test_paper_reconciliation_reader_detects_incorrect_buy_fill_reservation_consumption_amount():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_fully_reconciled_buy_fill(consumed_amount=Decimal("100"))
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+
+    issue_codes = {issue.code for issue in report.issues}
+    assert report.status == "INCONSISTENT"
+    assert "RESERVATION_CONSUMPTION_AMOUNT" in issue_codes
+    assert "RESERVATION_PROJECTION_MISMATCH" in issue_codes
 
 
 def test_paper_reconciliation_reader_detects_missing_buy_fill_reservation_consumption():
