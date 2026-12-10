@@ -179,6 +179,7 @@ def _add_order(
     symbol: str,
     *,
     side: str = "LONG",
+    trade_action: str = "BUY",
     order_type: str = "LIMIT",
     quantity: Decimal = Decimal("0.1"),
     limit_price: Decimal | None = Decimal("100"),
@@ -192,7 +193,7 @@ def _add_order(
                 portfolio_id=portfolio_id,
                 symbol=symbol,
                 side=side,
-                trade_action="BUY",
+                trade_action=trade_action,
                 order_type=order_type,
                 quantity=quantity,
                 limit_price=limit_price,
@@ -304,6 +305,10 @@ def test_reservation_fails_closed_without_approved_cost_policy(reservation_conte
 @pytest.mark.parametrize(
     ("order_values", "expected_error"),
     [
+        (
+            {"trade_action": "SELL"},
+            UnsupportedCashEstimateOrderError,
+        ),
         (
             {"side": "SHORT", "order_type": "LIMIT", "limit_price": Decimal("100")},
             UnsupportedCashEstimateOrderError,
