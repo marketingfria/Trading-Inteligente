@@ -1,0 +1,218 @@
+# Diseño del libro de activos y liquidación PAPER
+
+Fecha: 2026-12-10  
+Estado: propuesta técnica para revisión; **no implementada y no autoriza ejecución**.
+
+## 1. Objetivo y límites
+
+Definir cómo un fill PAPER confirmado se convierte, de forma idempotente y atómica, en:
+- un movimiento de efectivo de la moneda cotizada;
+- un movimiento del activo base;
+- el consumo de la reserva de efectivo que corresponda;
+- una transición de lifecycle y sus proyecciones.
+
+El alcance inicial sigue siendo Binance Spot, LONG, par con cotización USDT, solo PAPER. No se conectan endpoints privados, claves ni órdenes reales. La política de riesgo sigue sin aprobarse (NOT_APPROVED) y execution_authorized=false. Este documento no habilita matching ni fill applier.
+
+## 2. Estado actual verificado
+
+- PaperFillModel es append-only y conserva cantidad, precio, cantidad cotizada, fee, moneda de fee, evento de ejecución, secuencia y clave idempotente.
+- La identidad de la operación no está congelada en el fill: faltan acción BUY/SELL, activo base, activo cotizado e identidad/versión de regla de mercado.
+- LedgerEntryModel admite movimientos de cartera y tiene clave idempotente global, pero no vínculo único a un fill.
+- No existe paper_asset_movements; por tanto, el inventario no puede derivarse de un libro de activos.
+- Los registros de posición actuales no prueban liquidación: se pueden crear/cerrar sin fill ni movimiento económico.
+- Las reservas de efectivo tienen movimientos append-only y proyección de estado; actualmente los servicios soportan reserva inicial y liberación íntegra sin fills, no liquidación parcial.
+- Los fills existentes pueden ser históricos/legacy y no contienen toda la información necesaria para inferir liquidación. No se debe fabricar esa información.
+
+## 3. Principios contables
+
+### 3.1 Dos libros separados
+
+1. **Libro de efectivo cotizado**: ledger_entries, para USDT en el alcance inicial.
+2. **Libro de inventario base**: nueva tabla append-only paper_asset_movements, para unidades del activo base (por ejemplo, BTC).
+
+No se debe sumar unidades de activos distintos ni confundir una posición técnica con inventario disponible.
+
+### 3.2 Convención de signos
+
+Para un fill Spot:
+- BUY: posting de efectivo negativo por quote_quantity + fee_amount; movimiento base positivo por quantity.
+- SELL: posting de efectivo positivo por quote_quantity - fee_amount; movimiento base negativo por quantity.
+- Fee en USDT solamente en la primera versión. Fee en base, BNB u otra moneda debe bloquear el fill antes de contabilizarlo; no convertirla ni estimarla silenciosamente.
+- quote_quantity debe coincidir con quantity × price bajo la precisión contractual, sin redondeo silencioso. La validación de tick/step y precisión debe ocurrir antes de crear el fill.
+
+La comisión se carga en USDT y no altera la cantidad de activo base recibida/vendida. Si una futura modalidad permite comisión en otro activo, requiere un tercer movimiento explícito y una decisión de producto separada.
+
+### 3.3 Un fill, una liquidación
+
+Cada fill contabilizado debe producir exactamente:
+- un posting de ledger quote;
+- un movimiento del activo base;
+- cero o un movimiento CONSUMED de reserva, según BUY y la reserva asociada;
+- el evento y actualización de lifecycle correspondientes.
+
+Las referencias al fill deben ser únicas en cada libro. Reintentar el mismo evento no puede duplicar ningún efecto económico.
+
+## 4. Contrato de identidad congelada en el fill
+
+La migración futura debe ampliar el contrato del fill con, como mínimo:
+- trade_action: BUY o SELL;
+- base_asset y quote_asset, normalizados en mayúsculas;
+- trading_rule_id y trading_rule_version;
+- symbol o una referencia inequívoca al símbolo de la orden;
+- opcionalmente, hash canónico del snapshot de reglas usado para validar.
+
+La identidad se obtiene de una regla de mercado APPROVED y validada, nunca deduciendo base/quote al cortar el símbolo. Debe comprobarse que regla, orden y fill coinciden en símbolo, activos, versión y acción permitida. Para la primera versión, la cotización debe ser USDT y la acción Spot admitida es BUY/SELL con lado LONG; SHORT queda rechazado.
+
+Las filas históricas de fills conservarán los nuevos campos como NULL. NULL significa **legacy no liquidable/no conciliado**, no se completa con heurísticas. Un trigger o validación de base debe exigir todos los campos para los nuevos inserts después de la migración. No se actualizan filas históricas porque la tabla es inmutable.
+
+## 5. Diseño lógico propuesto
+
+### 5.1 paper_asset_movements
+
+Tabla append-only con campos conceptuales:
+- id;
+- portfolio_id;
+- asset;
+- amount (NUMERIC(24,8), coherente con la precisión del backend);
+- movement_type (inicialmente FILL_BUY / FILL_SELL; tipos de ajuste solo si se aprueban explícitamente);
+- fill_id, order_id;
+- idempotency_key;
+- created_at.
+
+Restricciones propuestas:
+- amount != 0;
+- FILL_BUY exige amount > 0; FILL_SELL exige amount < 0;
+- UNIQUE(fill_id) para impedir más de un movimiento base por fill;
+- UNIQUE(idempotency_key);
+- FK compuesta fill↔order y FK order↔portfolio, para impedir que el movimiento atribuya un fill a otra cartera;
+- índices por (portfolio_id, asset) y orden temporal/identificador;
+- triggers de inmutabilidad UPDATE/DELETE tanto en SQLite como PostgreSQL.
+
+No usar FLOAT/REAL. El backend actual usa NUMERIC(24,8); el almacén Android mantiene decimales canónicos como TEXT y Decimal. La implementación Android deberá respetar esa representación, sin convertir a float.
+
+### 5.2 Vínculo fill↔ledger
+
+Añadir a ledger_entries un fill_id nullable para conservar depósitos/retiros y registros históricos. Para los postings de fill:
+- UNIQUE(fill_id) (permitiendo múltiples NULL según el motor);
+- FK compuesta (fill_id, order_id) hacia el fill;
+- FK (order_id, portfolio_id) hacia la orden/cartera, con la correspondiente clave única compuesta en paper_orders;
+- CHECK de tipo de entrada y signo/moneda compatible con el contrato de liquidación.
+
+Si el diseño de las tablas existentes impide agregar esas FKs sin riesgo de compatibilidad, alternativa aceptable: tabla puente append-only paper_fill_settlements con UNIQUE(fill_id), referencias a ledger entry y asset movement, y FKs compuestas. No duplicar ambos diseños sin necesidad: elegir tras validar compatibilidad SQLite/PostgreSQL y migraciones históricas.
+
+### 5.3 Snapshot de fill y compatibilidad legacy
+
+Los nuevos campos del fill se añaden nullable para no reescribir filas existentes. Los nuevos inserts se protegen mediante trigger/constraint de ambas bases de datos para exigir identidad completa. No se altera ni se backfillea un fill antiguo.
+
+Un fill antiguo sin identidad congelada queda fuera del inventario y de la valoración fiable hasta una conciliación explícita basada en evidencia verificable. No se permite vender ese inventario.
+
+### 5.4 Reservas de efectivo BUY
+
+- La reserva solo aplica a BUY en esta fase.
+- Por cada fill BUY, calcular el efectivo realmente consumido: quote_quantity + fee_amount.
+- Insertar un movimiento CONSUMED con referencia única al fill y reducir la proyección remaining_amount en la misma transacción.
+- Al completar/cancelar la orden, liberar únicamente el remanente no consumido con un movimiento RELEASED.
+- Nunca consumir más que el remanente; la suma de CONSUMED + RELEASED no puede superar RESERVED.
+- Si el fill no tiene una reserva activa válida, o los importes no concilian, bloquear y revertir toda la transacción.
+
+No crear una reserva de efectivo para SELL. Cuando se habilite SELL, deberá existir un mecanismo separado de bloqueo/reserva de inventario para evitar vender simultáneamente las mismas unidades.
+
+## 6. Reglas de inventario
+
+El inventario disponible de un activo se deriva de la suma de movimientos base contabilizados para cartera y activo, menos cualquier bloqueo/reserva de inventario futura. En esta primera etapa, como SELL no se habilita hasta implementar ese bloqueo, solo se contabiliza inventario BUY y se impide vender.
+
+Antes de habilitar SELL:
+- bloquear/serializar por cartera+activo;
+- calcular saldo desde el libro append-only dentro de la transacción;
+- restar reservas de inventario activas;
+- rechazar si el disponible es menor que la cantidad solicitada;
+- evitar saldo negativo mediante una garantía transaccional compatible con SQLite y PostgreSQL;
+- probar dos ventas concurrentes que compiten por las mismas unidades.
+
+No confiar en paper_positions ni en cantidades de órdenes para calcular inventario.
+
+## 7. Transacción atómica del fill applier futuro
+
+La unidad de trabajo propuesta es una sola transacción:
+1. Bloquear/serializar la cartera y la orden; verificar que la orden sigue abierta y la secuencia del fill es la siguiente.
+2. Revalidar snapshot de orden, regla de mercado, quote y política de riesgo aprobada/versionada. Si la política no está aprobada, no continuar.
+3. Validar acción, activos, fee, precisión, cantidad, precio y reserva.
+4. Insertar evento de ejecución idempotente.
+5. Insertar fill inmutable con identidad congelada.
+6. Insertar exactamente un posting quote vinculado al fill.
+7. Insertar exactamente un movimiento base vinculado al fill.
+8. Insertar CONSUMED de reserva y actualizar su proyección, si BUY.
+9. Actualizar lifecycle y proyecciones de posición derivadas del ledger/fills.
+10. Comprobar invariantes y confirmar commit.
+
+Cualquier error en los pasos debe provocar rollback completo. No se permite que el fill quede guardado sin sus dos postings, ni que una proyección avance sin el libro económico.
+
+Las llamadas de red nunca deben ocurrir dentro de esta transacción. Los datos de mercado se capturan y verifican antes; dentro de la transacción se valida que la evidencia no haya quedado obsoleta y que la orden/regla no haya cambiado.
+
+## 8. Idempotencia y concurrencia
+
+- Clave idempotente estable por fill/evento; no generar una nueva clave en cada reintento.
+- UNIQUE en fill idempotency, secuencia por orden, ledger fill_id, asset movement fill_id y consumo de reserva fill_id.
+- Si llega un duplicado idéntico, devolver el resultado ya contabilizado; si la misma clave trae payload distinto, conflicto y bloqueo.
+- Bloquear por cartera/orden y, para inventario, por cartera+activo.
+- Usar constraints como última barrera, no depender solo de comprobaciones Python.
+- En SQLite, usar transacciones de escritura adecuadas y comprobar el comportamiento de locks; en PostgreSQL, SELECT ... FOR UPDATE y constraints.
+- Nunca capturar una violación de unicidad para continuar con efectos parciales.
+
+## 9. Migración, datos legacy y rollback
+
+La futura migración debe:
+1. Añadir columnas nullable al fill y al ledger; crear claves/índices necesarios.
+2. Crear tabla de movimientos base, triggers de inmutabilidad y FKs/constraints.
+3. Crear triggers que exijan identidad en nuevos fills.
+4. Mantener intactas las filas legacy y sus claves.
+5. No crear movimientos de activo ni postings de ledger retroactivos para fills antiguos.
+6. Ejecutar validación de integridad y pruebas de migración desde bases vacías y desde cada versión soportada.
+
+La migración debe ser reversible solo mientras no haya liquidaciones nuevas. Si ya existen movimientos económicos, downgrade destructivo no es aceptable: debe abortar con explicación o requerir un procedimiento de exportación/reconciliación explícito. No eliminar ni reconstruir datos contables para hacer pasar un rollback.
+
+## 10. Matriz mínima de pruebas antes de implementar
+
+### Esquema y migración
+- SQLite y PostgreSQL: migración limpia, actualización desde versión previa, constraints, FKs, triggers.
+- Verificar que fills legacy siguen intactos y no aparecen en inventario.
+- Rechazar nuevo fill sin acción/base/quote/regla/version.
+- Rechazar UPDATE/DELETE en fills, ledger de fill y asset movements.
+
+### Contabilidad
+- BUY: ledger negativo exacto, inventario base positivo exacto, fee USDT incluida una vez.
+- SELL: ledger positivo neto, inventario base negativo; solo después de habilitar reserva/lock de inventario.
+- Rechazar fee en moneda distinta de USDT.
+- Rechazar mismatch entre cantidad×precio y quote_quantity, activos o versión de regla.
+- Rechazar cantidad/importe fuera de precisión; sin redondeo silencioso.
+
+### Atomicidad e idempotencia
+- Inyectar fallo después de cada inserción/actualización y comprobar rollback total.
+- Repetir el mismo fill y comprobar un único ledger posting, un movimiento base y un consumo de reserva.
+- Reutilizar idempotency key con payload distinto y comprobar conflicto.
+- Dos BUY concurrentes no pueden sobreconsumir efectivo reservado.
+- Dos SELL concurrentes no pueden vender más inventario del disponible.
+- Fill parcial seguido de otro fill y cancelación: consumo acumulado correcto y liberación exacta del remanente.
+- Cualquier discrepancia entre libro y proyección bloquea nuevas operaciones y requiere conciliación.
+
+## 11. Orden de implementación recomendado
+
+1. Aprobar primero el contrato de política de riesgo versionada y definir equity/valoración sin llamar equity al saldo de efectivo.
+2. Cerrar el contrato de liquidación y la identidad congelada del fill.
+3. Implementar migración de esquema, constraints, triggers y pruebas SQLite/PostgreSQL; todavía sin fill applier.
+4. Implementar ledger posting y libro de activos en una transacción de servicio aislada, con pruebas exhaustivas.
+5. Implementar consumo parcial/liberación parcial de reservas BUY y lifecycle.
+6. Implementar matching/fill applier solo después de aprobar política de riesgo y superar todos los gates.
+7. Mantener SELL deshabilitado hasta que el bloqueo de inventario y las pruebas de concurrencia estén completas.
+8. Portar el contrato económico al SQLite PAPER de Android con Decimal/TEXT y pruebas Chaquopy reales; no asumir que las migraciones Alembic se ejecutan dentro de Android.
+
+## 12. Decisiones aún no autorizadas
+
+- Parámetros cuantitativos y límites de riesgo.
+- Fórmula de equity total y valoración de inventario no realizado.
+- Aprobación formal de política de riesgo.
+- Activación de SELL y reserva de inventario.
+- Matching/fill applier y cualquier ciclo automático.
+- Cualquier operación real o integración privada de exchange.
+
+**Conclusión:** primero se construye un libro contable auditable; las posiciones son proyecciones, no dinero ni inventario. Ningún fill futuro se considera liquidado si no produce, en la misma transacción, un posting de efectivo y un movimiento del activo base con referencias únicas. Hasta aprobar el riesgo y probar esas invariantes, el sistema permanece en modo diagnóstico/PAPER no ejecutable.
