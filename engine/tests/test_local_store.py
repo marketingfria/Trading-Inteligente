@@ -286,3 +286,61 @@ def test_public_store_operations_close_each_sqlite_connection(tmp_path, monkeypa
     for connection in opened:
         with pytest.raises(sqlite3.ProgrammingError, match="closed"):
             connection.execute("SELECT 1")
+
+
+@pytest.mark.parametrize(
+    ("movement_type", "amount", "key"),
+    [
+        ("DEPOSIT", "25", "atomic-deposit-01"),
+        ("WITHDRAWAL", "25", "atomic-withdraw-01"),
+    ],
+)
+def test_cash_movement_insert_failure_is_atomic(tmp_path, movement_type, amount, key):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLitePaperStore(path)
+    store.create_portfolio("100")
+
+    trigger_name = f"reject_{movement_type.lower()}"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            f"""
+            CREATE TRIGGER {trigger_name}
+            BEFORE INSERT ON paper_ledger_entries
+            WHEN NEW.entry_type = '{movement_type}'
+            BEGIN
+                SELECT RAISE(ABORT, 'injected ledger write failure');
+            END
+            """
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="injected ledger write failure"):
+        store.post_cash_movement(movement_type, amount, idempotency_key=key)
+
+    snapshot = store.snapshot()
+    assert snapshot.ledger_balance == Decimal("100")
+    assert snapshot.ledger_entries == 1
+    assert len(store.ledger()) == 1
+
+
+def test_concurrent_idempotent_deposit_creates_one_ledger_entry(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    path = tmp_path / "paper.sqlite3"
+    SQLitePaperStore(path).create_portfolio("100")
+    barrier = Barrier(2)
+
+    def post_same_deposit():
+        store = SQLitePaperStore(path)
+        barrier.wait(timeout=5)
+        return store.post_cash_movement(
+            "DEPOSIT", "7.5", idempotency_key="concurrent-deposit-01"
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first, second = list(executor.map(lambda _: post_same_deposit(), range(2)))
+
+    assert first.entry_id == second.entry_id
+    snapshot = SQLitePaperStore(path).snapshot()
+    assert snapshot.ledger_balance == Decimal("107.5")
+    assert snapshot.ledger_entries == 2
