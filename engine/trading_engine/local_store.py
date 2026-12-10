@@ -91,6 +91,19 @@ def canonical_decimal(value: Decimal | str) -> str:
     return rendered
 
 
+def _decimal_from_storage(value: object) -> Decimal:
+    """Load only canonical decimal TEXT; never repair corrupted ledger data."""
+    if not isinstance(value, str):
+        raise LocalStoreInvariantError("El ledger contiene un importe que no es TEXT.")
+    try:
+        canonical = canonical_decimal(value)
+    except (TypeError, ValueError) as exc:
+        raise LocalStoreInvariantError("El ledger contiene un importe decimal inválido.") from exc
+    if canonical != value:
+        raise LocalStoreInvariantError("El ledger contiene un importe decimal no canónico.")
+    return Decimal(value)
+
+
 def _validate_key(value: str) -> None:
     if not isinstance(value, str) or _KEY_PATTERN.fullmatch(value) is None:
         raise ValueError("idempotency_key debe tener entre 8 y 128 caracteres permitidos.")
@@ -332,7 +345,7 @@ class SQLitePaperStore:
             "SELECT amount FROM paper_ledger_entries WHERE portfolio_id=?",
             (portfolio_id,),
         ).fetchall()
-        return sum((Decimal(row["amount"]) for row in rows), Decimal("0"))
+        return sum((_decimal_from_storage(row["amount"]) for row in rows), Decimal("0"))
 
     @classmethod
     def _snapshot_from_connection(
@@ -357,7 +370,7 @@ class SQLitePaperStore:
         return LocalLedgerEntry(
             entry_id=row["entry_id"],
             entry_type=row["entry_type"],
-            amount=Decimal(row["amount"]),
+            amount=_decimal_from_storage(row["amount"]),
             currency="USDT",
             description=row["description"],
             idempotency_key=row["idempotency_key"],
