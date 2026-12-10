@@ -15,11 +15,13 @@ from trading_engine.local_store import (
 def test_canonical_decimal_uses_exact_text_and_no_exponent():
     assert canonical_decimal(Decimal("1000.00000000")) == "1000"
     assert canonical_decimal("1.23000000") == "1.23"
-    assert canonical_decimal("1E+3") == "1000"
     assert canonical_decimal("-0.00000000") == "0"
 
 
-@pytest.mark.parametrize("value", [1.25, True, False, float("nan"), "NaN", "Infinity"])
+@pytest.mark.parametrize(
+    "value",
+    [1.25, True, False, float("nan"), "NaN", "Infinity", "1E+3", " 1", "1 ", "+1", "1,25", "１.２"],
+)
 def test_canonical_decimal_rejects_unsafe_values(value):
     with pytest.raises((TypeError, ValueError)):
         canonical_decimal(value)
