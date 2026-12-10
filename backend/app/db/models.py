@@ -642,7 +642,7 @@ class PaperAssetMovementModel(Base):
         ForeignKeyConstraint(["fill_id", "order_id", "asset"], ["paper_fills.id", "paper_fills.order_id", "paper_fills.base_asset"], name="fk_paper_asset_movements_fill_asset", ondelete="RESTRICT"),
         CheckConstraint("movement_type = 'FILL_BUY'", name="ck_paper_asset_movements_type"),
         CheckConstraint("amount > 0", name="ck_paper_asset_movements_amount_positive"),
-        CheckConstraint("length(trim(asset)) > 0", name="ck_paper_asset_movements_asset_present"),
+        CheckConstraint("length(trim(asset)) > 0 AND asset = upper(asset)", name="ck_paper_asset_movements_asset_present"),
         Index("ix_paper_asset_movements_portfolio_asset", "portfolio_id", "asset", "created_at"),
     )
 
