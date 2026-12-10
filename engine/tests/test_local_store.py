@@ -263,3 +263,26 @@ def test_recovery_rejects_portfolio_without_initial_deposit(tmp_path):
 
     with pytest.raises(LocalStoreInvariantError, match="depósito inicial"):
         SQLitePaperStore(path)
+
+
+def test_public_store_operations_close_each_sqlite_connection(tmp_path, monkeypatch):
+    store = SQLitePaperStore(tmp_path / "paper.sqlite3")
+    opened = []
+    original_connect = store._connect
+
+    def tracked_connect():
+        connection = original_connect()
+        opened.append(connection)
+        return connection
+
+    monkeypatch.setattr(store, "_connect", tracked_connect)
+
+    store.create_portfolio("100")
+    store.post_cash_movement("DEPOSIT", "5", idempotency_key="deposit-close-01")
+    store.snapshot()
+    store.ledger()
+
+    assert len(opened) >= 5
+    for connection in opened:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            connection.execute("SELECT 1")
