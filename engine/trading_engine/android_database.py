@@ -141,15 +141,15 @@ def migrate_database(
         current_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
         recorded_versions = [int(row["version"]) for row in history]
 
+        if current_version > len(ordered):
+            raise LocalDatabaseError(
+                "La base de datos fue creada por una versión más reciente de la aplicación."
+            )
         if recorded_versions != list(range(1, len(recorded_versions) + 1)):
             raise LocalDatabaseError("El historial de migraciones tiene saltos o versiones duplicadas.")
         if current_version != len(recorded_versions):
             raise LocalDatabaseError(
                 "PRAGMA user_version no coincide con el historial de migraciones."
-            )
-        if current_version > len(ordered):
-            raise LocalDatabaseError(
-                "La base de datos fue creada por una versión más reciente de la aplicación."
             )
 
         for row in history:
