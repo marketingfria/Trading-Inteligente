@@ -235,3 +235,50 @@ def test_cancel_paper_order_rolls_back_if_failure_occurs_after_execution_event_i
         assert lifecycle.version == 1
         assert execution_events == []
         assert [item.action for item in audit_events] == ["CREATED"]
+
+
+def test_create_idempotent_response_uses_lifecycle_not_legacy_status(paper_order_runtime):
+    factory, service = paper_order_runtime
+    created = service.create(_order())
+    with factory.begin() as session:
+        order = session.get(PaperOrderModel, str(created.order_id))
+        order.status = "CANCELLED"  # Legacy field is not the lifecycle authority.
+
+    replay = service.create(_order())
+
+    assert replay.status == "AWAITING_PRICE"
+    assert replay.decision == "ALREADY_CREATED"
+
+
+def test_cancel_uses_lifecycle_when_legacy_status_diverges(paper_order_runtime):
+    factory, service = paper_order_runtime
+    created = service.create(_order())
+    with factory.begin() as session:
+        order = session.get(PaperOrderModel, str(created.order_id))
+        order.status = "CANCELLED"  # Legacy field must not block a valid lifecycle transition.
+
+    result = service.cancel(
+        created.order_id, CancelPaperOrder(idempotency_key="cancel-lifecycle-authority-01")
+    )
+
+    assert result.status == "CANCELLED"
+    assert result.decision == "CANCELLED"
+    with factory() as session:
+        lifecycle = session.scalar(select(PaperOrderLifecycleModel).where(
+            PaperOrderLifecycleModel.order_id == str(created.order_id)
+        ))
+        assert lifecycle.status == "CANCELLED"
+        assert lifecycle.version == 2
+
+
+def test_create_idempotent_replay_fails_closed_when_lifecycle_is_missing(paper_order_runtime):
+    factory, service = paper_order_runtime
+    created = service.create(_order())
+    with factory.begin() as session:
+        lifecycle = session.scalar(select(PaperOrderLifecycleModel).where(
+            PaperOrderLifecycleModel.order_id == str(created.order_id)
+        ))
+        session.delete(lifecycle)
+
+    with pytest.raises(Exception, match="proyección de ciclo de vida"):
+        service.create(_order())
