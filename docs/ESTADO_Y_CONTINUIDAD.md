@@ -1066,3 +1066,12 @@ Al retomar el proyecto:
 - **CI de la implementación aún no está confirmada.** La consulta de ejecuciones para el último SHA no devolvió runs ni estados; no se interpreta como SUCCESS. Revisar la asociación del workflow y ejecutar/esperar la CI correspondiente antes de declarar superada esta fase.
 - La cobertura aún no incluye un fill completo contabilizado con su posting, movimiento base y consumo de reserva, ni pruebas de concurrencia del snapshot. No exponer endpoint todavía.
 - No se calculan equity/PnL; no se habilita fill applier, matching, SELL/SHORT ni ejecución PAPER autónoma. PR #3 sigue abierto, draft y sin fusionar.
+
+
+
+### 74.1 Ajustes de cierre de la primera implementación
+
+- Último ajuste del lector: commit 9074f9cb0db15099d28be022649f58b7ee2aacb6. Añade detección de saldo acumulado negativo, suma reconstruida de reservas activas superior al efectivo contable y cardinalidad del movimiento RESERVED inicial.
+- También se valida que el fill coincida con su orden y evento de ejecución, y que una reserva con saldo activo no pertenezca a una orden terminal.
+- Se confirmó que PR #3 sigue abierto, draft, sin fusionar y con la misma rama base.
+- Para el SHA 9074f9cb0db15099d28be022649f58b7ee2aacb6, GitHub no devuelve todavía ejecuciones de workflow ni estados de commit. Por tanto, las pruebas nuevas siguen **pendientes de CI**; el éxito anterior 48605106811 no cubre estos cambios.
