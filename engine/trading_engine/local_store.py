@@ -141,8 +141,12 @@ class SQLitePaperStore:
     def initialize(self) -> None:
         # Economic tables are created by the same checksummed migration chain
         # as metadata; opening the store never creates a parallel schema history.
-        with self._connection():
-            pass
+        with self._connection() as connection:
+            portfolio = connection.execute(
+                "SELECT portfolio_id FROM paper_portfolios LIMIT 1"
+            ).fetchone()
+            if portfolio is not None:
+                self._audit_portfolio_ledger(connection, portfolio["portfolio_id"])
 
     def create_portfolio(
         self,
@@ -274,18 +278,73 @@ class SQLitePaperStore:
 
     def ledger(self) -> tuple[LocalLedgerEntry, ...]:
         with self._connect() as connection:
+            portfolio = connection.execute(
+                "SELECT portfolio_id FROM paper_portfolios LIMIT 1"
+            ).fetchone()
+            if portfolio is None:
+                raise LocalStoreInvariantError("No existe una cartera PAPER inicializada.")
+            self._audit_portfolio_ledger(connection, portfolio["portfolio_id"])
             rows = connection.execute(
                 "SELECT * FROM paper_ledger_entries ORDER BY created_at, rowid"
             ).fetchall()
             return tuple(self._entry_from_row(row) for row in rows)
 
     @staticmethod
-    def _balance_from_connection(connection: sqlite3.Connection, portfolio_id: str) -> Decimal:
+    def _audit_portfolio_ledger(
+        connection: sqlite3.Connection, portfolio_id: str
+    ) -> Decimal:
+        portfolios = connection.execute(
+            "SELECT COUNT(*) AS count FROM paper_portfolios"
+        ).fetchone()["count"]
+        if portfolios != 1:
+            raise LocalStoreInvariantError(
+                "El almacén debe contener exactamente una cartera PAPER."
+            )
+
         rows = connection.execute(
-            "SELECT amount FROM paper_ledger_entries WHERE portfolio_id=?",
+            """
+            SELECT entry_type, amount, currency
+            FROM paper_ledger_entries
+            WHERE portfolio_id=?
+            ORDER BY created_at, rowid
+            """,
             (portfolio_id,),
         ).fetchall()
-        return sum((_decimal_from_storage(row["amount"]) for row in rows), Decimal("0"))
+        if not rows:
+            raise LocalStoreInvariantError("La cartera PAPER no tiene depósito inicial.")
+
+        initial_deposits = 0
+        balance = Decimal("0")
+        for row in rows:
+            entry_type = row["entry_type"]
+            amount = _decimal_from_storage(row["amount"])
+            if row["currency"] != "USDT":
+                raise LocalStoreInvariantError("El ledger contiene una moneda no admitida.")
+            if entry_type == "INITIAL_DEPOSIT":
+                initial_deposits += 1
+                if amount <= 0:
+                    raise LocalStoreInvariantError("El depósito inicial debe ser positivo.")
+            elif entry_type == "DEPOSIT":
+                if amount <= 0:
+                    raise LocalStoreInvariantError("Un depósito debe tener importe positivo.")
+            elif entry_type == "WITHDRAWAL":
+                if amount >= 0:
+                    raise LocalStoreInvariantError("Un retiro debe tener importe negativo.")
+            else:
+                raise LocalStoreInvariantError("El ledger contiene un tipo de movimiento desconocido.")
+            balance += amount
+
+        if initial_deposits != 1:
+            raise LocalStoreInvariantError(
+                "La cartera debe tener exactamente un depósito inicial."
+            )
+        if balance < 0:
+            raise LocalStoreInvariantError("El ledger PAPER contiene saldo negativo.")
+        return balance
+
+    @classmethod
+    def _balance_from_connection(cls, connection: sqlite3.Connection, portfolio_id: str) -> Decimal:
+        return cls._audit_portfolio_ledger(connection, portfolio_id)
 
     @classmethod
     def _snapshot_from_connection(
