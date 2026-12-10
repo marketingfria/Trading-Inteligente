@@ -307,3 +307,25 @@ No se ejecutó downgrade ni se alteró 0022 en esta revisión. Antes de permitir
 - Ejecutar rollback con y sin nuevas liquidaciones: sin datos runtime debe ser explícito y reversible; con cualquier dato económico debe abortar sin borrar registros.
 
 **Resultado de esta auditoría:** el diseño de vínculos directos es viable en principio, pero exige la clave compuesta de paper_orders, la ampliación explícita del validador del ledger y una actualización del cálculo de reservas para lifecycle parcial. Se detectó además el riesgo de pérdida de historial en el downgrade de 0022. No se creó migración, no se cambió el motor y no se habilitó ejecución.
+
+
+## 15. Salvaguarda de downgrade de la migración 0022 (10-12-2026)
+
+La precaución descrita en la sección 14.4 ya fue corregida en código y probada.
+
+- Commit de implementación: `ac3fa1aadfc7d5d65a83bf07ffc5fbf7209f4298`.
+- Commit de prueba: `968015b2bb0be61443b60ddd51d7895ba7e40da3`.
+- Archivo: `backend/alembic/versions/0022_paper_reservation_movements.py`.
+- Prueba: `backend/tests/test_paper_reservation_movement_migration.py`.
+
+El downgrade cuenta las filas cuya `idempotency_key` no pertenece al prefijo reservado `migration-0022-`. Si encuentra una sola, aborta con `RuntimeError` antes de eliminar la tabla, índices o triggers. La migración 0022 usa ese prefijo para sus filas determinísticas de backfill (`migration-0022-reserved-...` y `migration-0022-closed-...`). Los servicios runtime actuales generan claves distintas, por lo que su historial impide el downgrade.
+
+La prueba comprueba ambos escenarios en SQLite:
+1. El downgrade limpio puede retirar la tabla cuando solo existen filas del backfill y conserva las cabeceras históricas de reservas.
+2. Después de volver a migrar y añadir un movimiento con clave runtime, el downgrade falla y tanto la tabla como el registro permanecen.
+
+La ejecución CI `48592492364`, asociada al SHA exacto `968015b2bb0be61443b60ddd51d7895ba7e40da3`, terminó en `SUCCESS`. Incluyó la prueba automatizada, validación de migración PostgreSQL, pruebas contra PostgreSQL, validación de Docker Compose, smoke tests de Docker y validación del backup completo.
+
+**Límite de la garantía:** la prueba de downgrade con fila runtime se ejecuta explícitamente en SQLite; PostgreSQL pasó la validación de migración y el conjunto de pruebas CI, pero no se debe describir esta prueba específica de downgrade como ejecutada en ambos motores. La protección evita la pérdida accidental por rollback; no sustituye un procedimiento de backup, exportación y reconciliación.
+
+Con esta corrección, la salvaguarda de downgrade de 0022 queda cerrada. El diseño del libro de activos sigue siendo una propuesta: no se ha creado `paper_asset_movements`, no hay fill applier, la política de riesgo continúa sin aprobar y no se habilita ejecución PAPER automática ni operaciones reales.
