@@ -182,7 +182,8 @@ def run_probe(private_data_dir: str) -> str:
 
         # Exercise the actual PAPER cash-ledger store and Decimal/TEXT
         # round-trip under the Android Python + SQLite runtime.
-        wallet_db_path = root / "paper-wallet.sqlite3"
+        # Use the same migrated database as metadata and process-restart checks.
+        wallet_db_path = paper_db_path
         wallet_store = SQLitePaperStore(wallet_db_path)
         wallet_store.create_portfolio("1000")
         wallet_store.post_cash_movement(
