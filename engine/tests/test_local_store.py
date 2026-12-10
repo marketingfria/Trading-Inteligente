@@ -178,3 +178,41 @@ def test_snapshot_requires_an_initialized_portfolio(tmp_path):
 
     with pytest.raises(LocalStoreInvariantError):
         store.snapshot()
+
+
+def test_database_constraints_reject_invalid_ledger_signs(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLitePaperStore(path)
+    portfolio = store.create_portfolio("100")
+
+    with sqlite3.connect(path) as connection:
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """INSERT INTO paper_ledger_entries
+                (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+                VALUES ('bad-deposit-0001', ?, 'DEPOSIT', '-5', 'USDT', 'invalid', 'bad-deposit-0001')""",
+                (portfolio.portfolio_id,),
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """INSERT INTO paper_ledger_entries
+                (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+                VALUES ('bad-withdraw-001', ?, 'WITHDRAWAL', '5', 'USDT', 'invalid', 'bad-withdraw-001')""",
+                (portfolio.portfolio_id,),
+            )
+
+
+def test_local_store_uses_shared_versioned_migration_history(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLitePaperStore(path)
+    store.create_portfolio("100")
+
+    with sqlite3.connect(path) as connection:
+        versions = connection.execute(
+            "SELECT version FROM paper_schema_migrations ORDER BY version"
+        ).fetchall()
+        assert versions == [(1,), (2,)]
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+        ).fetchone() is None
