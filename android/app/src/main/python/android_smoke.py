@@ -13,6 +13,7 @@ import uuid
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy import create_engine, text
 
+from trading_engine.android_database import connect_local_database
 from trading_engine.android_persistence import (
     PERSISTENCE_PASS,
     check_android_persistence,
@@ -47,6 +48,7 @@ def run_probe(private_data_dir: str) -> str:
         "python": sys.version.split()[0],
         "ed25519": "NOT_TESTED",
         "sqlalchemy_sqlite": "NOT_TESTED",
+        "paper_database": "NOT_TESTED",
         "trusted_keys": "NOT_TESTED",
         "replay_protection": "NOT_TESTED",
         "domain_contracts": "NOT_TESTED",
@@ -123,6 +125,40 @@ def run_probe(private_data_dir: str) -> str:
         finally:
             reopened_engine.dispose()
         result["sqlalchemy_sqlite"] = "PASS"
+
+        # Exercise the new versioned PAPER database foundation in the
+        # Android app-private directory, including WAL and close/reopen.
+        paper_db_path = root / "paper-store.sqlite3"
+        paper_connection = connect_local_database(paper_db_path)
+        try:
+            if str(paper_connection.execute("PRAGMA journal_mode").fetchone()[0]).lower() != "wal":
+                raise RuntimeError("La base PAPER no activó WAL en Android.")
+            if paper_connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+                raise RuntimeError("La base PAPER no activó claves foráneas.")
+            if paper_connection.execute("PRAGMA user_version").fetchone()[0] != 1:
+                raise RuntimeError("La versión inicial de la base PAPER no es 1.")
+            paper_connection.execute(
+                "INSERT OR REPLACE INTO paper_store_metadata (key, value) VALUES (?, ?)",
+                ("android_smoke_marker", _PROCESS_ID),
+            )
+        finally:
+            paper_connection.close()
+
+        reopened_paper = connect_local_database(paper_db_path)
+        try:
+            marker_row = reopened_paper.execute(
+                "SELECT value FROM paper_store_metadata WHERE key = ?",
+                ("android_smoke_marker",),
+            ).fetchone()
+            if marker_row is None or marker_row["value"] != _PROCESS_ID:
+                raise RuntimeError("La base PAPER no conservó datos tras cerrar y reabrir.")
+            if reopened_paper.execute(
+                "SELECT COUNT(*) FROM paper_schema_migrations"
+            ).fetchone()[0] != 1:
+                raise RuntimeError("La migración inicial se duplicó al reabrir la base.")
+        finally:
+            reopened_paper.close()
+        result["paper_database"] = "PASS"
 
         private_key = Ed25519PrivateKey.generate()
         public_key = private_key.public_key()
