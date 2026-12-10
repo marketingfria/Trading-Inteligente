@@ -563,3 +563,57 @@ El lector debe producir un informe por cartera y por fill, sin insertar, actuali
 - Límite deliberado: todavía no se ha probado un fill completo con posting, movimiento base y consumo real de reserva; tampoco concurrencia bajo carga. No exponer endpoint ni usar el informe para autorizar ejecución hasta ampliar esas pruebas.
 - Los commits de implementación y pruebas están en la rama del PR #3. CI de este nuevo código está pendiente de confirmación; no declarar esta fase superada hasta revisar los resultados del SHA exacto.
 - No se ha implementado equity/PnL, fill applier, matching, SELL/SHORT ni ejecución PAPER autónoma.
+
+
+
+## 20. Auditoría del ciclo de vida de reservas y cancelación — 2026-12-10
+
+### 20.1 Código inspeccionado
+
+- `backend/app/services/paper_order_service.py`
+- `backend/app/services/paper_cash_reservation_service.py`
+- `backend/app/services/portfolio_service.py`
+- `backend/tests/test_paper_order_service.py`
+- `backend/tests/test_paper_cash_reservation_service.py`
+
+### 20.2 Comportamiento confirmado
+
+1. **Creación:** `PaperOrderService.create()` crea intención, lifecycle y evento CREATED con estado `AWAITING_PRICE`. No crea reserva ni evalúa/autoriza riesgo.
+2. **Reserva:** `PaperCashReservationService.reserve()` solo admite orden legacy `AWAITING_PRICE` y proyección lifecycle `AWAITING_PRICE`. La creación de reserva, movimiento RESERVED de secuencia 1 y proyección ACTIVE se hace en una única transacción. La reserva declara expresamente que no autoriza ejecución.
+3. **Cancelación actual:** `PaperOrderService.cancel()` solo admite orden y lifecycle `AWAITING_PRICE`. Si existe reserva, exige reserva ACTIVE, proyección ACTIVE cuyo remanente sea exactamente el importe original y un único movimiento RESERVED por el importe completo. Después registra evento de ejecución CANCELLED, movimiento RELEASED íntegro, resuelve proyección y actualiza orden/lifecycle en la misma transacción.
+4. **Idempotencia y rollback:** las pruebas cubren repetición de cancelación, clave reutilizada para otra orden, dos cancelaciones concurrentes, fallo inyectado tras insertar el evento y cancelación durante consulta PERCENT_PRICE. La transacción evita dejar una cancelación o reserva a medias.
+5. **Saldo disponible:** `PortfolioService._active_reserved_cash()` reconstruye el remanente como RESERVED menos CONSUMED y RELEASED y compara el resultado con la proyección; sin embargo, actualmente exige orden y lifecycle `AWAITING_PRICE`, reserva ACTIVE y remanente positivo. Un estado parcial no puede pasar por esta ruta.
+6. **Conciliador nuevo:** el lector read-only ya inspecciona estados OPEN/PARTIALLY_FILLED y referencias de consumo en sus fixtures/contrato, pero esto no convierte los servicios de reserva, cartera o cancelación en escritores compatibles con fills parciales.
+
+### 20.3 Brechas confirmadas
+
+- No existe todavía un servicio de consumo parcial de reserva conectado a un fill contabilizado.
+- La cancelación actual no admite órdenes parcialmente ejecutadas: no calcula ni libera el remanente tras uno o más consumos; rechaza cualquier reserva cuyo historial ya no sea exactamente RESERVED inicial.
+- La cartera tampoco puede calcular efectivo reservado para órdenes OPEN/PARTIALLY_FILLED; su filtro estricto bloquea esos estados, en vez de calcular un saldo potencialmente incorrecto.
+- En el código de servicio inspeccionado no se encontró un flujo de expiración que registre evento EXPIRED, libere el remanente y resuelva lifecycle/proyección de forma atómica. No debe simularse la expiración cambiando solo el estado de la orden.
+- Las pruebas actuales validan correctamente cancelación íntegra sin fills, concurrencia e idempotencia. No prueban cancelación parcial, consumo parcial por fill ni expiración; no hay un writer de fills que pueda probar esos recorridos de extremo a extremo.
+
+### 20.4 Decisión técnica
+
+**No modificar ahora** el filtro de `_active_reserved_cash()`, la cancelación ni los estados para aceptar OPEN/PARTIALLY_FILLED. Hacerlo de forma aislada podría liberar efectivo ya comprometido, contar dos veces el efectivo o dejar una reserva y su proyección divergentes.
+
+Antes de implementar el ciclo parcial, cerrar un contrato único que defina:
+
+1. Transiciones válidas de orden y lifecycle, con versiones monotónicas y eventos de ejecución idempotentes.
+2. Para cada fill: consumo exacto de reserva por el coste liquidado (nominal + fee USDT), secuencia única, referencia al fill/evento y límite acumulado que nunca exceda RESERVED.
+3. Remanente = RESERVED − CONSUMED − RELEASED; proyección ACTIVE solo si el remanente es positivo. Cierre RESOLVED únicamente cuando el remanente sea cero.
+4. Cancelación de orden parcialmente ejecutada: conservar fills contabilizados, liberar exclusivamente el remanente, y cambiar orden/lifecycle/reserva en una transacción atómica.
+5. Expiración: mismo patrón atómico de liberación del remanente, con política explícita de vencimiento, evento EXPIRED idempotente y protección frente a carrera con fill/cancelación.
+6. Locks y orden de adquisición coherentes entre cartera, orden, reserva, proyección y movimientos; revalidar estado después de obtener locks.
+7. Pruebas SQLite y PostgreSQL para fill parcial, varios fills, consumo duplicado, consumo superior, cancelación parcial, expiración, carreras fill-vs-cancel/expire, reintentos y rollback inyectado.
+
+### 20.5 Secuencia autorizada
+
+- Mantener la lectura de conciliación como única capacidad que reconoce evidencia de fills parciales.
+- Diseñar y revisar el contrato de lifecycle/reservas sin habilitar escrituras económicas.
+- Implementar después, en una fase separada y bajo pruebas SQLite/PostgreSQL, los servicios atómicos de consumo y resolución parcial.
+- Solo integrar esos servicios con el fill applier tras completar la política de riesgo versionada y su aprobación, la contabilidad de inventario y los controles fail-closed.
+- No habilitar SELL/SHORT, matching autónomo, ejecución real ni claves privadas.
+
+**Conclusión:** el comportamiento actual es coherente para órdenes pendientes sin fills y cancelación íntegra. La incompatibilidad con estados parciales es una limitación real, pero no un defecto que deba corregirse con un cambio aislado mientras no exista un flujo de fills. La decisión correcta es conservar el bloqueo y cerrar el contrato antes de ampliar el ciclo.
+
