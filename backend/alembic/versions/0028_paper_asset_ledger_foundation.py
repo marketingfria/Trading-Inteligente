@@ -169,7 +169,7 @@ def _postgres_triggers() -> None:
         BEGIN
             IF TG_OP = 'INSERT' OR TG_OP = 'UPDATE' THEN
                 IF (NEW.fill_id IS NULL) <> (NEW.order_id IS NULL)
-                   OR (NEW.fill_id IS NULL AND NEW.entry_type = 'PAPER_BUY_SETTLEMENT')
+                   OR (NEW.fill_id IS NULL AND NEW.entry_type NOT IN ('INITIAL_DEPOSIT', 'DEPOSIT', 'WITHDRAWAL'))
                    OR (NEW.fill_id IS NOT NULL AND (
                      NEW.entry_type <> 'PAPER_BUY_SETTLEMENT'
                      OR NEW.amount >= 0 OR NEW.currency <> 'USDT'
@@ -246,11 +246,11 @@ def upgrade() -> None:
     # order/rule/fill identity, not merely that an identifier exists.
     op.create_index("uq_paper_orders_id_portfolio", "paper_orders", ["id", "portfolio_id"], unique=True)
     op.create_index(
-        "uq_paper_orders_id_market_intent", "paper_orders",
+        "uq_paper_orders_id_symbol_side_action", "paper_orders",
         ["id", "symbol", "side", "trade_action"], unique=True,
     )
     op.create_index(
-        "uq_paper_trading_rules_identity", "paper_trading_rules",
+        "uq_paper_trading_rules_identity_snapshot", "paper_trading_rules",
         ["id", "version", "symbol", "quote_currency", "base_asset"], unique=True,
     )
 
@@ -266,11 +266,11 @@ def upgrade() -> None:
         op.add_column("paper_fills", sa.Column(name, column, nullable=True))
 
     op.create_index(
-        "uq_paper_fills_id_order_quote_asset", "paper_fills",
+        "uq_paper_fills_id_order_quote", "paper_fills",
         ["id", "order_id", "quote_asset"], unique=True,
     )
     op.create_index(
-        "uq_paper_fills_id_order_base_asset", "paper_fills",
+        "uq_paper_fills_id_order_base", "paper_fills",
         ["id", "order_id", "base_asset"], unique=True,
     )
 
@@ -292,7 +292,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint("amount > 0", name="ck_paper_asset_movements_amount_positive"),
         sa.CheckConstraint("movement_type = 'FILL_BUY'", name="ck_paper_asset_movements_type"),
-        sa.CheckConstraint("length(trim(asset)) > 0 AND asset = upper(asset)", name="ck_paper_asset_movements_asset"),
+        sa.CheckConstraint("length(trim(asset)) > 0", name="ck_paper_asset_movements_asset_present"),
         sa.ForeignKeyConstraint(
             ["order_id", "portfolio_id"], ["paper_orders.id", "paper_orders.portfolio_id"],
             name="fk_paper_asset_movements_order_portfolio", ondelete="RESTRICT",
@@ -300,7 +300,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["fill_id", "order_id", "asset"],
             ["paper_fills.id", "paper_fills.order_id", "paper_fills.base_asset"],
-            name="fk_paper_asset_movements_fill_order_asset", ondelete="RESTRICT",
+            name="fk_paper_asset_movements_fill_asset", ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("fill_id", name="uq_paper_asset_movements_fill_id"),
@@ -313,7 +313,7 @@ def upgrade() -> None:
 
     if bind.dialect.name == "postgresql":
         op.create_foreign_key(
-            "fk_paper_fills_order_market_identity", "paper_fills", "paper_orders",
+            "fk_paper_fills_order_identity", "paper_fills", "paper_orders",
             ["order_id", "symbol", "side", "trade_action"],
             ["id", "symbol", "side", "trade_action"], ondelete="RESTRICT",
         )
@@ -332,17 +332,13 @@ def upgrade() -> None:
             "AND trading_rule_id IS NOT NULL AND trading_rule_version IS NOT NULL)",
         )
         op.create_check_constraint(
-            "ck_ledger_entries_fill_order_pair", "ledger_entries",
-            "(fill_id IS NULL AND order_id IS NULL) OR (fill_id IS NOT NULL AND order_id IS NOT NULL)",
-        )
-        op.create_check_constraint(
-            "ck_ledger_entries_paper_settlement_type", "ledger_entries",
-            "(fill_id IS NULL AND entry_type <> 'PAPER_BUY_SETTLEMENT') OR "
-            "(fill_id IS NOT NULL AND entry_type = 'PAPER_BUY_SETTLEMENT' "
+            "ck_ledger_entries_paper_settlement_shape", "ledger_entries",
+            "(order_id IS NULL AND fill_id IS NULL AND entry_type IN ('INITIAL_DEPOSIT', 'DEPOSIT', 'WITHDRAWAL')) OR "
+            "(order_id IS NOT NULL AND fill_id IS NOT NULL AND entry_type = 'PAPER_BUY_SETTLEMENT' "
             "AND amount < 0 AND currency = 'USDT')",
         )
         op.create_foreign_key(
-            "fk_ledger_entries_fill_order_currency", "ledger_entries", "paper_fills",
+            "fk_ledger_entries_fill_order_quote", "ledger_entries", "paper_fills",
             ["fill_id", "order_id", "currency"], ["id", "order_id", "quote_asset"],
             ondelete="RESTRICT",
         )
@@ -397,12 +393,11 @@ def downgrade() -> None:
         op.execute("DROP FUNCTION IF EXISTS guard_paper_fill_identity()")
         for name, table in (
             ("fk_ledger_entries_order_portfolio", "ledger_entries"),
-            ("fk_ledger_entries_fill_order_currency", "ledger_entries"),
-            ("ck_ledger_entries_paper_settlement_type", "ledger_entries"),
-            ("ck_ledger_entries_fill_order_pair", "ledger_entries"),
+            ("fk_ledger_entries_fill_order_quote", "ledger_entries"),
+            ("ck_ledger_entries_paper_settlement_shape", "ledger_entries"),
             ("ck_paper_fills_identity_complete", "paper_fills"),
             ("fk_paper_fills_rule_identity", "paper_fills"),
-            ("fk_paper_fills_order_market_identity", "paper_fills"),
+            ("fk_paper_fills_order_identity", "paper_fills"),
         ):
             if name.startswith("ck_"):
                 op.drop_constraint(name, table, type_="check")
@@ -415,13 +410,13 @@ def downgrade() -> None:
     op.drop_index("uq_ledger_entries_fill_id", table_name="ledger_entries")
     op.drop_column("ledger_entries", "fill_id")
     op.drop_column("ledger_entries", "order_id")
-    op.drop_index("uq_paper_fills_id_order_base_asset", table_name="paper_fills")
-    op.drop_index("uq_paper_fills_id_order_quote_asset", table_name="paper_fills")
+    op.drop_index("uq_paper_fills_id_order_base", table_name="paper_fills")
+    op.drop_index("uq_paper_fills_id_order_quote", table_name="paper_fills")
     for name in (
         "trading_rule_version", "trading_rule_id", "quote_asset",
         "base_asset", "trade_action", "side", "symbol",
     ):
         op.drop_column("paper_fills", name)
-    op.drop_index("uq_paper_trading_rules_identity", table_name="paper_trading_rules")
-    op.drop_index("uq_paper_orders_id_market_intent", table_name="paper_orders")
+    op.drop_index("uq_paper_trading_rules_identity_snapshot", table_name="paper_trading_rules")
+    op.drop_index("uq_paper_orders_id_symbol_side_action", table_name="paper_orders")
     op.drop_index("uq_paper_orders_id_portfolio", table_name="paper_orders")
