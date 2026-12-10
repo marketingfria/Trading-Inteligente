@@ -3,6 +3,7 @@ import sqlite3
 
 import pytest
 
+from trading_engine.android_database import LocalDatabaseError
 from trading_engine.local_store import (
     LocalStoreConflictError,
     LocalStoreInsufficientFundsError,
@@ -235,7 +236,7 @@ def test_recovery_rejects_ledger_rows_with_sign_inconsistent_with_type(tmp_path)
         )
 
     # SQLite quick_check detects the violated CHECK during normal reopening.
-    with pytest.raises(Exception, match="quick_check"):
+    with pytest.raises(LocalDatabaseError, match="quick_check"):
         SQLitePaperStore(path)
 
     # Exercise the economic audit directly as well: even when a connection is
