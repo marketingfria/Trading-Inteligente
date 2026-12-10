@@ -691,3 +691,16 @@ def test_paper_reconciliation_reader_includes_active_reservation_without_mutatin
     assert report.reservations_checked == 1
     assert report.reservation_movements_checked == 1
     assert report.issues == ()
+
+
+
+def test_paper_reconciliation_reader_detects_reservation_projection_mismatch():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("500"))
+    with SessionLocal.begin() as session:
+        state = session.query(PaperCashReservationStateModel).one()
+        state.remaining_amount = Decimal("499")
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+    assert report.status == "INCONSISTENT"
+    assert "RESERVATION_PROJECTION_MISMATCH" in {issue.code for issue in report.issues}
