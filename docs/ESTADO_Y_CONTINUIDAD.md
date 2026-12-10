@@ -831,3 +831,18 @@ Al retomar el proyecto:
 - Resultado: las pruebas inducen excepciones después de escrituras intermedias y verifican que las transacciones no dejen datos parciales. No se modificó lógica operativa de producción, modelos, migraciones, reglas de trading ni Android/Kotlin/APK.
 - Seguridad sin cambios: PAPER sin ejecución autorizada; riesgo `NOT_APPROVED`; el evaluador continúa read-only; sin matching/fill applier, SELL/SHORT/MARKET ejecutables, Binance privado, claves ni dinero real.
 - Siguiente paso: revisar si apertura/cierre de posiciones internas necesitan pruebas de rollback inducido equivalentes. Solo añadirlas si existe una brecha real de cobertura; no implementar ejecución ni fill applier y no cambiar la base ni fusionar el PR.
+
+
+## 59. Auditoría de exposición HTTP y arranque del runtime PAPER — 2026-12-10
+
+- HEAD comprobado al iniciar: `4168a16027fc7840b9bf9986d5e0295f6a7ca217`; CI exacto [48435788182](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48435788182), completed/success.
+- PR #3 permanece abierto, draft y sin fusionar. Base `feature/shared-python-persistence-runtime`, SHA `292431d19f8a9213833ef1b6c4a2b83b22e16291`, sin cambios.
+- Revisión de `backend/app/main.py`, `application_runtime.py`, `paper_runtime.py`, `PaperOrderEvaluationService` y rutas HTTP registradas.
+- Confirmado: la API registra endpoints de estado, procedencia, salud de mercado, cartera virtual y evaluación/historial informativo de riesgo. No registra endpoints HTTP para crear/cancelar/evaluar órdenes PAPER ni para abrir/cerrar posiciones internas.
+- `create_application_runtime()` y `create_paper_service_runtime()` construyen un grafo de servicios a partir de una fábrica de sesiones; no crean motores de base de datos, no leen configuración de ejecución, no inician tareas ni bucles de trading.
+- `main.py` crea el runtime de aplicación, pero su lifespan solo inicia/paraliza el stream público de cotizaciones cuando está habilitado. No llama a `PaperOrderEvaluationService.evaluate()`, no inicia matching, fill applier ni ciclo PAPER.
+- El evaluador sigue devolviendo explícitamente `execution_authorized=false`, `fills_created=false`, `positions_changed=false` y `ledger_changed=false`. Su presencia en el contenedor de servicios no equivale a una autorización ni a una ruta de ejecución.
+- La API versionada exige token de operador Bearer de al menos 32 caracteres; si no está configurado responde 503 y si no coincide responde 401. El health check `/health` permanece público. Esta autenticación no habilita ejecución.
+- Resultado: no se encontró exposición HTTP de operaciones PAPER ni arranque automático del evaluador/ciclo de trading. No se modificó código, configuración, Android/Kotlin/APK, reglas ni servicios. Auditoría de solo lectura.
+- Límites de seguridad intactos: PAPER sin ejecución autorizada; riesgo `NOT_APPROVED`; sin matching/fill applier, SELL/SHORT/MARKET ejecutables, Binance privado, claves privadas ni dinero real.
+- Siguiente paso: continuar auditoría de configuración de despliegue y secretos para confirmar que los modos por defecto permanecen seguros; no habilitar servicios de ejecución ni cambiar la base/fusión del PR.
