@@ -125,6 +125,24 @@ def test_duplicate_source_event_is_idempotent(market_service):
         assert session.query(MarketQuoteModel).count() == 1
 
 
+def test_same_source_event_with_different_prices_is_rejected(market_service):
+    now = datetime.now(timezone.utc)
+    original = ticker(now)
+    conflicting = ticker(
+        now, b="65010.12000000", a="65010.13000000", c="65010.12500000"
+    )
+
+    market_service.ingest_binance_ticker(original, received_at=now)
+
+    with pytest.raises(InvalidMarketQuoteError, match="mismo evento"):
+        market_service.ingest_binance_ticker(conflicting, received_at=now)
+
+    stored = market_service.get_latest_quote("BTCUSDT", now=now)
+    assert stored.bid_price == Decimal("65000.12000000")
+    assert stored.ask_price == Decimal("65000.13000000")
+    assert stored.last_price == Decimal("65000.12500000")
+
+
 
 def test_preserves_exact_millisecond_event_timestamp(market_service):
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
