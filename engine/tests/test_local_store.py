@@ -223,9 +223,9 @@ def test_recovery_rejects_ledger_rows_with_sign_inconsistent_with_type(tmp_path)
     store = SQLitePaperStore(path)
     portfolio = store.create_portfolio("100")
 
-    with sqlite3.connect(path) as connection:
-        connection.execute("PRAGMA ignore_check_constraints = ON")
-        connection.execute(
+    with sqlite3.connect(path) as raw_connection:
+        raw_connection.execute("PRAGMA ignore_check_constraints = ON")
+        raw_connection.execute(
             """
             INSERT INTO paper_ledger_entries
                 (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
@@ -234,8 +234,19 @@ def test_recovery_rejects_ledger_rows_with_sign_inconsistent_with_type(tmp_path)
             (portfolio.portfolio_id,),
         )
 
-    with pytest.raises(LocalStoreInvariantError, match="depósito"):
+    # SQLite quick_check detects the violated CHECK during normal reopening.
+    with pytest.raises(Exception, match="quick_check"):
         SQLitePaperStore(path)
+
+    # Exercise the economic audit directly as well: even when a connection is
+    # already open, the domain audit must reject the semantically invalid row.
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    try:
+        with pytest.raises(LocalStoreInvariantError, match="depósito"):
+            store._audit_portfolio_ledger(connection, portfolio.portfolio_id)
+    finally:
+        connection.close()
 
 
 def test_recovery_rejects_portfolio_without_initial_deposit(tmp_path):
