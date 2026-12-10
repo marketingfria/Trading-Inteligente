@@ -219,28 +219,63 @@ def test_order_event_without_evaluation_prevents_order_deletion_on_postgresql(
 def test_postgresql_execution_records_are_append_only_and_fill_event_order_is_composite(
     postgres_order_context,
 ):
-    order_id, now, _, order_service = postgres_order_context
-    second_order = order_service.create(CreatePaperOrderRequest(
-        symbol="ETHUSDT",
-        side="LONG",
-        trade_action="BUY",
-        order_type="MARKET",
-        quantity=Decimal("0.01"),
-        stop_price=Decimal("3000"),
-        idempotency_key="pg-trigger-second-order-0001",
-    ))
-    second_order_id = str(second_order.order_id)
+    original_order_id, now, _, _ = postgres_order_context
+    fill_order_id = str(uuid4())
+    second_order_id = str(uuid4())
     event_id = str(uuid4())
     standalone_event_id = str(uuid4())
     fill_id = str(uuid4())
+    rule_id = str(uuid4())
 
     with SessionLocal.begin() as session:
+        portfolio_id = session.get(PaperOrderModel, str(original_order_id)).portfolio_id
+        for order_id, key in (
+            (fill_order_id, "pg-trigger-fill-order"),
+            (second_order_id, "pg-trigger-second-order"),
+        ):
+            session.add(PaperOrderModel(
+                id=order_id,
+                portfolio_id=portfolio_id,
+                symbol="BTCUSDT",
+                side="LONG",
+                trade_action="BUY",
+                order_type="LIMIT",
+                quantity=Decimal("0.001"),
+                limit_price=Decimal("65000"),
+                stop_price=Decimal("64000"),
+                status="AWAITING_PRICE",
+                idempotency_key=key,
+                created_at=now,
+            ))
+        session.add(PaperTradingRuleModel(
+            id=rule_id,
+            symbol="BTCUSDT",
+            quote_currency="USDT",
+            base_asset="BTC",
+            version=1,
+            provider="TEST",
+            source_reference="test://paper-fill-identity",
+            captured_at=now,
+            tick_size=Decimal("0.01"),
+            min_price=Decimal("0.01"),
+            max_price=Decimal("1000000"),
+            step_size=Decimal("0.00001"),
+            min_quantity=Decimal("0.00001"),
+            max_quantity=Decimal("1000"),
+            min_notional=Decimal("5"),
+            validation_status="VALIDATED",
+            status="APPROVED",
+            created_at=now,
+            approved_at=now,
+            approved_by="test-operator",
+            approval_reason="PostgreSQL integrity test",
+        ))
         session.add(PaperExecutionEventModel(
             id=event_id,
-            order_id=str(order_id),
-            event_type="ORDER_OPENED",
-            from_status="AWAITING_PRICE",
-            to_status="OPEN",
+            order_id=fill_order_id,
+            event_type="PARTIALLY_FILLED",
+            from_status="OPEN",
+            to_status="PARTIALLY_FILLED",
             idempotency_key="pg-trigger-event-0001",
             payload={},
             created_at=now,
@@ -257,7 +292,7 @@ def test_postgresql_execution_records_are_append_only_and_fill_event_order_is_co
         ))
         session.add(PaperFillModel(
             id=fill_id,
-            order_id=str(order_id),
+            order_id=fill_order_id,
             execution_event_id=event_id,
             source_quote_id=None,
             fill_sequence=1,
@@ -266,13 +301,21 @@ def test_postgresql_execution_records_are_append_only_and_fill_event_order_is_co
             quote_quantity=Decimal("65"),
             fee_amount=Decimal("0"),
             fee_currency="USDT",
+            symbol="BTCUSDT",
+            side="LONG",
+            trade_action="BUY",
+            base_asset="BTC",
+            quote_asset="USDT",
+            trading_rule_id=rule_id,
+            trading_rule_version=1,
             idempotency_key="pg-trigger-fill-0001",
             executed_at=now,
             created_at=now,
         ))
 
-    # A fill cannot reference an execution event belonging to another order,
-    # even when both parent records independently exist.
+    # The second order has the same market identity and valid rule, so the
+    # rejection specifically proves that the execution event belongs to the
+    # same order as the fill.
     with pytest.raises((IntegrityError, ProgrammingError)):
         with SessionLocal.begin() as session:
             session.add(PaperFillModel(
@@ -281,11 +324,18 @@ def test_postgresql_execution_records_are_append_only_and_fill_event_order_is_co
                 execution_event_id=event_id,
                 source_quote_id=None,
                 fill_sequence=1,
-                quantity=Decimal("0.01"),
-                price=Decimal("3000"),
-                quote_quantity=Decimal("30"),
+                quantity=Decimal("0.001"),
+                price=Decimal("65000"),
+                quote_quantity=Decimal("65"),
                 fee_amount=Decimal("0"),
                 fee_currency="USDT",
+                symbol="BTCUSDT",
+                side="LONG",
+                trade_action="BUY",
+                base_asset="BTC",
+                quote_asset="USDT",
+                trading_rule_id=rule_id,
+                trading_rule_version=1,
                 idempotency_key="pg-trigger-cross-order-fill",
                 executed_at=now,
                 created_at=now,
