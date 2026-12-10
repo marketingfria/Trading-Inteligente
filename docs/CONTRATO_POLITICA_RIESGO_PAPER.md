@@ -213,14 +213,17 @@ Tampoco existe vínculo fill→posición ni libro `paper_asset_movements`. Esto 
 
 ### 10.6 Orden de trabajo corregido
 
-No crear todavía la tabla de políticas ni migraciones de riesgo: primero deben quedar definidos y verificables los contratos de sus dependencias. El orden seguro es:
+El contrato de riesgo y el libro de activos dependen uno del otro a nivel de datos, pero no es necesario aprobar riesgo antes de preparar el esquema contable. Para evitar un bloqueo circular, separar preparación, validación y autorización:
 
-1. Cerrar el libro de activos y la identidad congelada del fill, sin crear el fill applier.
-2. Cerrar el contrato de reservas parciales y el tratamiento de órdenes pendientes.
-3. Definir la valoración conservadora del inventario y la convención contable de fees.
-4. Definir los parámetros de riesgo y sus unidades; mantenerlos sin aprobar hasta decisión explícita del usuario.
-5. Diseñar la política versionada, aprobación autenticada, snapshots y constraints SQLite/PostgreSQL.
-6. Implementar evaluación fail-closed sin ejecución y probar conciliación, precisión, frescura, idempotencia y recuperación.
-7. Someter cualquier futura autorización PAPER a revisión separada.
+1. Cerrar conjuntamente el diseño de libro de activos, identidad congelada del fill, ledger quote, fees, reservas parciales y fórmula de equity.
+2. Crear y probar el esquema pasivo y sus garantías en SQLite/PostgreSQL; todavía sin fill applier ni escrituras económicas de fills.
+3. Implementar snapshots de solo lectura y conciliación para ledger, reservas, fills legacy e inventario; discrepancias o legacy no conciliados deben bloquear.
+4. Validar la valoración conservadora y la fórmula de equity con fixtures, cotizaciones frescas y costes versionados.
+5. Definir parámetros de riesgo y sus unidades; no aprobar valores provisionales ni asignar defaults cuantitativos.
+6. Implementar el registro/versionado de política, aprobación autenticada y snapshots inmutables. Una política aprobada no basta por sí sola para autorizar una orden.
+7. Mantener la evaluación fail-closed y sin ejecución hasta que coincidan política, cotización, reglas, costes, ledger, inventario, reservas y conciliación.
+8. Construir y habilitar cualquier fill applier PAPER solo después de una revisión separada de todas las invariantes contables, de riesgo, concurrencia e idempotencia.
+
+La preparación del esquema y las pruebas contables no autorizan fills. A la inversa, aprobar parámetros tampoco autoriza ejecución si faltan libros conciliados o evidencia vigente.
 
 No usar el 1 % ni el 10 % como defaults aprobados, ni inferir límites por defecto. Hasta completar y aprobar la cadena, `risk_policy=NOT_APPROVED` y `execution_authorized=false` siguen siendo invariantes.
