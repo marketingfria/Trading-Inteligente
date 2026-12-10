@@ -4,6 +4,7 @@ import pytest
 
 from trading_engine.android_database import (
     LocalDatabaseError,
+    MIGRATIONS,
     SQLiteMigration,
     connect_local_database,
     migrate_database,
@@ -81,26 +82,7 @@ def test_database_rejects_migration_checksum_drift(tmp_path):
 
 def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     connection = connect_local_database(tmp_path / "rollback.sqlite3")
-    migration_set = (
-        SQLiteMigration(
-            version=1,
-            name="create_local_store_metadata",
-            statements=(
-                """
-                CREATE TABLE paper_store_metadata (
-                    key TEXT PRIMARY KEY NOT NULL,
-                    value TEXT NOT NULL
-                )
-                """,
-                """
-                CREATE TRIGGER paper_store_metadata_no_delete
-                BEFORE DELETE ON paper_store_metadata
-                BEGIN
-                    SELECT RAISE(ABORT, 'paper store metadata cannot be deleted');
-                END
-                """,
-            ),
-        ),
+    migration_set = MIGRATIONS + (
         SQLiteMigration(
             version=2,
             name="failing_test_migration",
