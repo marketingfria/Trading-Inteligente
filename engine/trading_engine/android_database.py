@@ -117,6 +117,24 @@ def migrate_database(
             )
             """
         )
+        connection.execute(
+            """
+            CREATE TRIGGER IF NOT EXISTS paper_schema_migrations_no_update
+            BEFORE UPDATE ON paper_schema_migrations
+            BEGIN
+                SELECT RAISE(ABORT, 'schema migration history is immutable');
+            END
+            """
+        )
+        connection.execute(
+            """
+            CREATE TRIGGER IF NOT EXISTS paper_schema_migrations_no_delete
+            BEFORE DELETE ON paper_schema_migrations
+            BEGIN
+                SELECT RAISE(ABORT, 'schema migration history is immutable');
+            END
+            """
+        )
         history = connection.execute(
             "SELECT version, name, checksum FROM paper_schema_migrations ORDER BY version"
         ).fetchall()
