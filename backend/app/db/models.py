@@ -29,7 +29,7 @@ class LedgerEntryModel(Base):
         UniqueConstraint("idempotency_key", name="uq_ledger_entries_idempotency_key"),
         UniqueConstraint("fill_id", name="uq_ledger_entries_fill_id"),
         ForeignKeyConstraint(["order_id", "portfolio_id"], ["paper_orders.id", "paper_orders.portfolio_id"], name="fk_ledger_entries_order_portfolio", ondelete="RESTRICT"),
-        ForeignKeyConstraint(["fill_id", "order_id", "currency"], ["paper_fills.id", "paper_fills.order_id", "paper_fills.quote_asset"], name="fk_ledger_entries_fill_order_quote", ondelete="RESTRICT"),
+        ForeignKeyConstraint(["fill_id", "order_id", "currency"], ["paper_fill_identity.fill_id", "paper_fill_identity.order_id", "paper_fill_identity.quote_asset"], name="fk_ledger_entries_fill_order_quote", ondelete="RESTRICT"),
         CheckConstraint(
             "(order_id IS NULL AND fill_id IS NULL AND entry_type IN ('INITIAL_DEPOSIT', 'DEPOSIT', 'WITHDRAWAL')) OR "
             "(order_id IS NOT NULL AND fill_id IS NOT NULL AND entry_type = 'PAPER_BUY_SETTLEMENT' AND amount < 0 AND currency = 'USDT')",
@@ -580,16 +580,7 @@ class PaperFillModel(Base):
         UniqueConstraint("idempotency_key", name="uq_paper_fills_idempotency_key"),
         UniqueConstraint("order_id", "fill_sequence", name="uq_paper_fills_order_sequence"),
         Index("uq_paper_fills_id_order", "id", "order_id", unique=True),
-        Index("uq_paper_fills_id_order_base", "id", "order_id", "base_asset", unique=True),
-        Index("uq_paper_fills_id_order_quote", "id", "order_id", "quote_asset", unique=True),
         ForeignKeyConstraint(["execution_event_id", "order_id"], ["paper_execution_events.id", "paper_execution_events.order_id"], name="fk_paper_fills_event_order", ondelete="RESTRICT"),
-        ForeignKeyConstraint(["order_id", "symbol", "side", "trade_action"], ["paper_orders.id", "paper_orders.symbol", "paper_orders.side", "paper_orders.trade_action"], name="fk_paper_fills_order_identity", ondelete="RESTRICT"),
-        ForeignKeyConstraint(["trading_rule_id", "trading_rule_version", "symbol", "quote_asset", "base_asset"], ["paper_trading_rules.id", "paper_trading_rules.version", "paper_trading_rules.symbol", "paper_trading_rules.quote_currency", "paper_trading_rules.base_asset"], name="fk_paper_fills_rule_identity", ondelete="RESTRICT"),
-        CheckConstraint(
-            "(symbol IS NULL AND side IS NULL AND trade_action IS NULL AND base_asset IS NULL AND quote_asset IS NULL AND trading_rule_id IS NULL AND trading_rule_version IS NULL) OR "
-            "(symbol IS NOT NULL AND side IS NOT NULL AND trade_action IS NOT NULL AND base_asset IS NOT NULL AND quote_asset IS NOT NULL AND trading_rule_id IS NOT NULL AND trading_rule_version IS NOT NULL)",
-            name="ck_paper_fills_identity_complete",
-        ),
         CheckConstraint("fill_sequence > 0", name="ck_paper_fills_sequence_positive"),
         CheckConstraint("quantity > 0", name="ck_paper_fills_quantity_positive"),
         CheckConstraint("price > 0", name="ck_paper_fills_price_positive"),
@@ -603,13 +594,6 @@ class PaperFillModel(Base):
         String(36), ForeignKey("paper_orders.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     execution_event_id: Mapped[str] = mapped_column(String(36), nullable=False)
-    symbol: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    side: Mapped[str | None] = mapped_column(String(8), nullable=True)
-    trade_action: Mapped[str | None] = mapped_column(String(8), nullable=True)
-    base_asset: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    quote_asset: Mapped[str | None] = mapped_column(String(8), nullable=True)
-    trading_rule_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    trading_rule_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_quote_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("market_quotes.id", ondelete="RESTRICT"), nullable=True
     )
@@ -629,6 +613,32 @@ class PaperFillModel(Base):
 
 
 
+
+class PaperFillIdentityModel(Base):
+    """Immutable, one-to-one market and asset identity snapshot for a PAPER fill."""
+
+    __tablename__ = "paper_fill_identity"
+    __table_args__ = (
+        UniqueConstraint("fill_id", "order_id", "quote_asset", name="uq_paper_fill_identity_quote"),
+        UniqueConstraint("fill_id", "order_id", "base_asset", name="uq_paper_fill_identity_base"),
+        ForeignKeyConstraint(["fill_id", "order_id"], ["paper_fills.id", "paper_fills.order_id"], name="fk_paper_fill_identity_fill_order", ondelete="RESTRICT"),
+        ForeignKeyConstraint(["order_id", "symbol", "side", "trade_action"], ["paper_orders.id", "paper_orders.symbol", "paper_orders.side", "paper_orders.trade_action"], name="fk_paper_fill_identity_order", ondelete="RESTRICT"),
+        ForeignKeyConstraint(["trading_rule_id", "trading_rule_version", "symbol", "quote_asset", "base_asset"], ["paper_trading_rules.id", "paper_trading_rules.version", "paper_trading_rules.symbol", "paper_trading_rules.quote_currency", "paper_trading_rules.base_asset"], name="fk_paper_fill_identity_rule", ondelete="RESTRICT"),
+        CheckConstraint("side = 'LONG' AND trade_action = 'BUY' AND quote_asset = 'USDT' AND base_asset <> quote_asset", name="ck_paper_fill_identity_spot_buy"),
+    )
+
+    fill_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    order_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    trade_action: Mapped[str] = mapped_column(String(8), nullable=False)
+    base_asset: Mapped[str] = mapped_column(String(20), nullable=False)
+    quote_asset: Mapped[str] = mapped_column(String(8), nullable=False)
+    trading_rule_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    trading_rule_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
 class PaperAssetMovementModel(Base):
     """Append-only base-asset movement tied to one immutable PAPER fill."""
 
@@ -637,7 +647,7 @@ class PaperAssetMovementModel(Base):
         UniqueConstraint("fill_id", name="uq_paper_asset_movements_fill_id"),
         UniqueConstraint("idempotency_key", name="uq_paper_asset_movements_idempotency_key"),
         ForeignKeyConstraint(["order_id", "portfolio_id"], ["paper_orders.id", "paper_orders.portfolio_id"], name="fk_paper_asset_movements_order_portfolio", ondelete="RESTRICT"),
-        ForeignKeyConstraint(["fill_id", "order_id", "asset"], ["paper_fills.id", "paper_fills.order_id", "paper_fills.base_asset"], name="fk_paper_asset_movements_fill_asset", ondelete="RESTRICT"),
+        ForeignKeyConstraint(["fill_id", "order_id", "asset"], ["paper_fill_identity.fill_id", "paper_fill_identity.order_id", "paper_fill_identity.base_asset"], name="fk_paper_asset_movements_fill_asset", ondelete="RESTRICT"),
         CheckConstraint("movement_type = 'FILL_BUY'", name="ck_paper_asset_movements_type"),
         CheckConstraint("amount > 0", name="ck_paper_asset_movements_amount_positive"),
         CheckConstraint("length(trim(asset)) > 0", name="ck_paper_asset_movements_asset_present"),
