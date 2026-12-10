@@ -103,6 +103,18 @@ class MarketDataService:
                     source_event_at=source_at, received_at=now,
                 ))
                 session.flush()
+            elif (
+                existing.bid_price != bid
+                or existing.ask_price != ask
+                or existing.last_price != last
+            ):
+                # The event timestamp is the persisted identity for a ticker
+                # snapshot. An exact replay is idempotent; different prices
+                # under the same identity are ambiguous and must not be
+                # acknowledged as a fresh accepted quote by the stream.
+                raise InvalidMarketQuoteError(
+                    "Conflicto: el mismo evento de mercado contiene precios distintos."
+                )
         return quote
 
     def get_latest_quote(
