@@ -544,3 +544,9 @@ El lector debe producir un informe por cartera y por fill, sin insertar, actuali
 - No habilitar SELL, SHORT, matching, fill applier, ejecución PAPER autónoma, credenciales privadas ni operaciones reales.
 
 **Decisión:** implementar primero un servicio/consulta de conciliación read-only aislado, con pruebas SQLite y PostgreSQL para relaciones válidas, huérfanos, duplicados, importes incorrectos, fills legacy, reservas parciales/no soportadas y lecturas concurrentes. Solo después ampliar los lectores existentes. No modificar ahora el writer de cartera ni el servicio de reservas.
+
+
+### 18.5 Verificación de documentación
+
+- La actualización de las secciones 18 y del orden de trabajo se validó en CI del commit `9bf93ac97944f1ba3be2ee25df4880a6d512b2dd`: ejecución [48605106811](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48605106811), **SUCCESS**. Pasaron migraciones SQLite/PostgreSQL, Docker runtime smoke, suite PostgreSQL y backup bundle.
+- Esta ejecución valida el estado del repositorio y sus pruebas existentes; no equivale a pruebas del nuevo conciliador, que aún no está implementado.
