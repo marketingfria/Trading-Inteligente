@@ -779,3 +779,19 @@ Antes de escribir servicios parciales:
 - Fill applier y cualquier escritura económica siguen bloqueados hasta completar política de riesgo versionada/aprobada y contratos de liquidación/activo.
 
 **Resultado de la auditoría:** la propuesta de ampliar el CHECK es necesaria, pero insuficiente por sí sola. La decisión de fuente de verdad y sincronización queda ahora explícita. No se encontró razón para modificar el código actual: sus estados admitidos y su cancelación íntegra siguen siendo coherentes para la funcionalidad implementada.
+
+
+### 22.5 Precauciones adicionales confirmadas para SQLite
+
+La inspección de las migraciones 0019–0028 y de las pruebas de migración encontró que la tabla paper_orders no es una tabla aislada:
+
+- Tiene referencias entrantes desde paper_order_events, paper_execution_events, paper_fills, paper_cash_reservations, paper_order_lifecycle, paper_cash_reservation_movements y otras relaciones compuestas añadidas posteriormente.
+- 0025 instala triggers SQLite sobre paper_orders para exigir BUY/SELL en INSERT y hacer inmutable trade_action. Una reconstrucción de tabla SQLite elimina los triggers asociados a la tabla original; por tanto, la migración debe recrearlos explícitamente y verificar que siguen rechazando datos inválidos.
+- 0028 añade índices únicos compuestos sobre paper_orders que son destinos de FKs compuestas. La reconstrucción debe conservarlos exactamente, junto con índices y restricciones reflejados.
+- Las pruebas de migración habilitan PRAGMA foreign_keys=ON y ejecutan Alembic dentro de una transacción explícita suministrada por el host. No es válido diseñar la migración suponiendo que puede desactivar foreign_keys dentro de esa transacción.
+
+Por ello, **no se autoriza todavía una reconstrucción SQLite por batch**. Antes de escribir 0029 hay que demostrar con un test aislado que la estrategia elegida conserva las FKs entrantes, claves compuestas, índices y triggers bajo el mismo patrón transaccional real del proyecto. PRAGMA defer_foreign_keys puede evaluarse en una prueba específica, pero no se dará por seguro sin probar upgrade, integridad y downgrade en SQLite; tampoco se tocará env.py para alterar globalmente la política de FKs como atajo.
+
+Si no puede demostrarse una reconstrucción segura, se debe reconsiderar el contrato de compatibilidad (por ejemplo, mantener el estado legacy limitado y tratar lifecycle como estado completo, con una proyección legacy documentada) antes de forzar una migración destructiva. Esta alternativa exige ajustar explícitamente la decisión 22.2 y todos los lectores; no se aplicará silenciosamente.
+
+**Conclusión adicional:** la migración 0029 queda en espera de una prueba de viabilidad SQLite, no de más cambios de lógica. PostgreSQL por sí solo no basta para aprobarla.
