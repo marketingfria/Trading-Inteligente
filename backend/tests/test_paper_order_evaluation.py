@@ -255,6 +255,51 @@ def test_same_order_and_quote_event_is_idempotent(evaluation_context):
         ) == 1
 
 
+def test_changed_order_snapshot_creates_distinct_evaluation(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    add_quote(market, now, bid="99", ask="100")
+
+    with factory.begin() as session:
+        order = session.get(PaperOrderModel, order_id)
+        order.order_type = "LIMIT"
+        order.limit_price = Decimal("101")
+        order.quantity = Decimal("0.001")
+        order.stop_price = Decimal("64000")
+
+    first = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
+    )
+
+    with factory.begin() as session:
+        order = session.get(PaperOrderModel, order_id)
+        order.limit_price = Decimal("102")
+        order.quantity = Decimal("0.002")
+        order.stop_price = Decimal("63000")
+
+    second = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
+    )
+
+    assert first["evaluation_id"] != second["evaluation_id"]
+    assert first["limit_price"] == "101.00000000"
+    assert first["quantity"] == "0.00100000"
+    assert first["stop_price"] == "64000.00000000"
+    assert second["limit_price"] == "102.00000000"
+    assert second["quantity"] == "0.00200000"
+    assert second["stop_price"] == "63000.00000000"
+    assert second["last_price"] == "100.00000000"
+    assert second["quote_received_at"] == now.isoformat()
+    assert second["feed_state"] == {
+        "enabled": True, "active": True, "connected": True,
+    }
+    with factory() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperOrderEvaluationModel)
+        ) == 2
+
+
 def test_cancelled_order_is_recorded_without_market_evaluation(evaluation_context):
     engine, factory, market, service, order_id, now = evaluation_context
     with factory.begin() as session:
