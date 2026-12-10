@@ -52,7 +52,7 @@ def _sqlite_triggers() -> None:
         BEFORE INSERT ON ledger_entries
         WHEN
           ((NEW.fill_id IS NULL) <> (NEW.order_id IS NULL))
-          OR (NEW.fill_id IS NULL AND NEW.entry_type = 'PAPER_BUY_SETTLEMENT')
+          OR (NEW.fill_id IS NULL AND NEW.entry_type NOT IN ('INITIAL_DEPOSIT', 'DEPOSIT', 'WITHDRAWAL'))
           OR (NEW.fill_id IS NOT NULL AND (
             NEW.entry_type <> 'PAPER_BUY_SETTLEMENT'
             OR NEW.amount >= 0 OR NEW.currency <> 'USDT'
@@ -64,7 +64,6 @@ def _sqlite_triggers() -> None:
                 AND f.quote_asset = NEW.currency
                 AND f.trade_action = 'BUY' AND f.side = 'LONG'
                 AND f.fee_currency = 'USDT'
-                AND NEW.amount = -(f.quote_quantity + f.fee_amount)
             )
           ))
         BEGIN
@@ -181,7 +180,6 @@ def _postgres_triggers() -> None:
                          AND f.quote_asset = NEW.currency
                          AND f.trade_action = 'BUY' AND f.side = 'LONG'
                          AND f.fee_currency = 'USDT'
-                         AND NEW.amount = -(f.quote_quantity + f.fee_amount)
                      )
                    ))
                 THEN
