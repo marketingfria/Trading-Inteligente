@@ -169,7 +169,7 @@ def fetch_public_ohlcv_session(symbol: str = "BTCUSDT") -> ValidatedDataset:
         if session_end <= session_start:
             raise PublicOHLCVError("La sesión UTC todavía no contiene velas cerradas.")
 
-        session_start_ms = _timestamp_ms(int(session_start.timestamp() * 1000), "session_start")
+        session_start_ms = session_end_ms - (session_end.hour * 60 + session_end.minute) * interval_ms
         expected_total = (session_end_ms - session_start_ms) // interval_ms
         # The current UTC session never contains its still-open 23:59 candle.
         if expected_total <= 0 or expected_total > 1439:
