@@ -312,6 +312,40 @@ def test_risk_policy_draft_can_be_incomplete_then_freezes_after_validation(tmp_p
         connection.close()
 
 
+
+def test_v9_database_migrates_to_v10_without_losing_existing_indicators(tmp_path):
+    connection = sqlite3.connect(tmp_path / "legacy-v9.sqlite3")
+    connection.row_factory = sqlite3.Row
+    try:
+        assert migrate_database(connection, migrations=MIGRATIONS[:-1]) == 9
+        connection.execute(
+            """INSERT INTO market_analysis_latest (
+                provider, symbol, interval, status, bar_count, last_closed_at,
+                last_close, rsi_14, ema_12, ema_26, macd_12_26,
+                macd_signal_9, macd_histogram, calculated_at,
+                ema_50, ema_200, atr_14
+            ) VALUES (
+                'BINANCE_SPOT', 'BTCUSDT', '1m', 'READY', 500,
+                '2026-01-01T00:01:00Z', '65000', '55', '64990',
+                '64980', '10', '9', '1', '2026-01-01T00:02:00Z',
+                '64970', '64800', '125.5'
+            )"""
+        )
+        connection.commit()
+        assert migrate_database(connection) == 10
+        row = connection.execute(
+            "SELECT * FROM market_analysis_latest WHERE symbol='BTCUSDT'"
+        ).fetchone()
+        assert row["ema_50"] == "64970"
+        assert row["ema_200"] == "64800"
+        assert row["atr_14"] == "125.5"
+        assert row["di_plus_14"] is None
+        assert row["di_minus_14"] is None
+        assert row["dx_14"] is None
+        assert row["adx_14"] is None
+    finally:
+        connection.close()
+
 def test_v8_database_migrates_additively_through_v10_and_preserves_existing_analysis(tmp_path):
     path = tmp_path / "legacy-v8.sqlite3"
     connection = sqlite3.connect(path)
