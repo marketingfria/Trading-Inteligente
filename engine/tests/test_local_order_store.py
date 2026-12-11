@@ -147,7 +147,7 @@ def test_local_order_schema_v5_remains_in_shared_migration_history_v8(tmp_path):
         ).fetchone() == (5, "persist_local_paper_order_intents_and_lifecycle")
         assert connection.execute(
             "SELECT version, name FROM paper_schema_migrations ORDER BY version"
-        ).fetchall()[-1] == (7, "enable_audited_local_policy_approval_transitions")
+        ).fetchall()[-1] == (8, "create_incomplete_versioned_local_risk_policies")
 
 
 
