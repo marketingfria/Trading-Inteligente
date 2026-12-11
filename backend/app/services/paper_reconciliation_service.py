@@ -220,6 +220,7 @@ class PaperReconciliationService:
                     release_seen = False
                     terminal_statuses = {"FILLED", "CANCELLED", "EXPIRED", "REJECTED"}
                     for row in rows:
+                        remaining_before_movement = remaining
                         if release_seen:
                             self._issue(issues, "RESERVATION_MOVEMENT_AFTER_RELEASE", row.id,
                                         "No puede haber movimientos después de la liberación terminal.")
@@ -258,10 +259,9 @@ class PaperReconciliationService:
                                         self._issue(issues, "RESERVATION_CONSUMPTION_AMOUNT", row.id,
                                                     "El importe consumido no coincide con nominal más comisión del fill.")
                             elif row.movement_type == "RELEASED":
-                                remaining_before_release = remaining + row.amount if row.amount <= remaining else remaining
                                 released_total += row.amount
                                 release_seen = True
-                                if row.amount != remaining_before_release or remaining_before_release <= 0:
+                                if row.amount != remaining_before_movement or remaining_before_movement <= 0:
                                     self._issue(issues, "RESERVATION_RELEASE_AMOUNT_MISMATCH", row.id,
                                                 "La liberación debe ser exactamente igual al remanente disponible.")
                                 event = session.get(PaperExecutionEventModel, row.execution_event_id)
