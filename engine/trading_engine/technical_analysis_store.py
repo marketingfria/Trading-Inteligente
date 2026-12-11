@@ -14,8 +14,13 @@ from typing import Any
 from .android_database import connect_local_database
 
 _SYMBOL = re.compile(r"^[A-Z0-9]{5,20}$")
-_INTERVAL = re.compile(r"^[1-9][0-9]?[mhdwM]$")
-_INTERVAL_MS = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000, "M": 2_592_000_000}
+_SUPPORTED_INTERVALS_MS = {
+    "1m": 60_000, "3m": 180_000, "5m": 300_000,
+    "15m": 900_000, "30m": 1_800_000,
+    "1h": 3_600_000, "2h": 7_200_000, "4h": 14_400_000,
+    "6h": 21_600_000, "8h": 28_800_000, "12h": 43_200_000,
+    "1d": 86_400_000,
+}
 _FRESHNESS_GRACE_MS = 5_000
 
 
@@ -40,7 +45,7 @@ def _validate_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     interval = snapshot.get("interval")
     if not isinstance(symbol, str) or _SYMBOL.fullmatch(symbol) is None:
         raise TechnicalAnalysisStoreError("Símbolo no válido.")
-    if not isinstance(interval, str) or _INTERVAL.fullmatch(interval) is None:
+    if not isinstance(interval, str) or interval not in _SUPPORTED_INTERVALS_MS:
         raise TechnicalAnalysisStoreError("Intervalo no válido.")
     count = snapshot.get("bar_count")
     if isinstance(count, bool) or not isinstance(count, int) or not 34 <= count <= 500:
@@ -164,9 +169,7 @@ class SQLiteTechnicalAnalysisStore:
             current_time = current_time.astimezone(timezone.utc)
             closed_at = datetime.fromisoformat(result["last_closed_at"].replace("Z", "+00:00"))
             age_ms = int((current_time - closed_at).total_seconds() * 1000)
-            interval_value = int(interval[:-1])
-            interval_unit = interval[-1]
-            interval_ms = interval_value * _INTERVAL_MS[interval_unit]
+            interval_ms = _SUPPORTED_INTERVALS_MS[interval]
             freshness_limit_ms = (2 * interval_ms) + _FRESHNESS_GRACE_MS
             freshness_status = (
                 "FRESH" if 0 <= age_ms <= freshness_limit_ms else "STALE"
