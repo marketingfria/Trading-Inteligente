@@ -20,6 +20,8 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
     private lateinit var content: LinearLayout
     private lateinit var engineValue: TextView
+    private lateinit var diagnosticValue: TextView
+    private lateinit var diagnosticButton: Button
     private lateinit var walletValue: TextView
     private lateinit var marketValue: TextView
     private lateinit var analysisValue: TextView
@@ -68,6 +70,12 @@ class MainActivity : Activity() {
         })
 
         engineValue = addSection("MOTOR", "Consultando estado…")
+        diagnosticValue = addSection("DIAGNÓSTICO DEL MOTOR PYTHON", "Prueba no ejecutada en esta sesión.")
+        diagnosticButton = Button(this).apply {
+            text = "Comprobar motor Python y persistencia"
+            setOnClickListener { runAndroidDiagnostics() }
+        }
+        content.addView(diagnosticButton)
         walletValue = addSection("CARTERA VIRTUAL", "Consultando saldo…")
         marketValue = addSection("DATOS DE MERCADO · BTC/USDT", "Sin consulta")
         analysisValue = addSection("VALIDACIÓN DE MERCADO", "Inactivo")
@@ -188,6 +196,48 @@ class MainActivity : Activity() {
         card.addView(value)
         content.addView(card)
         return value
+    }
+
+    private fun runAndroidDiagnostics() {
+        setBusy(true)
+        diagnosticValue.text = "Ejecutando pruebas locales de Python, contratos, SQLite y seguridad…"
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("android_smoke")
+                JSONObject(module.callAttr("run_probe", filesDir.absolutePath).toString())
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { report ->
+                    val checks = listOf(
+                        "Python" to report.optString("python", "UNKNOWN"),
+                        "Contratos de dominio" to report.optString("domain_contracts", "NOT_TESTED"),
+                        "SQLAlchemy + SQLite" to report.optString("sqlalchemy_sqlite", "NOT_TESTED"),
+                        "SQLite PAPER" to report.optString("paper_database", "NOT_TESTED"),
+                        "Persistencia entre procesos" to report.optString("paper_database_process_persistence", "NOT_TESTED"),
+                        "Precisión Decimal" to report.optString("decimal_persistence", "NOT_TESTED"),
+                        "Ed25519" to report.optString("ed25519", "NOT_TESTED"),
+                        "Claves confiables" to report.optString("trusted_keys", "NOT_TESTED"),
+                        "Anti-repetición" to report.optString("replay_protection", "NOT_TESTED"),
+                        "Persistencia tras reinicio" to report.optString("persistence", "NOT_TESTED")
+                    )
+                    diagnosticValue.text = buildString {
+                        append(if (report.optBoolean("ok")) "PRUEBA SUPERADA" else "PRUEBA CON FALLOS")
+                        checks.forEach { (name, value) ->
+                            append("\n").append(name).append(": ").append(value)
+                        }
+                        append("\n").append(report.optString("message"))
+                    }
+                    messageValue.text = report.optString("message")
+                    Toast.makeText(this, if (report.optBoolean("ok")) "Diagnóstico completado" else "El diagnóstico detectó un fallo", Toast.LENGTH_LONG).show()
+                }.onFailure { error ->
+                    diagnosticValue.text = "No se pudo ejecutar el diagnóstico: ${error.javaClass.simpleName}"
+                    messageValue.text = error.message ?: "No se pudo cargar el módulo de diagnóstico Python."
+                    Toast.makeText(this, "Diagnóstico Python no disponible", Toast.LENGTH_LONG).show()
+                }
+                setBusy(false)
+            }
+        }
     }
 
     private fun refreshDashboard() {
@@ -912,6 +962,7 @@ class MainActivity : Activity() {
 
     private fun setBusy(busy: Boolean) {
         refreshButton.isEnabled = !busy
+        diagnosticButton.isEnabled = !busy
         walletButton.isEnabled = !busy
         marketButton.isEnabled = !busy
         marketRulesButton.isEnabled = !busy
