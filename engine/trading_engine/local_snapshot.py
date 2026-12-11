@@ -15,6 +15,7 @@ from typing import Any, Mapping
 
 from trading_engine.android_database import connect_local_database_readonly
 from trading_engine.local_store import canonical_decimal
+from trading_engine.technical_analysis_store import SQLiteTechnicalAnalysisStore
 
 
 class LocalSnapshotError(RuntimeError):
@@ -195,10 +196,14 @@ def read_local_snapshot(
         for order in orders:
             if order["status"] is None or order["lifecycle_version"] is None:
                 raise LocalSnapshotError("Una orden no tiene proyección de lifecycle.")
-        analysis = _dict_rows(connection.execute(
-            """SELECT * FROM market_analysis_latest
-               WHERE provider='BINANCE_SPOT' AND symbol=? AND interval=?""", (symbol, interval)
-        ).fetchall())
+        approved_risks = [row for row in risks if row["status"] == "APPROVED"]
+        if len(approved_risks) > 1:
+            raise LocalSnapshotError("Hay varias políticas de riesgo globales aprobadas.")
+        technical_store = SQLiteTechnicalAnalysisStore(database_path)
+        technical = technical_store.snapshot(
+            symbol, interval, connection=connection, now=captured
+        )
+        analysis = (_freeze(technical),) if technical is not None else ()
         connection.commit()
         return LocalReadSnapshot(
             captured_at=captured_text,
