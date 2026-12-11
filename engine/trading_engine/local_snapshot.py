@@ -191,7 +191,7 @@ def read_local_snapshot(
             """SELECT o.*, l.status, l.version AS lifecycle_version, l.updated_at AS lifecycle_updated_at
                FROM paper_local_orders o
                LEFT JOIN paper_local_order_lifecycle l ON l.order_id=o.order_id
-               WHERE o.symbol=? ORDER BY o.created_at, o.order_id""", (symbol,)
+               ORDER BY o.created_at, o.order_id"""
         ).fetchall())
         for order in orders:
             if order["status"] is None or order["lifecycle_version"] is None:
