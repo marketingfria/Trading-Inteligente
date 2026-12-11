@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var orderButton: Button
     private lateinit var cancelOrderButton: Button
     private val worker = Executors.newSingleThreadExecutor()
+    private var dashboardAvailable = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -252,16 +253,37 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 result.onSuccess { renderDashboard(it) }
-                    .onFailure {
-                        messageValue.text = "No se pudo leer el estado local: ${it.javaClass.simpleName}"
-                        Toast.makeText(this, "Error al actualizar el panel", Toast.LENGTH_SHORT).show()
+                    .onFailure { error ->
+                        showDashboardUnavailable(error)
+                        Toast.makeText(this, "Estado local no disponible; no se usarán datos anteriores", Toast.LENGTH_LONG).show()
                     }
                 setBusy(false)
             }
         }
     }
 
+    private fun showDashboardUnavailable(error: Throwable) {
+        dashboardAvailable = false
+        engineValue.text = "NO DISPONIBLE · estado del motor sin verificar"
+        walletValue.text = "NO DISPONIBLE · cartera sin verificar"
+        marketValue.text = "NO DISPONIBLE · cotización/feed sin verificar"
+        analysisValue.text = "BLOQUEADO · snapshot local no validado"
+        technicalValue.text = "NO DISPONIBLE · análisis sin verificar"
+        ordersValue.text = "NO DISPONIBLE · órdenes sin verificar"
+        marketRulesValue.text = "NO DISPONIBLE · reglas sin verificar"
+        costPolicyValue.text = "NO DISPONIBLE · costes sin verificar"
+        riskPolicyValue.text = "NO DISPONIBLE · riesgo sin verificar"
+        latestMarketRuleId = null
+        latestCostPolicyId = null
+        marketRulesValidationButton.visibility = View.GONE
+        marketRulesApprovalButton.visibility = View.GONE
+        costPolicyApprovalButton.visibility = View.GONE
+        cancelOrderButton.isEnabled = false
+        messageValue.text = "El snapshot SQLite fue rechazado o no pudo leerse. No se muestran datos anteriores como si fueran actuales. Motivo: ${error.message ?: error.javaClass.simpleName}. Puedes volver a actualizar el panel."
+    }
+
     private fun renderDashboard(data: JSONObject) {
+        dashboardAvailable = true
         engineValue.text = "${data.optString("mode")} · ${data.optString("engine_status")}"
         val wallet = data.optJSONObject("wallet") ?: JSONObject()
         if (wallet.optString("status") == "READY") {
@@ -996,16 +1018,16 @@ class MainActivity : Activity() {
     private fun setBusy(busy: Boolean) {
         refreshButton.isEnabled = !busy
         diagnosticButton.isEnabled = !busy
-        walletButton.isEnabled = !busy
-        marketButton.isEnabled = !busy
-        marketRulesButton.isEnabled = !busy
-        marketRulesValidationButton.isEnabled = !busy
-        marketRulesApprovalButton.isEnabled = !busy
-        costPolicyButton.isEnabled = !busy
-        costPolicyApprovalButton.isEnabled = !busy
-        technicalButton.isEnabled = !busy
-        orderButton.isEnabled = !busy
-        cancelOrderButton.isEnabled = !busy && cancelOrderButton.isEnabled
+        walletButton.isEnabled = !busy && dashboardAvailable
+        marketButton.isEnabled = !busy && dashboardAvailable
+        marketRulesButton.isEnabled = !busy && dashboardAvailable
+        marketRulesValidationButton.isEnabled = !busy && dashboardAvailable
+        marketRulesApprovalButton.isEnabled = !busy && dashboardAvailable
+        costPolicyButton.isEnabled = !busy && dashboardAvailable
+        costPolicyApprovalButton.isEnabled = !busy && dashboardAvailable
+        technicalButton.isEnabled = !busy && dashboardAvailable
+        orderButton.isEnabled = !busy && dashboardAvailable
+        cancelOrderButton.isEnabled = !busy && dashboardAvailable && cancelOrderButton.isEnabled
     }
 
     override fun onDestroy() {
