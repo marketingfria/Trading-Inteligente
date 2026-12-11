@@ -1,6 +1,6 @@
 # Diseño de análisis técnico y estrategias — Trading Inteligente
 
-**Estado:** diseño técnico previo a implementación incremental  
+**Estado:** primera ampliación de indicadores implementada; diseño restante pendiente  
 **Alcance actual:** Android local + motor Python portable, solo PAPER informativo  
 **Principio:** primero validar datos, cálculos y persistencia; después evaluar estrategias; nunca inferir autorización de ejecución.
 
@@ -10,12 +10,13 @@ Ya implementado:
 - Adquisición pública y de solo lectura de velas Binance Spot OHLCV.
 - Validación estricta de esquema, precios/volumen, velas cerradas, tiempos, continuidad y ausencia de huecos.
 - Persistencia local del último análisis por proveedor, símbolo e intervalo.
-- Cálculo determinista con Decimal de RSI Wilder 14, EMA 12, EMA 26, MACD 12/26, señal 9 e histograma.
+- Cálculo determinista con Decimal de RSI Wilder 14, EMA 12/26/50/200, MACD 12/26/9 e histograma, y ATR Wilder 14.
+- EMA50/EMA200 usan semilla SMA y solo producen valor al completar su periodo; antes se persisten como NULL y Android los muestra como «Calentando».
+- ATR14 usa True Range y suavizado Wilder; requiere 15 cierres para formar sus 14 rangos iniciales.
 - El resultado no incluye recomendación y mantiene strategy_evaluation_enabled=False y execution_authorized=False.
 
 Todavía no implementado:
-- EMA 50 y EMA 200.
-- ATR, ADX, Bandas de Bollinger y VWAP.
+- ADX, Bandas de Bollinger y VWAP.
 - Métricas de volumen/ruptura y clasificación de régimen.
 - Confirmación multitemporal.
 - Selector y evaluación de estrategias.
@@ -121,3 +122,19 @@ La inspección del código confirma:
 - La prueba actual de indicadores usa datasets de 33/40 velas; deberán añadirse casos 199/200 y 500, además de pruebas de migración desde bases v8 existentes.
 
 No se ha cambiado código de ejecución durante esta auditoría. El siguiente cambio de implementación debe coordinar cálculo, persistencia, migración y tamaño de ventana Android en un mismo incremento controlado; no basta con añadir la fórmula EMA 200 al módulo Python.
+
+
+
+## 9. Primera ampliación implementada: EMA50/EMA200 y ATR14
+
+En la rama `feature/platform-neutral-domain-contracts` se incorporó el primer incremento coordinado:
+
+- `technical_indicators.py` calcula EMA50 y EMA200 con la misma definición EMA y semilla SMA existente. Con menos de 50/200 velas, respectivamente, devuelve `null`; no usa cero ni arrastra un valor anterior.
+- ATR14 usa True Range con el cierre anterior y suavizado Wilder inicializado con la media simple de los primeros 14 rangos.
+- La migración SQLite v9 añade tres columnas nullable (`ema_50`, `ema_200`, `atr_14`) mediante `ALTER TABLE`; no modifica las migraciones 1–8 ni elimina los análisis previos.
+- El almacén valida que ATR sea finito y no negativo y conserva NULL cuando una EMA aún está en calentamiento.
+- Android solicita 500 velas cerradas y muestra EMA50, EMA200 y ATR14 junto a los indicadores existentes. El valor EMA200 que aparece justo al alcanzar 200 velas es su semilla SMA; las observaciones posteriores actualizan la EMA recursivamente. No debe interpretarse como una garantía de estabilidad estadística.
+- Antes del primer snapshot de solo lectura, Android ejecuta `prepare_local_database`: migra una base existente por la cadena normal y no crea una base si todavía no existe. Así se conserva la lectura fail-closed y se evita que una base v8 instalada anteriormente quede bloqueada al actualizar a v9.
+- Se añadieron pruebas de límites 199/200/500 velas, ATR en serie determinista, persistencia de los tres campos, migración aditiva v8→v9 conservando datos y preparación de base en el arranque.
+
+Este incremento no añade ADX, Bollinger, VWAP, clasificación de régimen, estrategias ni backtesting. Tampoco crea señales, órdenes, reservas, fills, posiciones o autorización de ejecución. La validación CI del commit final debe completarse antes de considerar consolidado este bloque.
