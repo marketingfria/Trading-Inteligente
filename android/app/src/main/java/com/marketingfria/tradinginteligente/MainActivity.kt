@@ -918,6 +918,7 @@ class MainActivity : Activity() {
         marketRulesValidationButton.isEnabled = !busy
         marketRulesApprovalButton.isEnabled = !busy
         costPolicyButton.isEnabled = !busy
+        costPolicyApprovalButton.isEnabled = !busy
         technicalButton.isEnabled = !busy
         orderButton.isEnabled = !busy
         cancelOrderButton.isEnabled = !busy && cancelOrderButton.isEnabled
