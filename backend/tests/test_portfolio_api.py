@@ -720,7 +720,7 @@ def test_paper_reconciliation_reader_detects_reservation_projection_mismatch():
 
 
 
-def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_amount=Decimal("0.01"), consumed_amount=Decimal("101"), include_consumed_movement=True, consumed_event_id_override=None, reservation_status="CONSUMED"):
+def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_amount=Decimal("0.01"), consumed_amount=Decimal("101"), include_consumed_movement=True, consumed_event_id_override=None, reservation_status="CONSUMED", add_nonterminal_release=False):
     now = datetime.now(timezone.utc)
     ids = {key: str(uuid4()) for key in (
         "order", "rule", "event", "fill", "reservation",
@@ -843,6 +843,15 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
                 version=2, updated_at=now,
             ),
         ])
+        if add_nonterminal_release:
+            session.add(PaperCashReservationMovementModel(
+                id=str(uuid4()), reservation_id=ids["reservation"],
+                order_id=ids["order"], movement_sequence=3,
+                movement_type="RELEASED", amount=Decimal("1"), currency="USDT",
+                fill_id=None, execution_event_id=ids["event"],
+                idempotency_key=f"test-release-{uuid4()}",
+                reason="Test-only invalid nonterminal release.", created_at=now,
+            ))
     return ids
 
 
@@ -880,6 +889,18 @@ def test_paper_reconciliation_reader_rejects_wrong_reservation_terminal_status()
 
     assert report.status == "INCONSISTENT"
     assert "RESERVATION_STATUS_MISMATCH" in {issue.code for issue in report.issues}
+
+
+def test_paper_reconciliation_reader_rejects_nonterminal_or_inexact_release():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_fully_reconciled_buy_fill(add_nonterminal_release=True)
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+
+    codes = {issue.code for issue in report.issues}
+    assert report.status == "INCONSISTENT"
+    assert "RESERVATION_RELEASE_NOT_TERMINAL" in codes
+    assert "RESERVATION_RELEASE_AMOUNT_MISMATCH" in codes
 
 
 
