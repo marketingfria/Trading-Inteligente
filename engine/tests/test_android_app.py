@@ -13,31 +13,6 @@ def test_dashboard_does_not_invent_wallet_balance(tmp_path):
     assert result["engine_status"] == "STOPPED"
     assert result["live_trading_enabled"] is False
 
-    # A newer DRAFT must invalidate reliance on each older APPROVED version.
-    newer_risk = risk.create_draft(
-        max_risk_per_trade_percent="0.4", max_open_exposure_percent="9",
-        max_daily_loss_percent="2", max_open_orders=3, max_quote_age_seconds=10,
-        max_spread_bps="20", allowed_symbols=["BTCUSDT"],
-        allowed_order_types=["LIMIT"],
-    )
-    newer_cost = costs.create_draft("BTCUSDT", "0.0015", "0.0025")
-    newer_rule = parse_binance_spot_market_rule(
-        json_module.dumps(payload).encode(), "BTCUSDT", captured_at=timestamp
-    )
-    rules.save(newer_rule)
-
-    pending_result = json.loads(dashboard_snapshot(str(tmp_path)))
-    pending_btc = next(
-        item for item in pending_result["paper_evaluations"]
-        if item["symbol"] == "BTCUSDT"
-    )
-    assert pending_btc["evidence"]["risk_policy_approved"] is False
-    assert pending_btc["evidence"]["cost_policy_approved"] is False
-    assert pending_btc["evidence"]["market_rules_approved"] is False
-    assert pending_btc["execution_authorized"] is False
-    assert pending_btc["reservation_created"] is False
-    assert pending_btc["fill_created"] is False
-    assert pending_btc["order_mutated"] is False
 
     assert result["connected"] is False
     assert result["wallet"]["status"] == "NOT_INITIALIZED"
@@ -516,3 +491,29 @@ def test_dashboard_evaluates_each_order_against_its_own_symbol_and_stays_blocked
         assert item["order_mutated"] is False
     assert result["engine_status"] == "STOPPED"
     assert result["live_trading_enabled"] is False
+
+    # A newer DRAFT must invalidate reliance on each older APPROVED version.
+    newer_risk = risk.create_draft(
+        max_risk_per_trade_percent="0.4", max_open_exposure_percent="9",
+        max_daily_loss_percent="2", max_open_orders=3, max_quote_age_seconds=10,
+        max_spread_bps="20", allowed_symbols=["BTCUSDT"],
+        allowed_order_types=["LIMIT"],
+    )
+    newer_cost = costs.create_draft("BTCUSDT", "0.0015", "0.0025")
+    newer_rule = parse_binance_spot_market_rule(
+        json_module.dumps(payload).encode(), "BTCUSDT", captured_at=timestamp
+    )
+    rules.save(newer_rule)
+
+    pending_result = json.loads(dashboard_snapshot(str(tmp_path)))
+    pending_btc = next(
+        item for item in pending_result["paper_evaluations"]
+        if item["symbol"] == "BTCUSDT"
+    )
+    assert pending_btc["evidence"]["risk_policy_approved"] is False
+    assert pending_btc["evidence"]["cost_policy_approved"] is False
+    assert pending_btc["evidence"]["market_rules_approved"] is False
+    assert pending_btc["execution_authorized"] is False
+    assert pending_btc["reservation_created"] is False
+    assert pending_btc["fill_created"] is False
+    assert pending_btc["order_mutated"] is False
