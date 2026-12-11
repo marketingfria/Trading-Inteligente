@@ -1288,3 +1288,19 @@ CI del commit exacto:
 La política de riesgo sigue sin estar conectada al dashboard Android ni al evaluador PAPER. Este bloque solo alinea su máximo de frescura con la puerta de datos existente; no crea defaults, no aprueba políticas y no habilita reservas, fills ni ejecución.
 
 **Siguiente trabajo:** integrar primero una vista de solo lectura del estado de política en el dashboard, después de inspeccionar los contratos de la fachada y la UI. La pantalla debe distinguir ausencia de política, borrador pendiente, validada y aprobada; no debe permitir crear ni aprobar límites sin valores y autorización explícita del usuario. Mantener el motor detenido y PAPER-only.
+
+
+## Integración de política de riesgo en el dashboard Android — CI superada (11 dic 2026)
+
+**Cambios de implementación:**
+- `a4c091ef2ea9aef02ff7c6a97b85d6c8506f500d`: la fachada `android_app.dashboard_snapshot` expone `risk_policy.latest`, `risk_policy.approved` y `execution_authorized=false`. Lectura de SQLite; no modifica ni aprueba políticas.
+- `114e8114dd5fcd761f6ad879fc7618585850f756`: pruebas para dashboard sin política y para política borrador/validada/aprobada; comprueba que la autorización de ejecución siga siendo falsa.
+- `3ecb043646ae4077afb552b82e4c2bca74d82a0a` y `031f22100217eccc4d8cfa40cb6697f841cc1ba9`: sección Android de solo lectura que muestra estado, límites, símbolos, tipos de orden y auditoría de aprobación.
+
+**CI del commit final de este bloque `031f22100217eccc4d8cfa40cb6697f841cc1ba9`:**
+- Android prototype checks: [run 48786498311 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48786498311).
+- Python checks: [run 48786498318 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48786498318).
+
+**Límites mantenidos:** PAPER, motor STOPPED, sin claves de exchange ni órdenes reales. Mostrar una política APPROVED no autoriza reservas, fills ni ejecución; la fachada informa explícitamente `execution_authorized=false`. No se añadió formulario ni se inventaron límites. No se instaló APK ni se modificó `.test2`.
+
+**Siguiente auditoría:** revisar la frontera entre política de riesgo aprobada y evaluación/reserva PAPER. Primero mapear todos los puntos donde se crean reservas y se evalúan órdenes; comprobar que no haya camino que ignore los límites, que la política aplicada quede identificada por versión y que la ausencia de política aprobada bloquee cualquier evaluación que dependa de ella. No habilitar fills ni ejecución como parte de esta auditoría.
