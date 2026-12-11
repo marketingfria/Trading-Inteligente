@@ -16,6 +16,7 @@ from trading_engine.local_store import (
 from trading_engine.runtime import TradingEngine
 from trading_engine.market_data import fetch_public_ticker_json
 from trading_engine.market_data_store import SQLiteMarketDataStore
+from trading_engine.market_analysis import evaluate_market_data_readiness
 
 
 def _store_path(private_data_dir: str) -> Path:
@@ -28,6 +29,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
     store = SQLitePaperStore(_store_path(private_data_dir))
     market_store = SQLiteMarketDataStore(_store_path(private_data_dir))
     market = market_store.snapshot("BTCUSDT")
+    analysis = evaluate_market_data_readiness(market)
     wallet: dict[str, object]
     try:
         portfolio = store.snapshot()
@@ -55,7 +57,8 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             "wallet": wallet,
             "market_data_status": market["feed_health"]["status"],
             "market_data": market,
-            "analysis_status": "INACTIVE",
+            "analysis_status": analysis["status"],
+            "analysis": analysis,
             "message": "El motor permanece detenido; esta versión no ejecuta operaciones.",
         },
         separators=(",", ":"),
