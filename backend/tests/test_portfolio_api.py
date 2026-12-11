@@ -336,7 +336,9 @@ def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
     return reservation_id, order_id
 
 
-def _close_reservation_as_legacy(reservation_id: str, *, status: str):
+def _close_reservation_as_legacy(
+    reservation_id: str, *, status: str, idempotency_key_override: str | None = None
+):
     now = datetime.now(timezone.utc)
     with SessionLocal.begin() as session:
         reservation = session.get(PaperCashReservationModel, reservation_id)
@@ -353,7 +355,7 @@ def _close_reservation_as_legacy(reservation_id: str, *, status: str):
             movement_sequence=2, movement_type="LEGACY_CLOSED",
             amount=reservation.amount, currency=reservation.currency,
             fill_id=None, execution_event_id=None,
-            idempotency_key=f"migration-0022-closed-{reservation.id}",
+            idempotency_key=idempotency_key_override or f"migration-0022-closed-{reservation.id}",
             reason=f"Backfill 0022: cabecera histórica {status}; no se infiere liquidación ni liberación económica.",
             created_at=now,
         ))
@@ -698,6 +700,19 @@ def test_paper_reconciliation_reader_preserves_legacy_closed_reservation_status(
     report = PaperReconciliationService(SessionLocal).reconcile()
 
     assert report.status == "CONSISTENT", [issue.code for issue in report.issues]
+
+
+def test_paper_reconciliation_reader_rejects_non_migration_legacy_closed_marker():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    reservation_id, _ = _create_active_reservation(Decimal("100"))
+    _close_reservation_as_legacy(
+        reservation_id, status="RELEASED", idempotency_key_override="runtime-forged-legacy-close"
+    )
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+
+    assert report.status == "INCONSISTENT"
+    assert "RESERVATION_LEGACY_CLOSED_INVALID" in {issue.code for issue in report.issues}
 
 
 def test_paper_reconciliation_reader_reports_empty_economic_books_consistent():
