@@ -78,7 +78,7 @@ def test_success_after_failure_resets_error_counter(tmp_path):
     health = store.snapshot("BTCUSDT")["feed_health"]
     assert health["status"] == "FRESH"
     assert health["consecutive_errors"] == 0
-    assert health["last_error_code"] == "TIMEOUTERROR"
+    assert health["last_error_code"] is None
 
 
 @pytest.mark.parametrize(
