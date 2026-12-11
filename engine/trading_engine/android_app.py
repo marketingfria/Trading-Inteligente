@@ -29,6 +29,7 @@ from trading_engine.market_rules import SQLiteMarketRulesStore, fetch_public_spo
 from trading_engine.local_cost_policy import SQLiteCostPolicyStore
 from trading_engine.local_risk_policy import SQLiteRiskPolicyStore
 from trading_engine.local_snapshot import read_local_snapshot
+from trading_engine.android_database import connect_local_database
 from trading_engine.paper_evaluation import PaperEvaluationFacts, evaluate_paper_readiness
 
 
@@ -90,6 +91,23 @@ def _market_rules_are_current(rows, captured_at: str):
     except (KeyError, TypeError, ValueError):
         return False
     return -60 <= age_seconds <= 900
+
+
+def prepare_local_database(private_data_dir: str) -> bool:
+    """Apply pending local schema migrations before the read-only dashboard opens.
+
+    A missing database remains missing so the first dashboard snapshot stays
+    non-creating. Existing databases are migrated through the normal guarded
+    migration chain before any read-only snapshot is attempted.
+    """
+    path = _store_path(private_data_dir)
+    if not path.exists():
+        return False
+    connection = connect_local_database(path)
+    try:
+        return True
+    finally:
+        connection.close()
 
 
 def dashboard_snapshot(private_data_dir: str) -> str:
