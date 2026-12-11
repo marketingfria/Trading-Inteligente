@@ -56,7 +56,6 @@ class PaperTradingRuleValidator:
         if (
             order.side != "LONG"
             or order.order_type != "LIMIT"
-            or order.status != "AWAITING_PRICE"
             or order.limit_price is None
             or order.symbol != rule.symbol
             or rule.quote_currency != "USDT"
