@@ -39,7 +39,7 @@ def test_reopening_database_does_not_repeat_migrations(tmp_path):
         assert second.execute("PRAGMA user_version").fetchone()[0] == 8
         assert second.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 7
+        ).fetchone()[0] == 8
     finally:
         second.close()
 
