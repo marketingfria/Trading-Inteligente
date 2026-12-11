@@ -1638,3 +1638,37 @@ El dashboard presenta el estado y los bloqueos por orden. La ruta es informativa
 - No hay ciclo PAPER automático ni ejecución de órdenes; el motor sigue sin autorización económica.
 - No se tocó `.test2` ni sus datos. No se fusionó PR #3 ni se cambió su rama base.
 - Siguiente paso: auditar la integración recién conectada y sus pruebas por símbolo/estado de aprobación, buscando falsos positivos y casos de fail-closed antes de avanzar hacia cualquier componente transaccional. No implementar reservas, fills, inventario ni matching en esa auditoría.
+
+
+## Corrección de prueba de invalidación de reglas y CI verificada (11 dic 2026)
+
+**Commit correctivo:** `6cc7b9af58a8ae73cd3e392e8bd24bf3d81b3aaf`.
+
+### Causa y corrección
+
+La prueba que comprueba que un borrador posterior invalida la aprobación anterior de reglas de mercado intentaba guardar una captura idéntica a la ya aprobada: mismos filtros y misma fecha de captura. El almacén deduplica capturas idénticas y devuelve el registro existente, por lo que la prueba no estaba creando una nueva versión. El test esperaba incorrectamente que la aprobación anterior quedara invalidada.
+
+Se corrigió únicamente el escenario de prueba: la nueva captura usa un `tickSize` diferente (`0.02` frente a `0.01`). Ahora se crea una versión nueva real y se verifica que las evidencias de aprobación de riesgo, costes y reglas anteriores dejan de considerarse vigentes cuando existe un borrador posterior. No se modificó lógica productiva ni se relajaron validaciones.
+
+### Incidencia previa
+
+El commit `a153eaaf983e632f4de0b933ed55b93e1cc59c05` había dejado Android en SUCCESS, pero Python falló en esa aserción de la prueba de integración. El fallo era del escenario de prueba descrito arriba; no se ocultó ni se cambió la expectativa de seguridad.
+
+### CI del commit correctivo exacto
+
+- Python checks: [run 48810063367 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48810063367). Completó instalación backend/engine, migraciones SQLite y PostgreSQL, Docker Compose, construcción y smoke tests, pruebas PostgreSQL y validación del bundle completo de backup.
+- Android prototype checks: [run 48810063139 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48810063139). Compiló el APK debug para ARM64 y ARMv7 y publicó el artefacto.
+
+### Estado y límites
+
+La prueba de invalidación por nueva versión ahora está correctamente planteada y ambos workflows del commit exacto finalizaron en SUCCESS. Esto valida la suite y la compilación, no una prueba física nueva en el teléfono ni el funcionamiento completo de un ciclo PAPER.
+
+- No instalar otra APK; la instalación anterior sigue siendo la única autorizada.
+- No tocar `.test2` ni sus datos.
+- No fusionar PR #3 ni cambiar su rama base.
+- PAPER continúa sin ejecución real, claves privadas, reservas, fills aplicados ni inventario conciliado.
+- No conectar matching ni autorización de ejecución.
+
+### Siguiente paso
+
+Auditar con pruebas específicas la selección de versiones y la semántica de aprobación para riesgo, costes y reglas, incluidos estados retirados, borradores posteriores, duplicados y datos inconsistentes. Mantener el evaluador como informe de solo lectura y fail-closed.
