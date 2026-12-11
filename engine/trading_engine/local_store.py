@@ -1,8 +1,9 @@
 """Local, platform-neutral SQLite persistence for the Android PAPER wallet.
 
-This first slice deliberately implements only portfolio and cash-ledger
-primitives. It does not create orders, reservations, fills or positions.
-All economic values are stored as canonical decimal TEXT, never SQLite REAL.
+This module implements portfolio and append-only cash-ledger primitives. Local
+order intents and their lifecycle are managed separately by local_order_store;
+this module does not implement cash reservations, fills, or positions. Economic
+values are stored as canonical decimal TEXT, never SQLite REAL.
 """
 from __future__ import annotations
 
