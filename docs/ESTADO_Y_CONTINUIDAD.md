@@ -1349,3 +1349,38 @@ No añadir todavía un evaluador, reserva, fills ni cambios de lifecycle Android
 - invariantes de saldo, exposición, pérdida diaria y máximo de órdenes, sin inventar valores predeterminados.
 
 **No se implementó ni habilitó ejecución.** PAPER continúa detenido; sin credenciales privadas ni órdenes reales. No se instaló APK, no se tocó `.test2` y PR #3 permanece abierto/draft/sin fusionar.
+
+
+## Revisión de diseños existentes antes de crear otro contrato (11 dic 2026)
+
+Se revisaron además los documentos ya existentes:
+- `docs/CONTRATO_POLITICA_RIESGO_PAPER.md`
+- `docs/DISENO_ENTREGA_16_EVALUACION_ORDENES.md`
+- `docs/DISENO_SERVICIO_RESERVAS_PAPER.md`
+- `docs/ENTREGA_19_DISENO_EJECUCION_PAPER.md`
+- `docs/ARQUITECTURA_CONTABLE_PAPER.md`
+- `docs/DISENO_PERSISTENCIA_PAPER_ANDROID.md`
+- `docs/CONTRATOS_DOMINIO_MULTIPLATAFORMA.md`
+
+**Conclusión:** no conviene crear un segundo documento general de diseño que duplique decisiones ya escritas. Los documentos existentes ya definen, entre otros puntos, evaluación informativa sin efectos económicos, reserva separada, orden de locks cartera→orden→reserva, idempotencia respaldada por constraints, separación entre saldo contable/reservado/disponible, snapshots versionados y límites de la futura aplicación de fills.
+
+### Aclaraciones para evitar contradicciones
+
+1. El diseño de Entrega 16 contiene una ventana histórica de frescura de 5 segundos en su sección original; la auditoría posterior documenta el control vigente de `last_message_at` de 10 segundos con tolerancia futura de 2 segundos. El almacén Android y su política local de riesgo trabajan con máximo 15 segundos. Son contratos/implementaciones de capas distintas y no deben mezclarse como si fueran un único valor ya acordado.
+2. El contrato de riesgo documenta que el backend todavía no tiene una `RiskPolicyModel` ni un flujo autenticado de aprobación. Android sí tiene su almacenamiento SQLite local de políticas de riesgo. No asumir que una política Android se encuentra automáticamente disponible en backend, ni al revés.
+3. El backend tiene servicio de reserva de efectivo y sus snapshots de coste/regla; Android todavía no tiene el equivalente integrado. No copiar el servicio backend directamente a SQLite sin adaptar y probar las garantías de transacción y locking.
+4. La tabla/proyección `PaperPositionModel` no es inventario contable. La valoración patrimonial debe apoyarse en ledger, fills y libro append-only de activos conciliados; mientras no exista writer de fills, no se puede presentar equity completo.
+5. Los diseños de ejecución de Entrega 19 son un plan futuro, no evidencia de que matching, fills parciales, aplicación contable o ciclo autónomo estén implementados.
+
+### Orden técnico recomendado actualizado
+
+Antes de programar un evaluador Android unificado, cerrar primero el contrato de datos y de lectura coherente:
+- determinar qué libros y proyecciones son autoridad y qué conciliación debe pasar;
+- fijar un único orden de locks SQLite (un solo escritor/transacción propietaria) y las condiciones de `SQLITE_BUSY`, rollback y reintento;
+- fijar qué timestamps de quote/feed se exigen por uso y qué umbral se aplica; no armonizar 10/15 segundos sin una decisión explícita sustentada en el proveedor y el uso;
+- definir cómo el snapshot captura IDs/versiones/hash de riesgo, costes y reglas, junto con cartera/ledger/reservas y quote;
+- distinguir resultado informativo/bloqueado de cualquier estado futuro elegible; la evaluación no cambia la orden ni crea reserva/fill.
+
+Después se podrán implementar primero contratos puros y pruebas deterministas; solo cuando el contrato y las garantías SQLite estén probados se añadirá un servicio de lectura/evaluación sin efectos económicos. Reserva, lifecycle ejecutable y fills seguirán siendo entregas separadas.
+
+**No se creó un documento duplicado ni se cambió código funcional.** La revisión solo actualiza la guía de continuidad.
