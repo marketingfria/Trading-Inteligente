@@ -1156,3 +1156,48 @@ La CI 48697087511 detectó un fallo: el conciliador omitía la validación del e
 Corrección: la comprobación de existencia, orden, event_type y to_status se movió antes de la clasificación de identidad. Commit da208847c27d82f9a7e6865412edaf22bea46f74. La ejecución 48697309109 estaba en curso; verificar su resultado antes de darla por superada.
 
 El workflow Android 48697087509 terminó SUCCESS. La rama y PR #3 siguen sin fusionarse y sin cambios de base.
+
+
+## Actualización de continuidad — 2026-12-11 (Android .test3 y diagnóstico)
+
+**HEAD verificado de la rama:** `9e91516a7a2b99d5ac3754d181ebfdcc31e78633`.
+**PR #3:** sigue abierto, draft y sin fusionar. Base sin cambios: `feature/shared-python-persistence-runtime`.
+**Instalación física:** el usuario ya instaló `.test3` una vez y mostró el panel principal. No volver a solicitar instalación en este bloque; el usuario pidió que la instalación se haga solo cuando él la autorice expresamente. No tocar `.test2` ni sus datos.
+
+### Cambios recientes verificados
+
+- Commit `ab456467461185429f1dc0fbf86415f866c24e43`: restauró en la interfaz Android una sección de diagnóstico Python y un botón para ejecutar `android_smoke.run_probe(filesDir.absolutePath)` en el executor de trabajo, mostrando resultados individuales en el panel. Comprueba Python, contratos portables, SQLAlchemy/SQLite, SQLite PAPER, persistencia entre procesos, Decimal, Ed25519, claves confiables, anti-repetición y persistencia.
+- Commit `9e91516a7a2b99d5ac3754d181ebfdcc31e78633`: corrigió el texto de error de la prueba de versión de SQLite PAPER para que informe versión 8 (la condición ya comprobaba 8; el mensaje decía erróneamente 6).
+- Ambos cambios están en la rama documentada. No se fusionó el PR ni se cambió su base.
+- La pantalla principal actual muestra dashboard PAPER, cartera virtual, cotización/feed, validación de mercado, indicadores, órdenes locales y reglas. El estado `PAPER · STOPPED` significa detenido; no demuestra ejecución continua.
+- La captura del usuario mostró una cotización guardada con estado `STALE`, análisis bloqueado por controles de mercado, cartera todavía no creada y ninguna orden local. Son estados observados en esa instalación, no defectos demostrados por sí solos.
+- La pantalla anterior era un probe de compatibilidad; la pantalla nueva es el panel. La restauración del botón de diagnóstico conserva ambas funciones sin reemplazar el dashboard.
+
+### CI del HEAD actual
+
+Para el commit exacto `9e91516a7a2b99d5ac3754d181ebfdcc31e78633`:
+- Python checks: [run 48776786818 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48776786818).
+- Android prototype checks: [run 48776786795 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48776786795).
+- La compilación Android `android-debug` terminó correctamente y publicó el artefacto `trading-inteligente-android-debug`.
+- Artefacto ID: `16518712266`; tamaño ZIP: 26,747,078 bytes; SHA-256: `fc7a0c79ed2b17ee4a601207703c46766cbd318374c03c482f3c0266626c02f6`; expira el 2026-12-18 11:52:23 UTC.
+- Descarga del artefacto: https://github.com/marketingfria/Trading-Inteligente/actions/runs/48776786795/artifacts/16518712266
+- Estos resultados verifican pruebas y compilación; no son una prueba física del botón de diagnóstico restaurado ni del ciclo PAPER completo.
+
+### Límites funcionales que siguen vigentes
+
+- El PR #3 declara expresamente que Android todavía ejecuta el probe de compatibilidad y no el runtime PAPER backend integrado.
+- El runtime Android `TradingEngine.snapshot()` continúa en `PAPER/STOPPED`; no debe describirse como bot autónomo ni como motor en ejecución.
+- La base local y las operaciones implementadas (cartera, intenciones de órdenes, reglas y políticas) son capacidades parciales; no hay matching/fill applier ni ciclo PAPER completo.
+- No activar reservas/fills/ejecución hasta completar política de riesgo versionada y aprobada, controles de frescura, reglas/costes, contabilidad, inventario, idempotencia, atomicidad y conciliación.
+- Exclusivamente PAPER; sin claves privadas ni órdenes reales.
+- No solicitar otra instalación de APK salvo autorización expresa del usuario y solo después de un hito funcional con CI verde.
+
+### Próximo trabajo técnico
+
+1. Verificar el código real de la ruta de diagnóstico restaurada, sus imports Chaquopy, ejecución en segundo plano y representación de resultados; conservar las pruebas previas.
+2. Añadir/ajustar pruebas host que cubran el contrato de respuesta del diagnóstico y la compatibilidad con el esquema SQLite v8.
+3. Auditar el estado de cotizaciones/feed: timestamps, zona horaria, frescura y transición conectividad/reconexión. No permitir análisis con datos STALE.
+4. Continuar la implementación de la política de riesgo local versionada desde su esquema v8, empezando por validación semántica estricta; no aprobar valores predeterminados ni inventar límites.
+5. Mantener el panel Android como interfaz principal y el diagnóstico como sección auxiliar; no volver a convertir la aplicación en una pantalla de prueba solamente.
+
+**Regla de protección añadida:** antes de cada cambio, inspeccionar los archivos actuales y sus consumidores; limitar el diff a la causa concreta; ejecutar pruebas afectadas y CI Python/Android; documentar SHA y resultados. Si una validación falla, detener el avance y corregir la causa sin relajar controles.
