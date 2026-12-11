@@ -14,6 +14,7 @@ import android.widget.Toast
 import com.chaquo.python.Python
 import org.json.JSONObject
 import java.util.UUID
+import java.math.BigDecimal
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -25,11 +26,13 @@ class MainActivity : Activity() {
     private lateinit var technicalValue: TextView
     private lateinit var ordersValue: TextView
     private lateinit var marketRulesValue: TextView
+    private lateinit var costPolicyValue: TextView
     private lateinit var messageValue: TextView
     private lateinit var refreshButton: Button
     private lateinit var walletButton: Button
     private lateinit var marketButton: Button
     private lateinit var marketRulesButton: Button
+    private lateinit var costPolicyButton: Button
     private lateinit var technicalButton: Button
     private lateinit var orderButton: Button
     private lateinit var cancelOrderButton: Button
@@ -66,6 +69,7 @@ class MainActivity : Activity() {
         technicalValue = addSection("INDICADORES TÉCNICOS · BTC/USDT · 1m", "Sin análisis guardado")
         ordersValue = addSection("ÓRDENES PAPER LOCALES", "Todavía no hay órdenes")
         marketRulesValue = addSection("REGLAS DE MERCADO · BTC/USDT", "Sin reglas capturadas")
+        costPolicyValue = addSection("POLÍTICA DE COSTES · BTC/USDT", "Sin política configurada")
 
         marketButton = Button(this).apply {
             text = "Consultar precio público BTC/USDT"
@@ -78,6 +82,12 @@ class MainActivity : Activity() {
             setOnClickListener { fetchMarketRules() }
         }
         content.addView(marketRulesButton)
+
+        costPolicyButton = Button(this).apply {
+            text = "Configurar borrador de comisiones y deslizamiento"
+            setOnClickListener { showCostPolicyDialog() }
+        }
+        content.addView(costPolicyButton)
 
         technicalButton = Button(this).apply {
             text = "Analizar mercado (100 velas cerradas)"
@@ -191,6 +201,7 @@ class MainActivity : Activity() {
         }
         renderTechnicalAnalysis(data.optJSONObject("technical_analysis"))
         renderMarketRules(data.optJSONObject("market_rules"))
+        renderCostPolicy(data.optJSONObject("cost_policy"))
         renderPaperOrders(data.optJSONArray("paper_orders"))
         messageValue.text = data.optString("message")
     }
@@ -278,6 +289,110 @@ class MainActivity : Activity() {
             append("\nFuente: ").append(rule.optString("provider"))
             append("\nCapturadas: ").append(rule.optString("captured_at"))
             append("\nNo aprobadas: no autorizan reservas ni ejecución.")
+        }
+    }
+
+    private fun showCostPolicyDialog() {
+        val fee = EditText(this).apply {
+            hint = "Comisión (%) según tu tarifa real"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+        }
+        val slippage = EditText(this).apply {
+            hint = "Margen de deslizamiento (%) que deseas simular"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Introduce los porcentajes reales que quieras usar. No hay valores predeterminados. 0.1 significa 0.1%, no 10%. Se guardará un BORRADOR, sin aprobación ni reservas."
+                textSize = 14f
+            })
+            addView(fee)
+            addView(slippage)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Borrador de política de costes")
+            .setView(container)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar borrador", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                try {
+                    if (fee.text.isNullOrBlank() || slippage.text.isNullOrBlank()) {
+                        Toast.makeText(this, "Completa ambos porcentajes", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val feePercent = BigDecimal(fee.text.toString().trim())
+                    val slippagePercent = BigDecimal(slippage.text.toString().trim())
+                    if (feePercent < BigDecimal.ZERO || feePercent >= BigDecimal("100") ||
+                        slippagePercent < BigDecimal.ZERO || slippagePercent >= BigDecimal("100")) {
+                        Toast.makeText(this, "Cada porcentaje debe ser >= 0 y < 100", Toast.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
+                    val feeRate = feePercent.divide(BigDecimal("100")).toPlainString()
+                    val slippageRate = slippagePercent.divide(BigDecimal("100")).toPlainString()
+                    dialog.dismiss()
+                    createCostPolicyDraft(feeRate, slippageRate)
+                } catch (_: NumberFormatException) {
+                    Toast.makeText(this, "Introduce porcentajes numéricos usando punto decimal", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun createCostPolicyDraft(feeRate: String, slippageRate: String) {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "create_paper_cost_policy_draft",
+                        filesDir.absolutePath,
+                        "BTCUSDT",
+                        feeRate,
+                        slippageRate
+                    ).toString()
+                )
+                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "DRAFT") {
+                        Toast.makeText(this, "No se guardó el borrador", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { error ->
+                    messageValue.text = error.message ?: "No se pudo guardar la política de costes."
+                    Toast.makeText(this, "Política no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun renderCostPolicy(policy: JSONObject?) {
+        if (policy == null) {
+            costPolicyValue.text = "Sin política. Introduce tus porcentajes reales para crear un borrador."
+            return
+        }
+        val feePercent = runCatching { BigDecimal(policy.optString("fee_rate")).multiply(BigDecimal("100")).stripTrailingZeros().toPlainString() }.getOrDefault("—")
+        val slippagePercent = runCatching { BigDecimal(policy.optString("slippage_buffer_rate")).multiply(BigDecimal("100")).stripTrailingZeros().toPlainString() }.getOrDefault("—")
+        costPolicyValue.text = buildString {
+            append(policy.optString("symbol")).append(" · versión ").append(policy.optInt("version"))
+            append("\nEstado: ").append(policy.optString("status"))
+            append("\nComisión: ").append(feePercent).append("%")
+            append("\nDeslizamiento: ").append(slippagePercent).append("%")
+            append("\nCreada: ").append(policy.optString("created_at"))
+            append("\nAún no aprobada: no autoriza reservas ni ejecución.")
         }
     }
 
@@ -560,6 +675,7 @@ class MainActivity : Activity() {
         walletButton.isEnabled = !busy
         marketButton.isEnabled = !busy
         marketRulesButton.isEnabled = !busy
+        costPolicyButton.isEnabled = !busy
         technicalButton.isEnabled = !busy
         orderButton.isEnabled = !busy
         cancelOrderButton.isEnabled = !busy && cancelOrderButton.isEnabled
