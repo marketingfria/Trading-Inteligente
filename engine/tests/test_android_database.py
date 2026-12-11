@@ -131,7 +131,7 @@ def test_memory_database_is_supported_for_unit_tests():
 def test_schema_v8_preserves_existing_policies_and_adds_risk_policy_table(tmp_path):
     connection = connect_local_database(tmp_path / "paper.sqlite3")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
         tables = {
             row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
