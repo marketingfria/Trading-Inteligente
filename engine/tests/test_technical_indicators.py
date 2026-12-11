@@ -6,6 +6,7 @@ import pytest
 from trading_engine.ohlcv import OHLCVBar, validate_ohlcv_dataset
 from trading_engine.technical_indicators import (
     TechnicalIndicatorError,
+    _adx_wilder,
     calculate_technical_indicators,
 )
 
@@ -108,6 +109,39 @@ def test_ema50_ema200_warmup_boundaries_and_atr_are_deterministic(
     assert (indicators["ema_50"] is not None) is ema50_ready
     assert (indicators["ema_200"] is not None) is ema200_ready
     assert Decimal(indicators["atr_14"]) == Decimal("2")
+    assert result["recommendation"] is None
+    assert result["strategy_evaluation_enabled"] is False
+    assert result["execution_authorized"] is False
+
+
+@pytest.mark.parametrize("count,adx_ready", [(27, False), (28, True)])
+def test_adx14_exact_warmup_boundary(count, adx_ready):
+    plus_di, minus_di, dx, adx = _adx_wilder(_dataset([100 + i for i in range(count)]).bars)
+    assert plus_di is not None
+    assert minus_di == Decimal("0")
+    assert dx == Decimal("100")
+    assert (adx is not None) is adx_ready
+    if adx_ready:
+        assert adx == Decimal("100")
+
+
+def test_adx14_distinguishes_rising_falling_and_flat_markets():
+    rising = _adx_wilder(_dataset([100 + i for i in range(40)]).bars)
+    falling = _adx_wilder(_dataset([200 - i for i in range(40)]).bars)
+    flat = _adx_wilder(_dataset([100 for _ in range(40)]).bars)
+
+    assert rising[0] > 0 and rising[1] == 0 and rising[3] == Decimal("100")
+    assert falling[0] == 0 and falling[1] > 0 and falling[3] == Decimal("100")
+    assert flat[0] == 0 and flat[1] == 0 and flat[2] == 0 and flat[3] == 0
+
+
+def test_calculated_adx_fields_are_bounded_and_do_not_enable_strategy():
+    result = calculate_technical_indicators(_dataset([100 + i for i in range(40)]))
+    indicators = result["indicators"]
+    assert Decimal(indicators["di_plus_14"]) > 0
+    assert Decimal(indicators["di_minus_14"]) == 0
+    assert Decimal(indicators["dx_14"]) == 100
+    assert Decimal(indicators["adx_14"]) == 100
     assert result["recommendation"] is None
     assert result["strategy_evaluation_enabled"] is False
     assert result["execution_authorized"] is False
