@@ -987,3 +987,24 @@ No se permite confirmar el fill y dejar pendiente el ledger, consumir reserva si
 - Android continúa fuera de esta modificación; no se cambió APK, servicio en segundo plano ni persistencia local Android.
 
 **Decisión:** la siguiente implementación económica, cuando las barreras de riesgo estén resueltas, debe ser un único coordinador transaccional de fill, no varios servicios independientes que se llamen y confirmen por separado. Antes de escribirlo se deben cerrar pruebas de rollback por cada punto de escritura, replay idempotente, doble fill concurrente, fill frente a cancelación y equivalencia de invariantes PostgreSQL/SQLite.
+
+## 25. Semántica histórica de `LEGACY_CLOSED` en reservas — 2026-12-11
+
+La auditoría de la migración `0022_paper_reservation_movements` confirmó que el backfill crea:
+- `RESERVED` en secuencia 1 por el importe original.
+- `LEGACY_CLOSED` en secuencia 2, por el importe completo, cuando la cabecera histórica tenía estado `RELEASED` o `CONSUMED`.
+- El marcador no tiene `fill_id` ni `execution_event_id`; su razón conserva el estado histórico de la cabecera. La migración no infiere un fill, asiento de ledger, movimiento de activo ni evento de liberación.
+
+Por tanto, `LEGACY_CLOSED` **no es equivalente a** un movimiento runtime `RELEASED` ni `CONSUMED`. Su única función es cerrar la reconstrucción del remanente histórico sin afirmar qué evento económico ocurrió. La cabecera original sigue siendo la fuente del estado histórico (`RELEASED` o `CONSUMED`), y la proyección debe ser `RESOLVED` con remanente cero.
+
+Invariantes del marcador:
+1. Solo puede aparecer una vez, en secuencia 2, inmediatamente después del único `RESERVED`.
+2. Debe ser igual al importe completo de la reserva y dejar remanente cero.
+3. Solo es válido para cabeceras históricas `RELEASED` o `CONSUMED`.
+4. No puede coexistir con consumos/liberaciones runtime ni con otros movimientos; no se permiten movimientos posteriores.
+5. No se debe sumar a `consumed_total` ni a `released_total`, ni exigir evento terminal, porque no acredita una liquidación o liberación concreta.
+6. Ningún writer runtime debe crear `LEGACY_CLOSED`; es exclusivamente un marcador de backfill/migración.
+
+Se corrigió `PaperReconciliationService` para aplicar esta semántica especial y se añadieron pruebas parametrizadas para preservar ambos estados históricos (`RELEASED` y `CONSUMED`) sin crear fills ni movimientos económicos. La conciliación sigue siendo read-only. La CI del SHA exacto de código/pruebas debe confirmarse antes de dar esta corrección por cerrada.
+
+No se debilitan constraints append-only ni se modifican datos históricos. No se habilitan consumo parcial, cancelación parcial, expiración ni fill applier.
