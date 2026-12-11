@@ -55,6 +55,7 @@ class PaperTradingRuleValidator:
     ) -> TradingRuleValidationResult:
         if (
             order.side != "LONG"
+            or order.trade_action != "BUY"
             or order.order_type != "LIMIT"
             or order.limit_price is None
             or order.symbol != rule.symbol
