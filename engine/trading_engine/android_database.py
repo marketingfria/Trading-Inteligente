@@ -192,7 +192,110 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             BEFORE DELETE ON paper_local_order_events
             BEGIN SELECT RAISE(ABORT, 'paper order events are append-only'); END""",
         ),
-    ),
+    ),,
+    SQLiteMigration(
+        version=6,
+        name="persist_versioned_market_rules_and_cost_policies",
+        statements=(
+            """CREATE TABLE paper_local_cost_policies (
+                policy_id TEXT PRIMARY KEY NOT NULL,
+                symbol TEXT NOT NULL CHECK (length(symbol) BETWEEN 5 AND 32),
+                quote_currency TEXT NOT NULL CHECK (quote_currency = 'USDT'),
+                version INTEGER NOT NULL CHECK (version >= 1),
+                fee_rate TEXT NOT NULL CHECK (length(fee_rate) BETWEEN 1 AND 32),
+                slippage_buffer_rate TEXT NOT NULL CHECK (
+                    length(slippage_buffer_rate) BETWEEN 1 AND 32
+                ),
+                status TEXT NOT NULL CHECK (status IN ('DRAFT', 'APPROVED', 'RETIRED')),
+                created_at TEXT NOT NULL,
+                approved_at TEXT,
+                approved_by TEXT,
+                approval_reason TEXT,
+                UNIQUE (symbol, quote_currency, version),
+                CHECK (
+                    (status = 'DRAFT' AND approved_at IS NULL AND approved_by IS NULL
+                        AND approval_reason IS NULL)
+                    OR
+                    (status IN ('APPROVED', 'RETIRED') AND approved_at IS NOT NULL
+                        AND length(approved_by) BETWEEN 1 AND 128
+                        AND length(approval_reason) BETWEEN 1 AND 500)
+                )
+            )""",
+            """CREATE UNIQUE INDEX one_approved_local_cost_policy_per_market
+            ON paper_local_cost_policies(symbol, quote_currency)
+            WHERE status = 'APPROVED'""",
+            """CREATE TABLE paper_local_market_rules (
+                rule_id TEXT PRIMARY KEY NOT NULL,
+                symbol TEXT NOT NULL CHECK (length(symbol) BETWEEN 5 AND 32),
+                quote_currency TEXT NOT NULL CHECK (quote_currency = 'USDT'),
+                base_asset TEXT NOT NULL CHECK (length(base_asset) BETWEEN 1 AND 20),
+                version INTEGER NOT NULL CHECK (version >= 1),
+                provider TEXT NOT NULL CHECK (length(provider) BETWEEN 1 AND 32),
+                source_reference TEXT NOT NULL CHECK (length(source_reference) BETWEEN 1 AND 500),
+                captured_at TEXT NOT NULL,
+                tick_size TEXT NOT NULL CHECK (length(tick_size) BETWEEN 1 AND 32),
+                min_price TEXT NOT NULL CHECK (length(min_price) BETWEEN 1 AND 32),
+                max_price TEXT NOT NULL CHECK (length(max_price) BETWEEN 1 AND 32),
+                step_size TEXT NOT NULL CHECK (length(step_size) BETWEEN 1 AND 32),
+                min_quantity TEXT NOT NULL CHECK (length(min_quantity) BETWEEN 1 AND 32),
+                max_quantity TEXT NOT NULL CHECK (length(max_quantity) BETWEEN 1 AND 32),
+                min_notional TEXT NOT NULL CHECK (length(min_notional) BETWEEN 1 AND 32),
+                percent_price_multiplier_up TEXT,
+                percent_price_multiplier_down TEXT,
+                percent_price_avg_price_mins INTEGER,
+                validation_status TEXT NOT NULL CHECK (
+                    validation_status IN ('PENDING', 'VALIDATED')
+                ),
+                status TEXT NOT NULL CHECK (status IN ('DRAFT', 'APPROVED', 'RETIRED')),
+                created_at TEXT NOT NULL,
+                approved_at TEXT,
+                approved_by TEXT,
+                approval_reason TEXT,
+                UNIQUE (symbol, quote_currency, version),
+                CHECK (
+                    (percent_price_multiplier_up IS NULL
+                        AND percent_price_multiplier_down IS NULL
+                        AND percent_price_avg_price_mins IS NULL)
+                    OR
+                    (percent_price_multiplier_up IS NOT NULL
+                        AND percent_price_multiplier_down IS NOT NULL
+                        AND percent_price_avg_price_mins IS NOT NULL
+                        AND percent_price_avg_price_mins >= 0)
+                ),
+                CHECK (
+                    (status = 'DRAFT' AND approved_at IS NULL AND approved_by IS NULL
+                        AND approval_reason IS NULL)
+                    OR
+                    (status IN ('APPROVED', 'RETIRED') AND validation_status = 'VALIDATED'
+                        AND approved_at IS NOT NULL
+                        AND length(approved_by) BETWEEN 1 AND 128
+                        AND length(approval_reason) BETWEEN 1 AND 500)
+                )
+            )""",
+            """CREATE UNIQUE INDEX one_approved_local_market_rule_per_market
+            ON paper_local_market_rules(symbol, quote_currency)
+            WHERE status = 'APPROVED'""",
+            """CREATE TRIGGER paper_local_cost_policies_no_delete
+            BEFORE DELETE ON paper_local_cost_policies
+            BEGIN SELECT RAISE(ABORT, 'local cost policy versions cannot be deleted'); END""",
+            """CREATE TRIGGER paper_local_market_rules_no_delete
+            BEFORE DELETE ON paper_local_market_rules
+            BEGIN SELECT RAISE(ABORT, 'local market rule versions cannot be deleted'); END""",
+            """CREATE TRIGGER paper_local_cost_policies_content_immutable
+            BEFORE UPDATE OF policy_id, symbol, quote_currency, version, fee_rate,
+                slippage_buffer_rate, created_at
+            ON paper_local_cost_policies
+            BEGIN SELECT RAISE(ABORT, 'local cost policy content is immutable'); END""",
+            """CREATE TRIGGER paper_local_market_rules_content_immutable
+            BEFORE UPDATE OF rule_id, symbol, quote_currency, base_asset, version,
+                provider, source_reference, captured_at, tick_size, min_price, max_price,
+                step_size, min_quantity, max_quantity, min_notional,
+                percent_price_multiplier_up, percent_price_multiplier_down,
+                percent_price_avg_price_mins, validation_status, created_at
+            ON paper_local_market_rules
+            BEGIN SELECT RAISE(ABORT, 'local market rule content is immutable'); END""",
+        ),
+    )
 )
 
  
