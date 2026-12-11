@@ -153,3 +153,18 @@ En la rama `feature/platform-neutral-domain-contracts` se incorporó ADX14 como 
 - Se añadieron pruebas para el límite exacto 27/28 velas, tendencias ascendentes y descendentes, mercado plano, validación de rango, persistencia, snapshot coordinado y migración v8→v10.
 
 Este incremento no clasifica todavía el régimen, no usa ADX como filtro de estrategia y no genera señales de compra/venta. No se han añadido Bollinger, VWAP, estrategias, backtesting ni autorización de ejecución. La CI del commit final debe completarse antes de considerar consolidado este bloque.
+
+
+## 11. Tercera ampliación implementada: Bollinger 20, 2 y migración SQLite v11
+
+La sección de estado inicial y la secuencia histórica de este documento preceden a esta ampliación; este apartado registra el estado posterior y prevalece cuando exista contradicción.
+
+- Bollinger usa SMA de 20 cierres y desviación estándar **poblacional** (divisor N), con bandas superior/inferior a dos desviaciones de la media. La elección poblacional queda fijada para que los cálculos sean reproducibles.
+- El cálculo usa Decimal y devuelve los tres valores juntos: `bollinger_middle_20`, `bollinger_upper_20_2` y `bollinger_lower_20_2`. Antes de 20 cierres, los tres permanecen ausentes; no se mezclan bandas parciales.
+- El almacén SQLite valida presencia conjunta, valores finitos y orden inferior <= media <= superior. La migración local v11 añade las columnas sin modificar migraciones anteriores.
+- Android presenta la media y las bandas superior/inferior. Los valores históricos NULL se muestran como no calculados y requieren un nuevo análisis para poblarlos.
+- La prueba de snapshot `test_snapshot_exposes_persisted_ema50_ema200_and_atr14` se amplió para verificar también DI+/DI−/DX/ADX y las tres bandas Bollinger a través de la lectura coordinada SQLite→snapshot. Se mantiene la comprobación de ausencia de recomendación y de autorización de ejecución.
+- Pruebas de cálculo: 19/20 velas, serie plana, desviación poblacional y precisión independiente del contexto Decimal global.
+- CI del commit exacto `fd82798fe64559d7757e074d19d1dd9f3de6d2bf`: Python [48830108806 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48830108806), incluidas pruebas PostgreSQL y validación del bundle de backup; Android [48830108822 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48830108822), compilación ARM64/ARMv7.
+
+Bollinger continúa siendo un indicador descriptivo. No genera señal, recomendación ni autorización. El siguiente incremento de análisis será auditar y diseñar VWAP, definiendo de antemano su ventana/sesión, precio típico, volumen válido y comportamiento cuando no exista una sesión completa; no mezclarlo con volumen relativo, régimen o estrategias.
