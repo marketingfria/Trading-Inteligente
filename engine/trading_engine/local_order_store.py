@@ -114,7 +114,7 @@ class SQLitePaperOrderStore:
             if existing is not None:
                 if prior_event is None or prior_event["action"] != "CREATED":
                     raise LocalOrderConflictError("La clave idempotente ya se utilizó.")
-                if json.loads(prior_event["payload"]) != {"request": payload}:
+                if json.loads(prior_event["payload"]).get("request") != payload:
                     raise LocalOrderConflictError("La clave idempotente se reutilizó con otra orden.")
                 result = self._load(connection, existing["order_id"], "ALREADY_CREATED")
                 connection.commit()
