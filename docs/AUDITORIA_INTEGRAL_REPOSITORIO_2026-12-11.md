@@ -176,3 +176,9 @@ No avanzar hasta que:
 La dirección técnica se mantiene: Android como plataforma operativa local futura, Python como núcleo portable, SQLite como persistencia local y backend PostgreSQL como soporte opcional. Se mantiene PAPER-only. No se fusiona el PR #3, no se cambia su base y no se habilita ejecución.
 
 La siguiente prioridad no es añadir estrategias ni operar: es terminar la integridad del conciliador y de los contratos de reservas/fills/riesgo.
+
+## 9. Addendum posterior al corte
+
+La ejecución 48697087511 falló con 851 pruebas correctas y una prueba fallida. La causa no fue el algoritmo de estado, sino el orden de las validaciones: el conciliador clasificaba un fill sin identidad congelada como LEGACY y continuaba antes de comprobar su evento. Se movió la comprobación del evento antes de esa clasificación. El fill sigue excluido del inventario calculable, pero ya no queda exento de validación de evento.
+
+El cambio está en da208847c27d82f9a7e6865412edaf22bea46f74. La nueva ejecución 48697309109 estaba en curso; no se declara éxito hasta que finalice.

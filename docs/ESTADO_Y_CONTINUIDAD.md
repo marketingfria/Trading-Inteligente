@@ -1147,3 +1147,12 @@ Brechas pendientes:
 - Android sigue siendo prototipo diagnóstico: sin Foreground Service integrado ni ciclo PAPER autónomo recuperable.
 
 No se habilitó ejecución, no se modificó la rama base, no se fusionó el PR y no se alteró el alcance PAPER-only.
+
+
+## 79. Corrección de validación de eventos para fills históricos (11 dic 2026)
+
+La CI 48697087511 detectó un fallo: el conciliador omitía la validación del evento de un fill histórico sin identidad congelada porque la clasificación LEGACY ejecutaba continue antes del check. El fill debe seguir excluido del inventario calculable, pero el evento de ejecución siempre debe validarse.
+
+Corrección: la comprobación de existencia, orden, event_type y to_status se movió antes de la clasificación de identidad. Commit da208847c27d82f9a7e6865412edaf22bea46f74. La ejecución 48697309109 estaba en curso; verificar su resultado antes de darla por superada.
+
+El workflow Android 48697087509 terminó SUCCESS. La rama y PR #3 siguen sin fusionarse y sin cambios de base.
