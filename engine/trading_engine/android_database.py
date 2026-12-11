@@ -346,8 +346,7 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             )
             BEGIN SELECT RAISE(ABORT, 'invalid local market rule approval transition'); END""",
         ),
-    )
-
+    ),
     SQLiteMigration(
         version=8,
         name="create_incomplete_versioned_local_risk_policies",
