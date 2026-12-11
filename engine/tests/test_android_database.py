@@ -219,3 +219,39 @@ def test_local_market_rule_requires_validation_before_approval(tmp_path):
             )
     finally:
         connection.close()
+
+def test_market_rule_validation_has_one_way_transition_and_then_allows_approval(tmp_path):
+    connection = connect_local_database(tmp_path / "market-rule.sqlite3")
+    try:
+        connection.execute(
+            """INSERT INTO paper_local_market_rules
+            (rule_id, symbol, quote_currency, base_asset, version, provider,
+             source_reference, captured_at, tick_size, min_price, max_price,
+             step_size, min_quantity, max_quantity, min_notional,
+             percent_price_multiplier_up, percent_price_multiplier_down,
+             percent_price_avg_price_mins, validation_status, status, created_at,
+             approved_at, approved_by, approval_reason)
+            VALUES ('rule-v7', 'BTCUSDT', 'USDT', 'BTC', 1, 'BINANCE_SPOT',
+             'exchangeInfo:BTCUSDT', '2026-12-11T00:00:00Z', '0.01', '0.01',
+             '0', '0.00001', '0.00001', '9000', '5', NULL, NULL, NULL,
+             'PENDING', 'DRAFT', '2026-12-11T00:00:00Z', NULL, NULL, NULL)"""
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "UPDATE paper_local_market_rules SET validation_status='PENDING' WHERE rule_id='rule-v7'"
+            )
+        connection.execute(
+            "UPDATE paper_local_market_rules SET validation_status='VALIDATED' WHERE rule_id='rule-v7'"
+        )
+        connection.execute(
+            """UPDATE paper_local_market_rules
+            SET status='APPROVED', approved_at='2026-12-11T00:01:00Z',
+                approved_by='operator', approval_reason='Filters checked'
+            WHERE rule_id='rule-v7'"""
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "UPDATE paper_local_market_rules SET validation_status='PENDING' WHERE rule_id='rule-v7'"
+            )
+    finally:
+        connection.close()
