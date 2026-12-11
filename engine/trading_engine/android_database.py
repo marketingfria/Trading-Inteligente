@@ -13,6 +13,7 @@ import hashlib
 from pathlib import Path
 import sqlite3
 from typing import Iterable
+from urllib.parse import quote
 
 
 class LocalDatabaseError(RuntimeError):
@@ -603,6 +604,53 @@ def connect_local_database(
         version = migrate_database(connection)
         if version != len(MIGRATIONS):
             raise LocalDatabaseError("La versión local de SQLite no coincide con el código.")
+        verify_database_integrity(connection)
+        return connection
+    except Exception:
+        connection.close()
+        raise
+
+
+def connect_local_database_readonly(
+    database_path: str | Path,
+    *,
+    timeout_seconds: float = 10.0,
+) -> sqlite3.Connection:
+    """Open an existing, current app database without running migrations or writes."""
+    raw_path = str(database_path)
+    if not raw_path or raw_path == ":memory:":
+        raise ValueError("El lector de solo lectura requiere una base SQLite persistente.")
+    path = Path(raw_path).expanduser().resolve()
+    if not path.is_file():
+        raise LocalDatabaseError("La base SQLite todavía no existe.")
+    uri = path.as_uri() + "?mode=ro"
+    connection = sqlite3.connect(
+        uri,
+        uri=True,
+        timeout=timeout_seconds,
+        isolation_level=None,
+    )
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute(f"PRAGMA busy_timeout = {max(0, int(timeout_seconds * 1000))}")
+        connection.execute("PRAGMA query_only = ON")
+
+        current_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+        if current_version != len(MIGRATIONS):
+            raise LocalDatabaseError(
+                "La base SQLite necesita migración o pertenece a otra versión; "
+                "el lector no modifica el esquema."
+            )
+        history = connection.execute(
+            "SELECT version, name, checksum FROM paper_schema_migrations ORDER BY version"
+        ).fetchall()
+        expected = [(m.version, m.name, m.checksum) for m in MIGRATIONS]
+        actual = [(int(row["version"]), row["name"], row["checksum"]) for row in history]
+        if actual != expected:
+            raise LocalDatabaseError(
+                "El historial/checksum SQLite no coincide; el lector rechaza la base sin repararla."
+            )
         verify_database_integrity(connection)
         return connection
     except Exception:
