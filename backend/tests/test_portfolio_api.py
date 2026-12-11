@@ -522,6 +522,12 @@ def test_get_portfolio_returns_conflict_when_active_reservation_order_is_incompa
     with SessionLocal.begin() as session:
         order = session.query(PaperOrderModel).one()
         order.status = "CANCELLED"
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == order.id
+            )
+        )
+        lifecycle.status = "CANCELLED"
 
     response = client.get("/api/v1/portfolio")
     assert response.status_code == 409
@@ -534,6 +540,12 @@ def test_cash_movement_api_returns_conflict_when_active_reservation_is_incompati
     with SessionLocal.begin() as session:
         order = session.query(PaperOrderModel).one()
         order.status = "CANCELLED"
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == order.id
+            )
+        )
+        lifecycle.status = "CANCELLED"
 
     response = client.post(
         "/api/v1/portfolio/withdrawals",
