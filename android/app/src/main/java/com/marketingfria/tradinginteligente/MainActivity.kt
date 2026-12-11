@@ -149,7 +149,11 @@ class MainActivity : Activity() {
             walletButton.visibility = View.VISIBLE
         }
         renderMarket(data.optJSONObject("market_data") ?: JSONObject())
-        analysisValue.text = "Inactivo · sin recomendaciones"
+        val analysis = data.optJSONObject("analysis") ?: JSONObject()
+        analysisValue.text = when (analysis.optString("status", "BLOCKED")) {
+            "DATA_READY" -> "Datos válidos · estrategia todavía no activada"
+            else -> "Bloqueado · " + analysis.optString("message", "datos no disponibles")
+        }
         messageValue.text = data.optString("message")
     }
 
@@ -164,10 +168,9 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 result.onSuccess { response ->
-                    renderMarket(JSONObject().apply {
-                        put("latest_quote", response.optJSONObject("latest_quote"))
-                        put("feed_health", response.optJSONObject("feed_health"))
-                    })
+                    val module = Python.getInstance().getModule("trading_engine.android_app")
+                    val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                    renderDashboard(dashboard)
                     messageValue.text = response.optString("message")
                     if (response.optString("status") == "ERROR") {
                         Toast.makeText(this, "No hay una cotización nueva válida", Toast.LENGTH_SHORT).show()
