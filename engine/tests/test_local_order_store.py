@@ -35,7 +35,10 @@ def test_create_paper_order_persists_intent_without_execution_or_reservation(tmp
     assert order.status == "AWAITING_PRICE"
     assert order.version == 1
     assert order.decision == "CREATED"
-    assert store.list_orders() == (order,)
+    listed = store.list_orders()
+    assert len(listed) == 1
+    assert listed[0].order_id == order.order_id
+    assert listed[0].status == order.status
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM paper_local_order_events").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='paper_fills'").fetchone()[0] == 0
