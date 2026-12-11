@@ -12,7 +12,6 @@ import sqlite3
 from uuid import uuid4
 
 from trading_engine.android_database import connect_local_database
-from trading_engine.local_store import canonical_decimal
 
 _SYMBOL = re.compile(r"^[A-Z0-9]{5,32}$")
 
@@ -28,7 +27,11 @@ def _utc_now() -> str:
 def _rate(value: str | Decimal, field: str) -> str:
     try:
         parsed = value if isinstance(value, Decimal) else Decimal(value)
-        rendered = canonical_decimal(parsed)
+        rendered = format(parsed, "f")
+        if "." in rendered:
+            rendered = rendered.rstrip("0").rstrip(".")
+        if rendered in ("", "-0", "+0"):
+            rendered = "0"
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise LocalCostPolicyError(f"{field} no es una tasa decimal válida.") from exc
     if not parsed.is_finite() or parsed < 0 or parsed >= 1:
