@@ -84,7 +84,7 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     connection = connect_local_database(tmp_path / "rollback.sqlite3")
     migration_set = MIGRATIONS + (
         SQLiteMigration(
-            version=9,
+            version=10,
             name="failing_test_migration",
             statements=(
                 "CREATE TABLE should_rollback (id INTEGER PRIMARY KEY)",
@@ -128,7 +128,7 @@ def test_memory_database_is_supported_for_unit_tests():
         connection.close()
 
 
-def test_schema_v8_preserves_existing_policies_and_adds_risk_policy_table(tmp_path):
+def test_schema_v9_preserves_existing_policies_and_adds_risk_policy_table(tmp_path):
     connection = connect_local_database(tmp_path / "paper.sqlite3")
     try:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
