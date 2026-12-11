@@ -78,6 +78,7 @@ def test_new_analysis_replaces_only_same_symbol_and_interval(tmp_path):
         {"interval": "1mo"},
         {"last_close": "NaN"},
         {"indicators": {"rsi_14": "101"}},
+        {"indicators": {**_analysis()["indicators"], "atr_14": "-1"}},
     ],
 )
 def test_rejects_invalid_or_unready_analysis(changes, tmp_path):
