@@ -941,3 +941,49 @@ Secuencia recomendada:
 5. Solo entonces ampliar la lectura de efectivo reservado a OPEN/PARTIALLY_FILLED.
 
 No se habilitan fills, matching, expiración, política de riesgo aprobada ni ejecución PAPER. Android y APK no se modifican. PR #3 permanece abierto, draft y sin fusionar.
+
+
+## 24. Auditoría de frontera transaccional para futuros fills — 2026-12-11
+
+**Alcance:** auditoría de solo lectura de `PaperCashReservationService`, `PortfolioService`, `PaperPositionService`, modelos de fills/ledger/movimientos de activos y composición PAPER. No se implementó ningún fill applier ni writer económico nuevo.
+
+### 24.1 Estado real de las transacciones existentes
+
+- `PaperCashReservationService.reserve()` sí agrupa en una transacción la cabecera de reserva, el movimiento inicial `RESERVED` y la proyección `ACTIVE`. Esto hace atómica la creación de la reserva, pero no la ejecución de una orden.
+- `PortfolioService` crea el capital inicial y registra depósitos/retiros en transacciones propias. No existe una operación que combine un asiento de liquidación de fill con consumo de reserva e inventario.
+- `PaperPositionService.open_position()` agrupa posición y auditoría en su propia transacción, pero crea una posición a partir de una solicitud independiente. No la deriva de un `PaperFillModel`, no crea movimiento de activo base y no liquida efectivo. No debe reutilizarse como writer del fill applier ni considerarse libro de inventario.
+- `PaperFillModel`, `PaperExecutionEventModel`, `LedgerEntryModel`, `PaperAssetMovementModel` y los movimientos/proyección de reserva aportan persistencia y restricciones; no hay un servicio actual que los escriba juntos como una única operación económica.
+- Por tanto, hoy no existe atomicidad integral entre orden/lifecycle, evento, fill, consumo de reserva, ledger, inventario y posición. La presencia de transacciones locales en servicios distintos no equivale a atomicidad de extremo a extremo.
+
+### 24.2 Frontera obligatoria del futuro fill applier
+
+Un fill aceptado debe ejecutarse dentro de **una sola sesión y una sola transacción de base de datos**, que incluya como mínimo:
+
+1. Bloqueo/validación de cartera, orden, lifecycle, reserva y proyección; verificar que la orden sigue siendo elegible y que la versión esperada no cambió.
+2. Revalidación de la autorización PAPER, cotización/frescura, regla de mercado, política de costes y snapshot de riesgo aprobado. Las consultas de red se hacen antes de abrir la transacción; dentro se valida la evidencia capturada y su vigencia, sin mantener locks durante llamadas externas.
+3. Insertar el evento de transición y el fill inmutable con identidad congelada y secuencia única.
+4. Insertar exactamente un movimiento `CONSUMED` ligado al fill y al mismo evento; reducir la proyección de reserva y actualizar su versión.
+5. Insertar exactamente un asiento `PAPER_BUY_SETTLEMENT` por fill: importe negativo `quote_quantity + fee_amount`, moneda USDT.
+6. Insertar exactamente un `FILL_BUY` de activo base, por la cantidad del fill.
+7. Actualizar lifecycle/proyección de orden y la proyección de posición derivada de fills, sin crear una segunda fuente económica independiente.
+8. Confirmar todo junto. Cualquier validación fallida, excepción, conflicto de unicidad o fallo inyectado debe revertir todas las escrituras de esa operación.
+
+No se permite confirmar el fill y dejar pendiente el ledger, consumir reserva sin inventario, crear inventario sin liquidación ni actualizar la posición fuera de la misma transacción.
+
+### 24.3 Concurrencia, idempotencia y portabilidad
+
+- En PostgreSQL, respetar el orden global de locks ya definido: cartera → orden → lifecycle → reserva → proyección → movimientos. Releer y validar estados/versiones después de adquirir los locks.
+- En SQLite, `with_for_update()` no proporciona el mismo bloqueo por fila. La futura implementación Android debe serializar escritores mediante una transacción de escritura temprana (por ejemplo, `BEGIN IMMEDIATE` con una configuración SQLAlchemy validada), más restricciones UNIQUE y relectura dentro de la transacción. No asumir que las pruebas SQLite actuales equivalen a concurrencia PostgreSQL.
+- Mantener claves únicas para evento/idempotencia, fill por clave y secuencia de orden, consumo por fill, asiento ledger por fill y movimiento de activo por fill. Un replay exacto debe devolver el resultado ya persistido; una misma clave con payload o referencias distintas debe fallar sin efectos parciales.
+- El orden de escrituras debe respetar las FK entre evento, fill, ledger, movimiento de activo y reserva. El diseño no debe depender de commits intermedios ni de compensaciones posteriores.
+- El conciliador read-only se ejecutará después de la transacción para comprobar que los libros y proyecciones reconstruidos concuerdan; no forma parte del writer ni corrige datos.
+
+### 24.4 Barreras que permanecen
+
+- La política de riesgo sigue sin aprobación/versionado operativo; las evaluaciones siguen siendo informativas y no autorizan ejecución.
+- No hay matching, fill applier, consumo parcial de reserva, ciclo PAPER autónomo ni endpoint que exponga este flujo.
+- La posición independiente existente no se convierte en inventario ni se usa para inferir fills históricos.
+- El alcance futuro inicial permanece BUY/LONG Spot USDT; SELL queda bloqueado hasta diseñar y probar bloqueo de inventario y liquidación de activos.
+- Android continúa fuera de esta modificación; no se cambió APK, servicio en segundo plano ni persistencia local Android.
+
+**Decisión:** la siguiente implementación económica, cuando las barreras de riesgo estén resueltas, debe ser un único coordinador transaccional de fill, no varios servicios independientes que se llamen y confirmen por separado. Antes de escribirlo se deben cerrar pruebas de rollback por cada punto de escritura, replay idempotente, doble fill concurrente, fill frente a cancelación y equivalencia de invariantes PostgreSQL/SQLite.
