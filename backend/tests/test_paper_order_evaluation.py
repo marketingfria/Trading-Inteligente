@@ -335,7 +335,7 @@ def test_changed_order_snapshot_creates_distinct_evaluation(evaluation_context):
 def test_cancelled_order_is_recorded_without_market_evaluation(evaluation_context):
     engine, factory, market, service, order_id, now = evaluation_context
     with factory.begin() as session:
-        session.get(PaperOrderLifecycleModel, order_id).status = "CANCELLED"
+        session.scalar(select(PaperOrderLifecycleModel).where(PaperOrderLifecycleModel.order_id == order_id)).status = "CANCELLED"
         session.get(PaperOrderModel, order_id).status = "AWAITING_PRICE"
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
@@ -349,7 +349,7 @@ def test_evaluation_ignores_legacy_cancelled_status_when_lifecycle_is_active(eva
     engine, factory, market, service, order_id, now = evaluation_context
     with factory.begin() as session:
         session.get(PaperOrderModel, order_id).status = "CANCELLED"
-        session.get(PaperOrderLifecycleModel, order_id).status = "AWAITING_PRICE"
+        session.scalar(select(PaperOrderLifecycleModel).where(PaperOrderLifecycleModel.order_id == order_id)).status = "AWAITING_PRICE"
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True,
         last_message_at_by_symbol={"BTCUSDT": now}, now=now,
