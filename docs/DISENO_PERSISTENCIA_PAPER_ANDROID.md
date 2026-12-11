@@ -123,3 +123,47 @@ El esquema solo se considera listo para implementación cuando existan pruebas a
 - backup/restore y detección de archivo incompleto.
 
 Hasta superar esas pruebas no se conectará el almacén a un servicio de ejecución ni se añadirá Foreground Service. Este documento no aprueba política de riesgo ni altera el límite PAPER.
+
+
+## 9. Contrato de lectura coherente SQLite — decisión de implementación
+
+La lectura que alimentará el dashboard y, más adelante, la evaluación informativa debe utilizar **una sola conexión y una sola transacción de lectura** para todos los dominios. No se deben combinar resultados de llamadas independientes a `store.snapshot()`, `latest()` o `list_orders()` si cada llamada abre su propia conexión.
+
+### 9.1 Inicio y duración del snapshot
+
+- Abrir una conexión mediante la configuración común: `foreign_keys=ON`, `journal_mode=WAL`, `synchronous=FULL` y `busy_timeout` vigente.
+- Iniciar una transacción diferida de lectura (`BEGIN`) y realizar inmediatamente la primera lectura. En WAL, SQLite conserva para esa transacción la misma vista confirmada mientras otros escritores pueden confirmar cambios posteriores.
+- Leer, dentro de esa misma transacción y conexión, cartera + ledger, orden + lifecycle + eventos requeridos, quote + feed health, regla, política de costes y política de riesgo.
+- Confirmar (`COMMIT`) solo después de construir y validar el objeto snapshot completo. Ante cualquier excepción, hacer `ROLLBACK` y descartar el snapshot entero; nunca devolver una mezcla parcial.
+- No ejecutar escrituras, actualizar proyecciones de frescura ni hacer llamadas de red dentro de la transacción de lectura. La edad de quote se calcula en memoria usando un único instante UTC capturado para esa evaluación.
+- Mantener la transacción breve: parseo pesado, indicadores, hashing y cálculos que no requieren SQL se realizan después de copiar los datos validados a estructuras inmutables. La lectura no espera a Binance ni a la UI.
+
+### 9.2 Propiedad de escrituras y concurrencia
+
+- Python/Chaquopy conserva la propiedad de las escrituras económicas. Kotlin no abre conexiones de escritura directas.
+- Cada comando de escritura conserva su transacción propietaria y usa `BEGIN IMMEDIATE`; el orden de dominio ya establecido para futuras operaciones económicas sigue siendo cartera → orden → reserva. No crear un segundo orden de locks en el lector: el snapshot es una lectura consistente, no una reserva de recursos.
+- WAL permite que lectores no bloqueen al escritor en el caso normal; SQLite sigue admitiendo un único escritor a la vez. `SQLITE_BUSY`/timeout se trata como fallo de lectura: rollback, cerrar conexión y devolver estado temporal no disponible/bloqueado.
+- No reintentar dentro de una transacción fallida ni reutilizar una conexión cuyo estado sea incierto. Si una política de reintento acotado se incorpora más adelante, debe abrir una transacción nueva completa, con límite explícito y pruebas; no se introduce un bucle indefinido.
+- La configuración actual combina `sqlite3.connect(timeout_seconds=15)` en varios almacenes con `PRAGMA busy_timeout=10000` en la conexión común. El PRAGMA configura el tiempo de espera efectivo posterior a la apertura; antes de introducir un lector nuevo, debe existir una sola constante documentada y pruebas para que el timeout no dependa de qué almacén abrió la conexión.
+
+### 9.3 Contenido, identidad y límites del snapshot
+
+- El snapshot debe identificar cartera y su saldo reconstruido desde el ledger append-only; validar exactamente un asiento inicial y no aceptar un saldo negativo o un ledger inconsistente.
+- Para cada orden, leer orden y lifecycle en el mismo snapshot. Un lifecycle ausente o contradictorio es una inconsistencia y bloquea; no inferirlo desde el estado de la interfaz.
+- Para quote, leer juntos `market_quote_latest` y `market_feed_health`. Calcular edad desde `source_event_at` contra el instante UTC capturado; conservar por separado `received_at`, `last_success_at` y el estado de feed. No cambiar la fila de feed durante una lectura.
+- Para reglas y políticas, incluir los identificadores, símbolos/scope, versiones, estados, marcas de validación y aprobación, timestamps y todos los parámetros que participen en la evaluación. Una política aprobada no equivale a aprobación de orden.
+- No declarar hash de snapshot hasta fijar una serialización canónica versionada que incluya todos los campos relevantes, decimales como texto y timestamps normalizados. Los hashes no sustituyen IDs/versiones ni la transacción coherente.
+- En la versión actual Android no tiene tablas de reservas, fills ni inventario de activos contabilizados. El snapshot debe representar esos dominios como `UNIMPLEMENTED`/no disponibles, no como cero, lista vacía o saldo disponible calculado. No estimar equity completo a partir de `PaperPositionModel` ni de órdenes pendientes.
+- El resultado de lectura es informativo. No cambia lifecycle, no crea evaluación persistida, reserva, fill, posición ni movimiento contable.
+
+### 9.4 Criterios de prueba antes de integrar
+
+1. Una prueba con dos conexiones: el lector inicia snapshot; otro escritor confirma cambios; el lector debe seguir viendo todos los valores anteriores hasta cerrar su transacción; la siguiente lectura debe ver el nuevo estado.
+2. Una prueba de fallo a mitad de lectura debe producir rollback y ningún objeto parcial.
+3. Una prueba de `SQLITE_BUSY`/timeout debe terminar como estado no disponible y no dejar transacción abierta.
+4. Pruebas que demuestren que lectura de quote/feed no modifica filas ni `updated_at`.
+5. Pruebas de cartera/ledger y orden/lifecycle incoherentes que bloquean sin reparación automática.
+6. Pruebas de ausencia de reservas/fills/inventario que informan `UNIMPLEMENTED`, nunca cero.
+7. Prueba de que un escritor puede confirmar mientras un lector WAL mantiene su snapshot, y de que la nueva lectura ve el commit posterior.
+
+Este contrato prepara una capa de lectura coordinada; no implementa todavía el evaluador PAPER ni autoriza operaciones. Las ventanas de frescura de 5, 10 y 15 segundos permanecen separadas hasta resolverlas por contrato de uso y evidencia del feed.
