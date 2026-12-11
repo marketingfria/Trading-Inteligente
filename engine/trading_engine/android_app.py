@@ -25,6 +25,7 @@ from trading_engine.market_history import fetch_public_ohlcv
 from trading_engine.technical_indicators import calculate_technical_indicators
 from trading_engine.technical_analysis_store import SQLiteTechnicalAnalysisStore
 from trading_engine.market_rules import SQLiteMarketRulesStore, fetch_public_spot_market_rule
+from trading_engine.local_cost_policy import SQLiteCostPolicyStore
 
 
 def _store_path(private_data_dir: str) -> Path:
@@ -41,6 +42,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
     technical_store = SQLiteTechnicalAnalysisStore(_store_path(private_data_dir))
     latest_technical_analysis = technical_store.snapshot("BTCUSDT", "1m")
     market_rules = SQLiteMarketRulesStore(_store_path(private_data_dir)).latest("BTCUSDT")
+    cost_policy = SQLiteCostPolicyStore(_store_path(private_data_dir)).latest("BTCUSDT")
     wallet: dict[str, object]
     try:
         portfolio = store.snapshot()
@@ -75,6 +77,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             "analysis": analysis,
             "technical_analysis": latest_technical_analysis,
             "market_rules": market_rules,
+            "cost_policy": cost_policy,
             "paper_orders": paper_orders,
             "message": "El motor permanece detenido; esta versión no ejecuta operaciones.",
         },
@@ -260,6 +263,42 @@ def fetch_and_store_public_market_rules(private_data_dir: str, symbol: str = "BT
                 "error_code": type(exc).__name__,
                 "message": "No se pudieron actualizar las reglas. Se conserva la última versión local.",
                 "execution_authorized": False,
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+
+
+
+def create_paper_cost_policy_draft(
+    private_data_dir: str,
+    symbol: str,
+    fee_rate: str,
+    slippage_buffer_rate: str,
+) -> str:
+    """Persist user-entered fractional cost rates as a DRAFT; never approve."""
+    store = SQLiteCostPolicyStore(_store_path(private_data_dir))
+    try:
+        policy = store.create_draft(symbol, Decimal(fee_rate), Decimal(slippage_buffer_rate))
+        return json.dumps(
+            {
+                "status": "DRAFT",
+                "policy": policy,
+                "execution_authorized": False,
+                "message": "Política de costes guardada como borrador; todavía no está aprobada.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    except Exception as exc:
+        previous = store.latest(symbol) if isinstance(symbol, str) and symbol.endswith("USDT") else None
+        return json.dumps(
+            {
+                "status": "ERROR",
+                "policy": previous,
+                "error_code": type(exc).__name__,
+                "execution_authorized": False,
+                "message": "No se pudo guardar el borrador de costes.",
             },
             separators=(",", ":"),
             sort_keys=True,
