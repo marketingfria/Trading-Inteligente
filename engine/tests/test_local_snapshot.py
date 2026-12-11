@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import sqlite3
 
 import pytest
@@ -32,7 +33,7 @@ def test_snapshot_reads_wallet_market_and_orders_from_one_database(tmp_path):
     SQLiteMarketDataStore(path).save_quote(_quote())
     SQLitePaperOrderStore(path).create(CreatePaperOrder(
         symbol="BTCUSDT", side="LONG", trade_action="BUY", order_type="LIMIT",
-        quantity="0.001", stop_price="60000", limit_price="65000",
+        quantity=Decimal("0.001"), stop_price=Decimal("60000"), limit_price=Decimal("65000"),
         idempotency_key="snapshot-order-001",
     ))
 
