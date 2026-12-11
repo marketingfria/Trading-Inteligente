@@ -46,6 +46,7 @@ def test_risk_policy_draft_is_versioned_persisted_and_not_validated_or_approved(
     {"max_open_orders": 0},
     {"max_open_orders": True},
     {"max_quote_age_seconds": 0},
+    {"max_quote_age_seconds": 16},
     {"allowed_symbols": []},
     {"allowed_symbols": ["BTCUSDT", "btcusdt"]},
     {"allowed_symbols": ["BTCBUSD"]},
