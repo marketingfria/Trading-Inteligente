@@ -295,6 +295,57 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             ON paper_local_market_rules
             BEGIN SELECT RAISE(ABORT, 'local market rule content is immutable'); END""",
         ),
+    ),
+    SQLiteMigration(
+        version=7,
+        name="enable_audited_local_policy_approval_transitions",
+        statements=(
+            """DROP TRIGGER paper_local_market_rules_content_immutable""",
+            """CREATE TRIGGER paper_local_market_rules_content_immutable
+            BEFORE UPDATE OF rule_id, symbol, quote_currency, base_asset, version,
+                provider, source_reference, captured_at, tick_size, min_price, max_price,
+                step_size, min_quantity, max_quantity, min_notional,
+                percent_price_multiplier_up, percent_price_multiplier_down,
+                percent_price_avg_price_mins, created_at
+            ON paper_local_market_rules
+            BEGIN SELECT RAISE(ABORT, 'local market rule content is immutable'); END""",
+            """CREATE TRIGGER paper_local_market_rules_validation_transition
+            BEFORE UPDATE OF validation_status ON paper_local_market_rules
+            WHEN NOT (OLD.validation_status = 'PENDING' AND NEW.validation_status = 'VALIDATED')
+            BEGIN SELECT RAISE(ABORT, 'market rule validation transition is immutable'); END""",
+            """CREATE TRIGGER paper_local_cost_policy_approval_transition
+            BEFORE UPDATE OF status, approved_at, approved_by, approval_reason
+            ON paper_local_cost_policies
+            WHEN NOT (
+                (OLD.status = 'DRAFT' AND NEW.status = 'APPROVED'
+                    AND NEW.approved_at IS NOT NULL
+                    AND length(NEW.approved_by) BETWEEN 1 AND 128
+                    AND length(NEW.approval_reason) BETWEEN 1 AND 500)
+                OR
+                (OLD.status = 'APPROVED' AND NEW.status = 'RETIRED'
+                    AND NEW.approved_at = OLD.approved_at
+                    AND NEW.approved_by = OLD.approved_by
+                    AND NEW.approval_reason = OLD.approval_reason)
+            )
+            BEGIN SELECT RAISE(ABORT, 'invalid local cost policy approval transition'); END""",
+            """CREATE TRIGGER paper_local_market_rule_approval_transition
+            BEFORE UPDATE OF status, approved_at, approved_by, approval_reason
+            ON paper_local_market_rules
+            WHEN NOT (
+                (OLD.status = 'DRAFT' AND NEW.status = 'APPROVED'
+                    AND NEW.validation_status = 'VALIDATED'
+                    AND NEW.approved_at IS NOT NULL
+                    AND length(NEW.approved_by) BETWEEN 1 AND 128
+                    AND length(NEW.approval_reason) BETWEEN 1 AND 500)
+                OR
+                (OLD.status = 'APPROVED' AND NEW.status = 'RETIRED'
+                    AND NEW.validation_status = OLD.validation_status
+                    AND NEW.approved_at = OLD.approved_at
+                    AND NEW.approved_by = OLD.approved_by
+                    AND NEW.approval_reason = OLD.approval_reason)
+            )
+            BEGIN SELECT RAISE(ABORT, 'invalid local market rule approval transition'); END""",
+        ),
     )
 )
 
