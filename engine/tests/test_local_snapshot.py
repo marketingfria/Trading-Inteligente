@@ -12,10 +12,10 @@ from trading_engine.domain_contracts import CreatePaperOrder
 from trading_engine.local_snapshot import LocalSnapshotError, read_local_snapshot
 
 
-def _quote(at=None):
+def _quote(at=None, symbol="BTCUSDT"):
     source = at or datetime.now(timezone.utc)
     return {
-        "status": "FRESH", "provider": "BINANCE_SPOT", "symbol": "BTCUSDT",
+        "status": "FRESH", "provider": "BINANCE_SPOT", "symbol": symbol,
         "bid": "65000", "ask": "65001", "last": "65000.5",
         "source_event_at": source.isoformat(),
         "received_at": (source + timedelta(milliseconds=10)).isoformat(),
@@ -276,3 +276,92 @@ def test_snapshot_uses_ledger_append_order_not_mutable_timestamp_order(tmp_path)
     snapshot = read_local_snapshot(path)
     assert snapshot.portfolio["ledger_balance"] == "1025"
     assert snapshot.portfolio["initial_deposit_count"] == 1
+
+
+
+def test_snapshot_reads_market_rules_costs_and_quotes_per_order_symbol(tmp_path):
+    import json
+    from trading_engine.local_cost_policy import SQLiteCostPolicyStore
+    from trading_engine.market_rules import parse_binance_spot_market_rule, SQLiteMarketRulesStore
+
+    path = _database(tmp_path)
+    SQLitePaperStore(path).create_portfolio("1000", idempotency_key="snapshot-multisymbol-wallet")
+    market_data = SQLiteMarketDataStore(path)
+    market_data.save_quote(_quote(symbol="BTCUSDT"))
+    market_data.save_quote(_quote(
+        datetime.now(timezone.utc) - timedelta(seconds=20), symbol="ETHUSDT"
+    ))
+
+    orders = SQLitePaperOrderStore(path)
+    for symbol, key in (("BTCUSDT", "snapshot-multisymbol-btc"), ("ETHUSDT", "snapshot-multisymbol-eth")):
+        orders.create(CreatePaperOrder(
+            symbol=symbol, side="LONG", trade_action="BUY", order_type="LIMIT",
+            quantity=Decimal("0.001"), stop_price=Decimal("1"), limit_price=Decimal("2"),
+            idempotency_key=key,
+        ))
+
+    costs = SQLiteCostPolicyStore(path)
+    btc_cost = costs.create_draft("BTCUSDT", "0.001", "0.002")
+    eth_cost = costs.create_draft("ETHUSDT", "0.003", "0.004")
+
+    def rule_payload(symbol, base, tick):
+        return {
+            "symbols": [{
+                "symbol": symbol, "status": "TRADING", "isSpotTradingAllowed": True,
+                "baseAsset": base, "quoteAsset": "USDT",
+                "filters": [
+                    {"filterType": "PRICE_FILTER", "tickSize": tick, "minPrice": "0", "maxPrice": "0"},
+                    {"filterType": "LOT_SIZE", "stepSize": "0.001", "minQty": "0.001", "maxQty": "1000"},
+                    {"filterType": "MIN_NOTIONAL", "minNotional": "5"},
+                ],
+            }]
+        }
+
+    rules = SQLiteMarketRulesStore(path)
+    for symbol, base, tick in (("BTCUSDT", "BTC", "0.01"), ("ETHUSDT", "ETH", "0.1")):
+        parsed = parse_binance_spot_market_rule(
+            json.dumps(rule_payload(symbol, base, tick)).encode("utf-8"), symbol
+        )
+        rules.save(parsed)
+
+    snapshot = read_local_snapshot(path)
+
+    assert set(snapshot.symbol_data) == {"BTCUSDT", "ETHUSDT"}
+    assert snapshot.symbol_data["BTCUSDT"]["market_data"]["latest_quote"]["status"] == "FRESH"
+    assert snapshot.symbol_data["ETHUSDT"]["market_data"]["latest_quote"]["status"] == "STALE"
+    assert snapshot.symbol_data["BTCUSDT"]["cost_policies"][0]["policy_id"] == btc_cost["policy_id"]
+    assert snapshot.symbol_data["ETHUSDT"]["cost_policies"][0]["policy_id"] == eth_cost["policy_id"]
+    assert snapshot.symbol_data["BTCUSDT"]["market_rules"][0]["tick_size"] == "0.01"
+    assert snapshot.symbol_data["ETHUSDT"]["market_rules"][0]["tick_size"] == "0.1"
+    assert snapshot.market_data["latest_quote"]["symbol"] == "BTCUSDT"
+    assert snapshot.market_rules[0]["symbol"] == "BTCUSDT"
+    assert snapshot.cost_policies[0]["symbol"] == "BTCUSDT"
+
+
+def test_snapshot_fails_closed_when_one_order_symbol_has_invalid_quote(tmp_path):
+    path = _database(tmp_path)
+    SQLitePaperStore(path).create_portfolio("1000", idempotency_key="snapshot-multisymbol-invalid-wallet")
+    SQLiteMarketDataStore(path).save_quote(_quote(symbol="BTCUSDT"))
+    orders = SQLitePaperOrderStore(path)
+    orders.create(CreatePaperOrder(
+        symbol="ETHUSDT", side="LONG", trade_action="BUY", order_type="LIMIT",
+        quantity=Decimal("0.001"), stop_price=Decimal("1"), limit_price=Decimal("2"),
+        idempotency_key="snapshot-multisymbol-invalid-eth",
+    ))
+    connection = connect_local_database(path)
+    try:
+        connection.execute(
+            """INSERT INTO market_quote_latest
+               (provider,symbol,bid,ask,last,source_event_at,received_at,age_ms,status)
+               VALUES ('BINANCE_SPOT','ETHUSDT','0','1','0.5',?,?,10,'FRESH')""",
+            (
+                datetime.now(timezone.utc).isoformat(),
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(LocalSnapshotError, match="cotización persistida es inválida"):
+        read_local_snapshot(path)
