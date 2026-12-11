@@ -148,9 +148,7 @@ class MainActivity : Activity() {
             walletValue.text = "Todavía no creada"
             walletButton.visibility = View.VISIBLE
         }
-        if (marketValue.text == "Consultando cotización pública…") {
-            marketValue.text = "Sin consulta"
-        }
+        renderMarket(data.optJSONObject("market_data") ?: JSONObject())
         analysisValue.text = "Inactivo · sin recomendaciones"
         messageValue.text = data.optString("message")
     }
@@ -160,26 +158,45 @@ class MainActivity : Activity() {
         marketValue.text = "Consultando Binance público…"
         worker.execute {
             val result = runCatching {
-                val module = Python.getInstance().getModule("trading_engine.market_data")
-                JSONObject(module.callAttr("fetch_public_ticker_json", "BTCUSDT").toString())
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                JSONObject(module.callAttr("fetch_and_store_market_ticker", filesDir.absolutePath, "BTCUSDT").toString())
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                result.onSuccess { quote ->
-                    marketValue.text = buildString {
-                        append("Último: ").append(quote.optString("last")).append(" USDT")
-                        append("\nBid: ").append(quote.optString("bid"))
-                        append(" · Ask: ").append(quote.optString("ask"))
-                        append("\nDato recibido hace ").append(quote.optLong("age_ms"))
-                            .append(" ms · ").append(quote.optString("status"))
+                result.onSuccess { response ->
+                    renderMarket(JSONObject().apply {
+                        put("latest_quote", response.optJSONObject("latest_quote"))
+                        put("feed_health", response.optJSONObject("feed_health"))
+                    })
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") == "ERROR") {
+                        Toast.makeText(this, "No hay una cotización nueva válida", Toast.LENGTH_SHORT).show()
                     }
-                    messageValue.text = "Cotización pública recibida y validada. No se ha creado ninguna orden."
                 }.onFailure { error ->
-                    marketValue.text = "Sin cotización válida"
+                    marketValue.text = "No se pudo consultar el mercado"
                     messageValue.text = error.message ?: "No se pudo consultar el mercado."
                     Toast.makeText(this, "Consulta de mercado no disponible", Toast.LENGTH_SHORT).show()
                 }
                 setBusy(false)
+            }
+        }
+    }
+
+    private fun renderMarket(data: JSONObject) {
+        val quote = data.optJSONObject("latest_quote")
+        val health = data.optJSONObject("feed_health") ?: JSONObject()
+        val feedStatus = health.optString("status", "NOT_CONNECTED")
+        marketValue.text = if (quote == null) {
+            "Sin cotizaciones guardadas\\nEstado del feed: $feedStatus"
+        } else {
+            buildString {
+                append("Última cotización guardada\\n")
+                append("Último: ").append(quote.optString("last")).append(" USDT")
+                append("\\nBid: ").append(quote.optString("bid"))
+                append(" · Ask: ").append(quote.optString("ask"))
+                append("\\nRecibida hace ").append(quote.optLong("age_ms")).append(" ms")
+                append("\\nEvento: ").append(quote.optString("source_event_at"))
+                append("\\nEstado del feed: ").append(feedStatus)
             }
         }
     }
