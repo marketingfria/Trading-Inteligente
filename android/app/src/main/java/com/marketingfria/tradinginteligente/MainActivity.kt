@@ -24,10 +24,12 @@ class MainActivity : Activity() {
     private lateinit var analysisValue: TextView
     private lateinit var technicalValue: TextView
     private lateinit var ordersValue: TextView
+    private lateinit var marketRulesValue: TextView
     private lateinit var messageValue: TextView
     private lateinit var refreshButton: Button
     private lateinit var walletButton: Button
     private lateinit var marketButton: Button
+    private lateinit var marketRulesButton: Button
     private lateinit var technicalButton: Button
     private lateinit var orderButton: Button
     private lateinit var cancelOrderButton: Button
@@ -63,12 +65,19 @@ class MainActivity : Activity() {
         analysisValue = addSection("VALIDACIÓN DE MERCADO", "Inactivo")
         technicalValue = addSection("INDICADORES TÉCNICOS · BTC/USDT · 1m", "Sin análisis guardado")
         ordersValue = addSection("ÓRDENES PAPER LOCALES", "Todavía no hay órdenes")
+        marketRulesValue = addSection("REGLAS DE MERCADO · BTC/USDT", "Sin reglas capturadas")
 
         marketButton = Button(this).apply {
             text = "Consultar precio público BTC/USDT"
             setOnClickListener { fetchMarketSnapshot() }
         }
         content.addView(marketButton)
+
+        marketRulesButton = Button(this).apply {
+            text = "Actualizar reglas públicas Spot BTC/USDT"
+            setOnClickListener { fetchMarketRules() }
+        }
+        content.addView(marketRulesButton)
 
         technicalButton = Button(this).apply {
             text = "Analizar mercado (100 velas cerradas)"
@@ -181,6 +190,7 @@ class MainActivity : Activity() {
             else -> "Bloqueado · " + analysis.optString("message", "datos no disponibles")
         }
         renderTechnicalAnalysis(data.optJSONObject("technical_analysis"))
+        renderMarketRules(data.optJSONObject("market_rules"))
         renderPaperOrders(data.optJSONArray("paper_orders"))
         messageValue.text = data.optString("message")
     }
@@ -210,6 +220,64 @@ class MainActivity : Activity() {
                 }
                 setBusy(false)
             }
+        }
+    }
+
+    private fun fetchMarketRules() {
+        setBusy(true)
+        marketRulesValue.text = "Consultando filtros públicos de Binance Spot…"
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "fetch_and_store_public_market_rules",
+                        filesDir.absolutePath,
+                        "BTCUSDT"
+                    ).toString()
+                )
+                val dashboard = JSONObject(
+                    module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()
+                )
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "SAVED") {
+                        Toast.makeText(this, "No se actualizaron las reglas; se conserva la última versión", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { error ->
+                    marketRulesValue.text = "No se pudieron consultar las reglas. Se conserva el último registro."
+                    messageValue.text = error.message ?: "Consulta de reglas no disponible."
+                    Toast.makeText(this, "Reglas de mercado no disponibles", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun renderMarketRules(rule: JSONObject?) {
+        if (rule == null) {
+            marketRulesValue.text = "Sin reglas guardadas. Pulsa Actualizar reglas públicas Spot."
+            return
+        }
+        marketRulesValue.text = buildString {
+            append(rule.optString("symbol")).append(" · versión ").append(rule.optInt("version"))
+            append("\nEstado: ").append(rule.optString("status"))
+            append(" / ").append(rule.optString("validation_status"))
+            append("\nTick size: ").append(rule.optString("tick_size"))
+            append("\nStep size: ").append(rule.optString("step_size"))
+            append("\nCantidad mínima: ").append(rule.optString("min_quantity"))
+            append("\nCantidad máxima: ").append(rule.optString("max_quantity"))
+            append("\nNotional mínimo: ").append(rule.optString("min_notional")).append(" USDT")
+            append("\nPrecio mínimo/máximo: ").append(rule.optString("min_price"))
+            append(" / ").append(rule.optString("max_price"))
+            append("\nFuente: ").append(rule.optString("provider"))
+            append("\nCapturadas: ").append(rule.optString("captured_at"))
+            append("\nNo aprobadas: no autorizan reservas ni ejecución.")
         }
     }
 
@@ -491,6 +559,7 @@ class MainActivity : Activity() {
         refreshButton.isEnabled = !busy
         walletButton.isEnabled = !busy
         marketButton.isEnabled = !busy
+        marketRulesButton.isEnabled = !busy
         technicalButton.isEnabled = !busy
         orderButton.isEnabled = !busy
         cancelOrderButton.isEnabled = !busy && cancelOrderButton.isEnabled
