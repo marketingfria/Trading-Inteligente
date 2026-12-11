@@ -108,35 +108,35 @@ def _adx_wilder(
     smoothed_plus = sum(plus_movements[:period], Decimal("0"))
     smoothed_minus = sum(minus_movements[:period], Decimal("0"))
 
-    dx_values: list[Decimal] = []
-    plus_di: Decimal | None = None
-    minus_di: Decimal | None = None
-    dx: Decimal | None = None
+    def directional_values() -> tuple[Decimal, Decimal, Decimal]:
+        if smoothed_tr == 0:
+            current_plus = Decimal("0")
+            current_minus = Decimal("0")
+        else:
+            current_plus = Decimal("100") * smoothed_plus / smoothed_tr
+            current_minus = Decimal("100") * smoothed_minus / smoothed_tr
+        directional_sum = current_plus + current_minus
+        current_dx = (
+            Decimal("0")
+            if directional_sum == 0
+            else Decimal("100") * abs(current_plus - current_minus) / directional_sum
+        )
+        return current_plus, current_minus, current_dx
+
+    plus_di, minus_di, first_dx = directional_values()
+    dx_values = [first_dx]
+    dx = first_dx
     adx: Decimal | None = None
 
     for index in range(period, len(true_ranges)):
-        if index > period:
-            smoothed_tr = smoothed_tr - (smoothed_tr / Decimal(period)) + true_ranges[index]
-            smoothed_plus = smoothed_plus - (smoothed_plus / Decimal(period)) + plus_movements[index]
-            smoothed_minus = smoothed_minus - (smoothed_minus / Decimal(period)) + minus_movements[index]
-
-        if smoothed_tr == 0:
-            plus_di = Decimal("0")
-            minus_di = Decimal("0")
-        else:
-            plus_di = Decimal("100") * smoothed_plus / smoothed_tr
-            minus_di = Decimal("100") * smoothed_minus / smoothed_tr
-
-        directional_sum = plus_di + minus_di
-        dx = (
-            Decimal("0")
-            if directional_sum == 0
-            else Decimal("100") * abs(plus_di - minus_di) / directional_sum
-        )
+        smoothed_tr = smoothed_tr - (smoothed_tr / Decimal(period)) + true_ranges[index]
+        smoothed_plus = smoothed_plus - (smoothed_plus / Decimal(period)) + plus_movements[index]
+        smoothed_minus = smoothed_minus - (smoothed_minus / Decimal(period)) + minus_movements[index]
+        plus_di, minus_di, dx = directional_values()
         dx_values.append(dx)
 
         if len(dx_values) == period:
-            adx = sum(dx_values[:period], Decimal("0")) / Decimal(period)
+            adx = sum(dx_values, Decimal("0")) / Decimal(period)
         elif len(dx_values) > period and adx is not None:
             adx = (adx * Decimal(period - 1) + dx) / Decimal(period)
 
