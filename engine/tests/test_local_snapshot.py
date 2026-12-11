@@ -373,6 +373,10 @@ def test_snapshot_exposes_persisted_ema50_ema200_and_atr14(tmp_path):
             "ema_50": "64990",
             "ema_200": "64800",
             "atr_14": "125.5",
+            "di_plus_14": "22.5",
+            "di_minus_14": "8.5",
+            "dx_14": "45",
+            "adx_14": "31.25",
             "macd_12_26": "2",
             "macd_signal_9": "1",
             "macd_histogram": "1",
@@ -391,6 +395,10 @@ def test_snapshot_exposes_persisted_ema50_ema200_and_atr14(tmp_path):
     assert stored["indicators"]["ema_50"] == "64990"
     assert stored["indicators"]["ema_200"] == "64800"
     assert stored["indicators"]["atr_14"] == "125.5"
+    assert stored["indicators"]["di_plus_14"] == "22.5"
+    assert stored["indicators"]["di_minus_14"] == "8.5"
+    assert stored["indicators"]["dx_14"] == "45"
+    assert stored["indicators"]["adx_14"] == "31.25"
     assert stored["recommendation"] is None
     assert stored["strategy_evaluation_enabled"] is False
     assert stored["execution_authorized"] is False
