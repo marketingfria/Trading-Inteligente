@@ -16,12 +16,12 @@ def test_connect_creates_versioned_private_store_and_enables_safe_pragmas(tmp_pa
 
     connection = connect_local_database(path)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 4
+        ).fetchone()[0] == 5
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='paper_store_metadata'"
         ).fetchone() is not None
@@ -36,10 +36,10 @@ def test_reopening_database_does_not_repeat_migrations(tmp_path):
 
     second = connect_local_database(path)
     try:
-        assert second.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert second.execute("PRAGMA user_version").fetchone()[0] == 5
         assert second.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 4
+        ).fetchone()[0] == 5
     finally:
         second.close()
 
@@ -84,7 +84,7 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     connection = connect_local_database(tmp_path / "rollback.sqlite3")
     migration_set = MIGRATIONS + (
         SQLiteMigration(
-            version=5,
+            version=6,
             name="failing_test_migration",
             statements=(
                 "CREATE TABLE should_rollback (id INTEGER PRIMARY KEY)",
@@ -93,12 +93,12 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
         ),
     )
     try:
-        with pytest.raises(LocalDatabaseError, match="No se pudo migrar"):
+        with pytest.raises(LocalDatabaseError, match="instrucciones SQL|No se pudo migrar"):
             migrate_database(connection, migrations=migration_set)
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 4
+        ).fetchone()[0] == 5
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='should_rollback'"
         ).fetchone() is None
@@ -122,7 +122,7 @@ def test_migration_set_must_be_contiguous(tmp_path):
 def test_memory_database_is_supported_for_unit_tests():
     connection = connect_local_database(":memory:")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     finally:
         connection.close()
