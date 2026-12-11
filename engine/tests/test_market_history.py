@@ -140,7 +140,7 @@ def test_fetches_one_closed_candle_for_current_utc_session(monkeypatch):
     assert calls[1][1]["limit"] == 1
 
 
-def test_fetches_full_utc_day_in_two_non_overlapping_pages(monkeypatch):
+def test_fetches_current_utc_session_with_1439_closed_candles_in_two_pages(monkeypatch):
     from trading_engine import market_history
 
     server_time = START + timedelta(hours=23, minutes=59, seconds=2)
