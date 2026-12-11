@@ -8,6 +8,7 @@ fills or positions, or execute orders.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from trading_engine.market_rules import SQLiteMarketRulesStore, fetch_public_spo
 from trading_engine.local_cost_policy import SQLiteCostPolicyStore
 from trading_engine.local_risk_policy import SQLiteRiskPolicyStore
 from trading_engine.local_snapshot import read_local_snapshot
+from trading_engine.paper_evaluation import PaperEvaluationFacts, evaluate_paper_readiness
 
 
 def _store_path(private_data_dir: str) -> Path:
@@ -45,8 +47,37 @@ def _snapshot_json_value(value):
     return value
 
 
+def _latest_policy(rows):
+    return max(rows, key=lambda row: row["version"]) if rows else None
+
+
+def _current_approved_policy(rows, *, require_validation: bool = False):
+    approved = [row for row in rows if row.get("status") == "APPROVED"]
+    latest = _latest_policy(rows)
+    if len(approved) != 1 or latest is None or latest.get("status") != "APPROVED":
+        return None
+    if require_validation and latest.get("validation_status") != "VALIDATED":
+        return None
+    return approved[0]
+
+
+def _market_rules_are_current(rows, captured_at: str):
+    approved = _current_approved_policy(rows, require_validation=True)
+    if approved is None:
+        return False
+    try:
+        captured = datetime.fromisoformat(str(approved["captured_at"]).replace("Z", "+00:00"))
+        current = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+        if captured.tzinfo is None or current.tzinfo is None:
+            return False
+        age_seconds = (current.astimezone(timezone.utc) - captured.astimezone(timezone.utc)).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        return False
+    return -60 <= age_seconds <= 900
+
+
 def dashboard_snapshot(private_data_dir: str) -> str:
-    """Return one coherent, read-only dashboard snapshot."""
+    """Return one coherent, read-only dashboard snapshot and PAPER readiness reports."""
     engine = TradingEngine().snapshot()
     snapshot = read_local_snapshot(_store_path(private_data_dir), symbol="BTCUSDT", interval="1m")
     market = _snapshot_json_value(snapshot.market_data)
@@ -80,15 +111,63 @@ def dashboard_snapshot(private_data_dir: str) -> str:
         if snapshot.cost_policies else None
     )
     risk_rows = [_snapshot_json_value(row) for row in snapshot.risk_policies]
-    latest_risk = max(risk_rows, key=lambda row: row["version"]) if risk_rows else None
-    approved_risk_rows = [row for row in risk_rows if row["status"] == "APPROVED"]
-    approved_risk = approved_risk_rows[0] if approved_risk_rows else None
+    latest_risk = _latest_policy(risk_rows)
+    approved_risk = _current_approved_policy(risk_rows, require_validation=True)
 
     paper_orders = []
+    paper_evaluations = []
     for order in snapshot.orders:
+        symbol = order["symbol"]
+        symbol_snapshot = snapshot.symbol_data.get(symbol)
+        symbol_data = _snapshot_json_value(symbol_snapshot) if symbol_snapshot is not None else {}
+        symbol_market = symbol_data.get("market_data") or {}
+        symbol_health = symbol_market.get("feed_health") or {}
+        symbol_quote = symbol_market.get("latest_quote")
+        market_readiness = evaluate_market_data_readiness(symbol_market)
+        feed_ready = symbol_health.get("status") == "FRESH"
+        quote_fresh = (
+            isinstance(symbol_quote, dict)
+            and symbol_quote.get("status") == "FRESH"
+            and isinstance(symbol_quote.get("age_ms"), int)
+            and not isinstance(symbol_quote.get("age_ms"), bool)
+            and 0 <= symbol_quote["age_ms"] <= 15000
+        )
+        symbol_rules = symbol_data.get("market_rules") or ()
+        symbol_costs = symbol_data.get("cost_policies") or ()
+        facts = PaperEvaluationFacts(
+            order_status=order["status"],
+            feed_ready=feed_ready,
+            quote_fresh=quote_fresh,
+            risk_policy_approved=approved_risk is not None,
+            cost_policy_approved=_current_approved_policy(symbol_costs) is not None,
+            market_rules_approved=_market_rules_are_current(symbol_rules, snapshot.captured_at),
+            accounting_ready=False,
+        )
+        evaluated = evaluate_paper_readiness(facts)
+        evaluation = {
+            "order_id": order["order_id"],
+            "symbol": symbol,
+            "status": evaluated.status,
+            "blockers": list(evaluated.blockers),
+            "informational_only": evaluated.informational_only,
+            "execution_authorized": evaluated.execution_authorized,
+            "reservation_created": evaluated.reservation_created,
+            "fill_created": evaluated.fill_created,
+            "order_mutated": evaluated.order_mutated,
+            "evidence": {
+                "feed_ready": feed_ready,
+                "quote_fresh": quote_fresh,
+                "market_data_status": market_readiness["status"],
+                "risk_policy_approved": approved_risk is not None,
+                "cost_policy_approved": _current_approved_policy(symbol_costs) is not None,
+                "market_rules_approved": _market_rules_are_current(symbol_rules, snapshot.captured_at),
+                "accounting_ready": False,
+            },
+        }
+        paper_evaluations.append(evaluation)
         paper_orders.append({
             "order_id": order["order_id"],
-            "symbol": order["symbol"],
+            "symbol": symbol,
             "side": order["side"],
             "trade_action": order["trade_action"],
             "order_type": order["order_type"],
@@ -100,6 +179,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             "created_at": order["created_at"],
             "decision": "READ",
             "execution_authorized": False,
+            "paper_evaluation": evaluation,
         })
 
     risk_policy = {
@@ -123,7 +203,8 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             "cost_policy": cost_policy,
             "risk_policy": risk_policy,
             "paper_orders": paper_orders,
-            "message": "El motor permanece detenido; esta versión no ejecuta operaciones.",
+            "paper_evaluations": paper_evaluations,
+            "message": "Evaluación PAPER solo informativa; contabilidad incompleta y ejecución no implementada.",
         },
         separators=(",", ":"),
         sort_keys=True,
