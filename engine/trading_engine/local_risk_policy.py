@@ -48,6 +48,13 @@ def _positive_integer(value: int, field: str) -> int:
     return value
 
 
+def _bounded_positive_integer(value: int, field: str, *, maximum: int) -> int:
+    parsed = _positive_integer(value, field)
+    if parsed > maximum:
+        raise LocalRiskPolicyError(f"{field} no puede superar {maximum} segundos con el feed actual.")
+    return parsed
+
+
 def _symbols(values: list[str] | tuple[str, ...]) -> list[str]:
     if not isinstance(values, (list, tuple)) or not values:
         raise LocalRiskPolicyError("allowed_symbols debe contener al menos un símbolo Spot USDT.")
@@ -107,7 +114,9 @@ class SQLiteRiskPolicyStore:
             "max_daily_loss_percent": _decimal_text(
                 max_daily_loss_percent, "max_daily_loss_percent", maximum=Decimal("100")),
             "max_open_orders": _positive_integer(max_open_orders, "max_open_orders"),
-            "max_quote_age_seconds": _positive_integer(max_quote_age_seconds, "max_quote_age_seconds"),
+            "max_quote_age_seconds": _bounded_positive_integer(
+                max_quote_age_seconds, "max_quote_age_seconds", maximum=15
+            ),
             "max_spread_bps": _decimal_text(
                 max_spread_bps, "max_spread_bps", maximum=Decimal("10000")),
             "allowed_symbols_json": json.dumps(_symbols(allowed_symbols), separators=(",", ":")),
