@@ -167,10 +167,14 @@ def test_bollinger20_uses_population_deviation_and_symmetric_bands():
     assert upper - middle == middle - lower
 
 
-def test_bollinger20_flat_series_has_zero_width_and_is_context_independent():
+def test_bollinger20_flat_series_has_zero_width():
     closes = [Decimal("100")] * 20
-    expected = (Decimal("100"), Decimal("100"), Decimal("100"))
-    assert _bollinger_bands(closes) == expected
+    assert _bollinger_bands(closes) == (Decimal("100"), Decimal("100"), Decimal("100"))
+
+
+def test_bollinger_precision_is_independent_of_global_decimal_context():
+    closes = [Decimal(index) for index in range(1, 21)]
+    expected = _bollinger_bands(closes)
     with localcontext() as context:
         context.prec = 6
         assert _bollinger_bands(closes) == expected
