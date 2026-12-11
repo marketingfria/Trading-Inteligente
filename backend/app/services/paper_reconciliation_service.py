@@ -218,6 +218,8 @@ class PaperReconciliationService:
                     consumed_total = Decimal("0")
                     released_total = Decimal("0")
                     release_seen = False
+                    legacy_closed_seen = False
+                    legacy_closed_valid = False
                     release_terminal_status: str | None = None
                     terminal_statuses = {"FILLED", "CANCELLED", "EXPIRED", "REJECTED"}
                     for row in rows:
@@ -225,18 +227,35 @@ class PaperReconciliationService:
                         if release_seen:
                             self._issue(issues, "RESERVATION_MOVEMENT_AFTER_RELEASE", row.id,
                                         "No puede haber movimientos después de la liberación terminal.")
+                        if legacy_closed_seen:
+                            self._issue(issues, "RESERVATION_MOVEMENT_AFTER_LEGACY_CLOSE", row.id,
+                                        "El marcador histórico LEGACY_CLOSED debe ser el último movimiento.")
                         if row.order_id != reservation.order_id or row.currency != reservation.currency:
                             self._issue(issues, "RESERVATION_MOVEMENT_IDENTITY", row.id,
                                         "El movimiento cambia la orden o moneda de la reserva.")
-                        if row.movement_type in {"RESERVED", "LEGACY_CLOSED"}:
-                            if row.movement_type == "RESERVED":
-                                remaining += row.amount
-                            elif row.amount > remaining:
+                        if row.movement_type == "RESERVED":
+                            remaining += row.amount
+                        elif row.movement_type == "LEGACY_CLOSED":
+                            # Migration 0022 uses this marker only to close historical
+                            # headers. It does not prove a cash release or a fill settlement.
+                            valid_legacy_close = (
+                                row.movement_sequence == 2
+                                and len(rows) == 2
+                                and row.amount == reservation.amount
+                                and reservation.status in {"RELEASED", "CONSUMED"}
+                                and consumed_total == 0
+                                and released_total == 0
+                            )
+                            if not valid_legacy_close or row.amount != remaining_before_movement:
+                                self._issue(issues, "RESERVATION_LEGACY_CLOSED_INVALID", row.id,
+                                            "LEGACY_CLOSED debe cerrar exactamente la reserva histórica original, sin movimientos económicos.")
+                            if row.amount > remaining:
                                 self._issue(issues, "RESERVATION_OVER_RELEASE", row.id,
                                             "El cierre legacy supera el saldo reservado.")
                             else:
                                 remaining -= row.amount
-                                released_total += row.amount
+                            legacy_closed_seen = True
+                            legacy_closed_valid = valid_legacy_close and row.amount == remaining_before_movement
                         elif row.movement_type in {"CONSUMED", "RELEASED"}:
                             if row.amount > remaining:
                                 self._issue(issues, "RESERVATION_OVER_CONSUMED", row.id,
@@ -300,7 +319,15 @@ class PaperReconciliationService:
                     if state is None or state.remaining_amount != remaining or state.status != expected_status:
                         self._issue(issues, "RESERVATION_PROJECTION_MISMATCH", reservation.id,
                                     "La proyección no coincide con el historial append-only.")
-                    if remaining > 0:
+                    if legacy_closed_seen:
+                        # Preserve the historical header state without pretending
+                        # LEGACY_CLOSED was a modern RELEASED or CONSUMED movement.
+                        expected_reservation_status = (
+                            reservation.status
+                            if legacy_closed_valid and reservation.status in {"RELEASED", "CONSUMED"}
+                            else None
+                        )
+                    elif remaining > 0:
                         expected_reservation_status = "ACTIVE"
                     elif released_total > 0 and consumed_total + released_total == reservation.amount:
                         expected_reservation_status = "RELEASED"
