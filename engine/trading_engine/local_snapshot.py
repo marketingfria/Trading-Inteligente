@@ -60,10 +60,12 @@ def _ledger_snapshot(connection: sqlite3.Connection) -> Mapping[str, Any] | None
         """SELECT entry_id, entry_type, amount, currency, description,
                   idempotency_key, created_at
            FROM paper_ledger_entries WHERE portfolio_id=?
-           ORDER BY created_at, entry_id""",
+           ORDER BY rowid""",
         (portfolio["portfolio_id"],),
     ).fetchall()
     initial = [row for row in entries if row["entry_type"] == "INITIAL_DEPOSIT"]
+    if not entries or entries[0]["entry_type"] != "INITIAL_DEPOSIT":
+        raise LocalSnapshotError("El depósito inicial debe ser el primer movimiento del ledger.")
     if len(initial) != 1:
         raise LocalSnapshotError("El ledger debe contener exactamente un depósito inicial.")
     balance = Decimal("0")
@@ -82,6 +84,8 @@ def _ledger_snapshot(connection: sqlite3.Connection) -> Mapping[str, Any] | None
             raise LocalSnapshotError("Un retiro del ledger debe ser negativo.")
         if row["entry_type"] in ("INITIAL_DEPOSIT", "DEPOSIT") and amount <= 0:
             raise LocalSnapshotError("Un depósito del ledger debe ser positivo.")
+        if row["entry_type"] not in ("INITIAL_DEPOSIT", "DEPOSIT", "WITHDRAWAL"):
+            raise LocalSnapshotError("El ledger contiene un tipo de movimiento desconocido.")
         balance += amount
     if initial[0]["amount"] is None or Decimal(initial[0]["amount"]) <= 0 or balance < 0:
         raise LocalSnapshotError("El saldo reconstruido del ledger no es válido.")
