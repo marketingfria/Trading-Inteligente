@@ -117,7 +117,8 @@ class SQLiteTechnicalAnalysisStore:
                     last_closed_at=excluded.last_closed_at, last_close=excluded.last_close,
                     rsi_14=excluded.rsi_14, ema_12=excluded.ema_12, ema_26=excluded.ema_26,
                     macd_12_26=excluded.macd_12_26, macd_signal_9=excluded.macd_signal_9,
-                    macd_histogram=excluded.macd_histogram, calculated_at=excluded.calculated_at""",
+                    macd_histogram=excluded.macd_histogram, calculated_at=excluded.calculated_at
+                WHERE excluded.last_closed_at > market_analysis_latest.last_closed_at""",
                 item,
             )
             connection.commit()
