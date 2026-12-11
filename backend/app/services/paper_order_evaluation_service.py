@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import (
     PaperOrderEvaluationModel,
+    PaperOrderLifecycleModel,
     PaperOrderModel,
     PaperTradingRuleModel,
     PortfolioModel,
@@ -32,6 +33,10 @@ class EvaluationPortfolioMissingError(Exception):
 
 
 class EvaluationOrderNotFoundError(Exception):
+    pass
+
+
+class EvaluationOrderLifecycleMissingError(Exception):
     pass
 
 
@@ -78,11 +83,23 @@ class PaperOrderEvaluationService:
             initial_order = session.get(PaperOrderModel, str(order_id))
             if initial_order is None:
                 raise EvaluationOrderNotFoundError
+            initial_lifecycle = session.scalar(
+                select(PaperOrderLifecycleModel).where(
+                    PaperOrderLifecycleModel.order_id == initial_order.id
+                )
+            )
+            if initial_lifecycle is None:
+                raise EvaluationOrderLifecycleMissingError(
+                    "La orden no tiene una proyección de lifecycle verificable."
+                )
             order_snapshot = (
                 initial_order.id, initial_order.portfolio_id, initial_order.symbol,
                 initial_order.side, initial_order.trade_action, initial_order.order_type,
                 initial_order.quantity, initial_order.stop_price,
-                initial_order.limit_price, initial_order.status,
+                initial_order.limit_price,
+            )
+            lifecycle_snapshot = (
+                initial_lifecycle.id, initial_lifecycle.status, initial_lifecycle.version,
             )
             rule_row = session.scalar(
                 select(PaperTradingRuleModel).where(
@@ -164,9 +181,24 @@ class PaperOrderEvaluationService:
             current_order_snapshot = (
                 order.id, order.portfolio_id, order.symbol, order.side,
                 order.trade_action, order.order_type, order.quantity,
-                order.stop_price, order.limit_price, order.status,
+                order.stop_price, order.limit_price,
             )
-            order_changed = current_order_snapshot != order_snapshot
+            lifecycle = session.scalar(
+                select(PaperOrderLifecycleModel)
+                .where(PaperOrderLifecycleModel.order_id == order.id)
+                .with_for_update()
+            )
+            if lifecycle is None:
+                raise EvaluationOrderLifecycleMissingError(
+                    "La orden perdió su proyección de lifecycle durante la evaluación."
+                )
+            current_lifecycle_snapshot = (
+                lifecycle.id, lifecycle.status, lifecycle.version,
+            )
+            order_changed = (
+                current_order_snapshot != order_snapshot
+                or current_lifecycle_snapshot != lifecycle_snapshot
+            )
 
             # Re-lock and compare the exact approved rule version after the
             # external reference lookup (TOCTOU protection).
@@ -212,9 +244,15 @@ class PaperOrderEvaluationService:
                         percent_error = "RULE_CHANGED_DURING_EVALUATION"
 
             quote = None
-            if order.status == "CANCELLED":
+            if lifecycle.status == "CANCELLED":
                 decision = "CANCELLED"
                 reason = "La intención fue cancelada antes de la evaluación."
+            elif lifecycle.status != "AWAITING_PRICE":
+                decision = "BLOCKED_RISK_POLICY"
+                reason = (
+                    "La orden no está en AWAITING_PRICE según su lifecycle; "
+                    "no corresponde una nueva evaluación previa."
+                )
             elif order_changed:
                 decision = "BLOCKED_RISK_POLICY"
                 reason = "La orden cambió durante la evaluación; se requiere una nueva evaluación."
