@@ -436,6 +436,15 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             BEGIN SELECT RAISE(ABORT, 'invalid local risk policy approval transition'); END""",
         ),
     ),
+    SQLiteMigration(
+        version=9,
+        name="persist_ema50_ema200_and_atr14_indicators",
+        statements=(
+            "ALTER TABLE market_analysis_latest ADD COLUMN ema_50 TEXT",
+            "ALTER TABLE market_analysis_latest ADD COLUMN ema_200 TEXT",
+            "ALTER TABLE market_analysis_latest ADD COLUMN atr_14 TEXT",
+        ),
+    ),
 )
 
  
