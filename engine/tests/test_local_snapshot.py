@@ -338,30 +338,18 @@ def test_snapshot_reads_market_rules_costs_and_quotes_per_order_symbol(tmp_path)
     assert snapshot.cost_policies[0]["symbol"] == "BTCUSDT"
 
 
-def test_snapshot_fails_closed_when_one_order_symbol_has_invalid_quote(tmp_path):
+def test_snapshot_marks_missing_quote_for_order_symbol_not_connected(tmp_path):
     path = _database(tmp_path)
-    SQLitePaperStore(path).create_portfolio("1000", idempotency_key="snapshot-multisymbol-invalid-wallet")
+    SQLitePaperStore(path).create_portfolio("1000", idempotency_key="snapshot-multisymbol-missing-wallet")
     SQLiteMarketDataStore(path).save_quote(_quote(symbol="BTCUSDT"))
-    orders = SQLitePaperOrderStore(path)
-    orders.create(CreatePaperOrder(
+    SQLitePaperOrderStore(path).create(CreatePaperOrder(
         symbol="ETHUSDT", side="LONG", trade_action="BUY", order_type="LIMIT",
         quantity=Decimal("0.001"), stop_price=Decimal("1"), limit_price=Decimal("2"),
-        idempotency_key="snapshot-multisymbol-invalid-eth",
+        idempotency_key="snapshot-multisymbol-missing-eth",
     ))
-    connection = connect_local_database(path)
-    try:
-        connection.execute(
-            """INSERT INTO market_quote_latest
-               (provider,symbol,bid,ask,last,source_event_at,received_at,age_ms,status)
-               VALUES ('BINANCE_SPOT','ETHUSDT','0','1','0.5',?,?,10,'FRESH')""",
-            (
-                datetime.now(timezone.utc).isoformat(),
-                datetime.now(timezone.utc).isoformat(),
-            ),
-        )
-        connection.commit()
-    finally:
-        connection.close()
 
-    with pytest.raises(LocalSnapshotError, match="cotización persistida es inválida"):
-        read_local_snapshot(path)
+    snapshot = read_local_snapshot(path)
+
+    assert snapshot.symbol_data["ETHUSDT"]["market_data"]["latest_quote"] is None
+    assert snapshot.symbol_data["ETHUSDT"]["market_data"]["feed_health"]["status"] == "NOT_CONNECTED"
+    assert snapshot.symbol_data["BTCUSDT"]["market_data"]["latest_quote"]["status"] == "FRESH"
