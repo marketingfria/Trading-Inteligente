@@ -145,3 +145,30 @@ def test_schema_v5_is_recorded_in_shared_migration_history(tmp_path):
         assert connection.execute(
             "SELECT version, name FROM paper_schema_migrations ORDER BY version"
         ).fetchall()[-1] == (5, "persist_local_paper_order_intents_and_lifecycle")
+
+
+
+def test_order_create_and_cancel_never_change_cash_ledger_even_after_reopen(tmp_path):
+    path, order_store = _setup(tmp_path)
+    cash_store = SQLitePaperStore(path)
+    initial_snapshot = cash_store.snapshot()
+    initial_ledger = cash_store.ledger()
+
+    created = order_store.create(_request())
+    cancelled = order_store.cancel(
+        created.order_id,
+        CancelPaperOrder(idempotency_key="paper-order-cancel-0001"),
+    )
+    assert created.status == "AWAITING_PRICE"
+    assert cancelled.status == "CANCELLED"
+
+    # Reopen both stores to prove the separation is durable, not just in-memory.
+    reopened_cash_store = SQLitePaperStore(path)
+    reopened_order_store = SQLitePaperOrderStore(path)
+    assert reopened_cash_store.snapshot() == initial_snapshot
+    assert reopened_cash_store.ledger() == initial_ledger
+    recovered = reopened_order_store.list_orders()
+    assert len(recovered) == 1
+    assert recovered[0].order_id == created.order_id
+    assert recovered[0].status == "CANCELLED"
+    assert recovered[0].version == 2
