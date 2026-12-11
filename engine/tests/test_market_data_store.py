@@ -106,9 +106,16 @@ def test_default_health_is_not_connected(tmp_path):
 
 
 def test_reopened_quote_becomes_stale_after_freshness_window(tmp_path):
-    store = SQLiteMarketDataStore(tmp_path / "market.sqlite3")
-    old = datetime.now(timezone.utc) - timedelta(seconds=20)
-    store.save_quote(_quote(old))
+    path = tmp_path / "market.sqlite3"
+    store = SQLiteMarketDataStore(path)
+    store.save_quote(_quote())
+    old = (datetime.now(timezone.utc) - timedelta(seconds=20)).isoformat()
+    import sqlite3
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE market_quote_latest SET source_event_at=? WHERE symbol='BTCUSDT'",
+            (old,),
+        )
     snapshot = store.snapshot("BTCUSDT")
     assert snapshot["latest_quote"]["status"] == "STALE"
     assert snapshot["latest_quote"]["age_ms"] >= 20000
