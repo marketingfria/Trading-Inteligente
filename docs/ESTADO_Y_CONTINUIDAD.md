@@ -1672,3 +1672,37 @@ La prueba de invalidación por nueva versión ahora está correctamente plantead
 ### Siguiente paso
 
 Auditar con pruebas específicas la selección de versiones y la semántica de aprobación para riesgo, costes y reglas, incluidos estados retirados, borradores posteriores, duplicados y datos inconsistentes. Mantener el evaluador como informe de solo lectura y fail-closed.
+
+
+
+## Auditoría de vigencia de aprobaciones PAPER y CI verificada (11 dic 2026)
+
+**Commits de auditoría/corrección:** `a159e4e39201ada3ff59508707da81c2ff08df1d`, `e95ee322e49d4775054d0e0488e93cb5c677ff68`, `062d94952a5f8cdb9b735f9caedc121a8f8ce991`, `5bafbf28ec6617711aef115f9c2f82002e19b08e`, `f6a73fd442d29bb0ad060b815b454ce82697ab67`, `5f059d5752aa0b36361c35e4b3ec1cf7392c8c31`, `731e178d5588716ab5036ee3b1074dcf83fe462d`, `84c6748e155a9664f6eaaac335c9a97e1c70220e`, `0d93aec938535635e32d1c9ea05a75442fcc8498`, `d46e7f4194227394b14ed856a8e8f6692c949eef`, `928ee241aa42792e9bbbf4b2dcee0ab3ae7633dd`.
+
+### Hallazgo y cambios
+
+La auditoría encontró que algunas consultas directas de aprobación podían devolver una versión aprobada antigua aunque existiera un borrador posterior. También se detectó que las validaciones de reglas y riesgo podían retornar por estado VALIDATED antes de comprobar que la versión siguiera siendo la más reciente.
+
+Se ajustaron los almacenes SQLite de riesgo, costes y reglas de mercado para exigir que la aprobación activa corresponda a la versión más reciente. Los métodos de validación y aprobación comprueban esa condición dentro de la transacción antes de aceptar cambios. Las consultas `approved()` no presentan como vigente una aprobación anterior cuando existe una versión más reciente pendiente o en otro estado. Se añadieron pruebas de regresión para borradores/capturas posteriores y aprobaciones obsoletas.
+
+La primera ejecución Python detectó un caso de orden de comprobaciones en la validación de reglas ya aprobadas: el método rechazaba correctamente la operación, pero informaba primero el estado y no que la versión era obsoleta. El commit `928ee241aa42792e9bbbf4b2dcee0ab3ae7633dd` cambió el orden para comprobar primero que el registro fuera la versión más reciente. No se retiraron restricciones ni se relajaron pruebas.
+
+### CI del commit correctivo exacto
+
+- Python checks: [run 48813884172 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48813884172).
+- Android prototype checks: [run 48813884080 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48813884080).
+
+Ambos workflows finalizaron en SUCCESS sobre el mismo commit `928ee241`. Esto valida la suite Python y la compilación Android ARM64/ARMv7; no equivale a una nueva prueba física en el teléfono ni habilita ejecución PAPER.
+
+### Estado y límites
+
+- La selección de la aprobación activa queda protegida frente a versiones posteriores en riesgo, costes y reglas.
+- La evaluación por orden continúa siendo informativa, de solo lectura y fail-closed.
+- No se crean reservas, fills, posiciones ni movimientos; contabilidad no está lista y ejecución no está autorizada.
+- No se instalará otra APK sin autorización expresa; no se toca `.test2` ni sus datos.
+- PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
+- El sistema sigue exclusivamente en PAPER; no hay claves privadas ni órdenes reales.
+
+### Próximo paso técnico
+
+Consolidar el contrato de análisis técnico antes de ampliar indicadores o estrategias. El estado implementado es: descarga pública de velas OHLCV cerradas, validación de continuidad/tiempos y persistencia local; RSI 14, EMA 12/26 y MACD 12/26/9. Pendiente: EMA 50/200, ATR, ADX, Bollinger, VWAP, análisis de volumen, clasificación de régimen, confirmación multitemporal, selector de estrategias y backtesting. Esos componentes se añadirán incrementalmente con aritmética determinista, suficientes velas de calentamiento y pruebas; no se producirán señales de compra/venta hasta validar el diseño y los datos. Las primeras familias a estudiar serán seguimiento de tendencia y reversión a la media, siempre en simulación PAPER y sin autorización de ejecución.
