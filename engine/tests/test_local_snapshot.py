@@ -103,7 +103,7 @@ def test_missing_lifecycle_blocks_entire_snapshot(tmp_path):
     SQLitePaperStore(path).create_portfolio("1000", idempotency_key="snapshot-wallet-002")
     order = SQLitePaperOrderStore(path).create(CreatePaperOrder(
         symbol="BTCUSDT", side="LONG", trade_action="BUY", order_type="LIMIT",
-        quantity="0.001", stop_price="60000", limit_price="65000",
+        quantity=Decimal("0.001"), stop_price=Decimal("60000"), limit_price=Decimal("65000"),
         idempotency_key="snapshot-order-002",
     ))
     connection = connect_local_database(path)
