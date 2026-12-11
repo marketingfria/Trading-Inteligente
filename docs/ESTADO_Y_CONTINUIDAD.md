@@ -1320,3 +1320,32 @@ Revisión de `engine/trading_engine/local_order_store.py`, `paper_lifecycle.py`,
 **Decisión técnica:** mantener el estado actual. No crear reservas, fills, posiciones ni un evaluador parcial como parte de esta auditoría. El siguiente diseño deberá hacer que toda evaluación/reserva PAPER lea una versión aprobada e identificable de política de riesgo dentro de la misma frontera transaccional que valide cartera, cotización, reglas de mercado y costes. La ausencia, obsolescencia o incompatibilidad de la política debe bloquear la operación. La evaluación deberá registrar la versión exacta aplicada y no habilitar ejecución real.
 
 No se ha cambiado el código funcional en esta auditoría. PR #3 permanece sin fusionar; no se ha instalado APK ni tocado `.test2`.
+
+
+## Auditoría de integración: contratos PAPER backend y Android (11 dic 2026)
+
+**HEAD inspeccionado antes de esta auditoría:** `db572bedfef24072a99239f096d85e4aa24ebc83`.
+**Alcance:** lectura de `paper_order_evaluation_service.py`, `paper_cash_reservation_service.py`, `portfolio_service.py`, `local_order_store.py`, `market_rules.py`, `market_data_store.py`, `local_cost_policy.py`, `local_risk_policy.py`, `android_database.py` y `android_app.py`. No se modificó lógica funcional.
+
+### Hallazgos confirmados
+
+1. **Android y backend aún no comparten un evaluador ejecutable.** Android conserva la cartera/ledger, cotización/feed, reglas, política de costes, política de riesgo e intenciones de órdenes en SQLite, pero `android_app.py` solo expone creación/cancelación de intenciones y snapshots de lectura. `SQLitePaperOrderStore` no evalúa riesgo ni crea reservas, fills o posiciones.
+2. **La evaluación backend es deliberadamente read-only.** `PaperOrderEvaluationService` audita lifecycle, BUY/LONG, estado del feed, quote y regla aprobada; si el precio/filtros pasan, todavía bloquea porque no existe una política de riesgo interna aprobada conectada a esa evaluación. No reserva efectivo ni ejecuta.
+3. **La reserva backend es una capacidad separada.** `PaperCashReservationService` exige una orden y lifecycle verificables, política de costes para estimar efectivo, regla de mercado aprobada y validada, controles de frescura/reglas, libro contable coherente y efectivo disponible. Escribe la reserva y su movimiento/proyección de estado en una transacción. Su existencia no convierte por sí sola la evaluación read-only en una autorización completa ni crea fills.
+4. **Las políticas locales Android tienen almacenes distintos.** Riesgo, coste y reglas de mercado se versionan por separado. El dashboard muestra la política de riesgo, pero no existe aún un servicio local que reúna esas tres versiones con cartera, quote y orden en una única evaluación transaccional. La aprobación individual de una política no debe confundirse con aprobación de una orden.
+5. **Hay dos ventanas de frescura distintas que deben resolverse antes de integrar.** El almacén Android admite y recalcula cotizaciones hasta 15 segundos; el evaluador backend además exige un mensaje de feed dentro de 10 segundos (con tolerancia futura de 2 segundos). La política local de riesgo limita su antigüedad máxima a 15 segundos. No se debe escoger un límite por intuición: el contrato futuro debe declarar qué timestamp se mide, cuál es la puerta más estricta y cómo se audita la diferencia entre recepción y evento de origen.
+6. **Reglas y costes también requieren snapshot identificable.** Las reglas Android se capturan como DRAFT/PENDING y pasan por validación/aprobación separada; los costes Android se versionan por símbolo y se aprueban con auditoría. Una evaluación futura debe fijar los IDs/versiones exactos usados y bloquear si alguno falta, está retirado, no aprobado, vencido o cambia durante la operación.
+
+### Decisión y siguiente diseño
+
+No añadir todavía un evaluador, reserva, fills ni cambios de lifecycle Android. Primero redactar el contrato de evaluación PAPER como una operación atómica y fail-closed, con una única fotografía coherente de: orden + lifecycle, cartera + ledger + reservas activas, quote + salud del feed, regla de mercado, política de costes y política de riesgo. Definir explícitamente:
+
+- estados terminales/no evaluables y causas de bloqueo auditables;
+- versión/ID y hash de cada snapshot aplicado;
+- límite de frescura y tratamiento de timestamps futuros;
+- orden global de adquisición de locks y protección frente a cambios entre prelectura y commit;
+- clave idempotente que incluya el contenido/versiones de todos los inputs;
+- separación entre decisión de evaluación y creación/resolución de reserva;
+- invariantes de saldo, exposición, pérdida diaria y máximo de órdenes, sin inventar valores predeterminados.
+
+**No se implementó ni habilitó ejecución.** PAPER continúa detenido; sin credenciales privadas ni órdenes reales. No se instaló APK, no se tocó `.test2` y PR #3 permanece abierto/draft/sin fusionar.
