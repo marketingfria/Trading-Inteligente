@@ -6,7 +6,7 @@
 
 **Última actualización:** 2026-12-11  
 **Rama de trabajo documentada:** `feature/platform-neutral-domain-contracts`  
-**Última referencia CI verificada:** [Android run 48800048505 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48800048505) y [Python run 48800048534 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48800048534), sobre el commit `c34cc15205fe42a6c9b40efb8971b6530bc7ead8`.  
+**Última referencia CI verificada:** [Python run 48806391679 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48806391679) y [Android run 48806391719 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48806391719), sobre el commit `940ec4e1943b38f7d815155381a85891f3e24cc2`.
 **HEAD de la rama:** consultar GitHub al retomar; no usar hashes históricos de esta cabecera como HEAD vigente.  
 **PR asociado:** [#3 — Extract platform-neutral trading domain contracts](https://github.com/marketingfria/Trading-Inteligente/pull/3) (abierto, draft; no fusionado).
 
@@ -1607,3 +1607,34 @@ Añadir primero pruebas con órdenes BTCUSDT y ETHUSDT simultáneas, políticas 
 - No se instala otra APK ni se repiten pruebas físicas.
 - No tocar `.test2` ni sus datos.
 - PR #3 permanece abierto/draft, sin fusionar y sin cambiar su rama base.
+
+
+## Integración informativa del evaluador PAPER por orden (11 dic 2026)
+
+**Rama:** `feature/platform-neutral-domain-contracts`  
+**Commits de código:** `0a0df56438d8774daeebadd4e171f96fb1c84ca9` (evaluación por símbolo) y `940ec4e1943b38f7d815155381a85891f3e24cc2` (alcance de política de riesgo).  
+
+### Resultado implementado
+
+El dashboard Android existente conecta ahora el contrato puro `evaluate_paper_readiness` con las órdenes obtenidas del snapshot SQLite coherente. Cada orden se evalúa con la evidencia de su propio símbolo; la política de riesgo se trata como global y se comprueba que la política aprobada permita el símbolo y tipo de orden correspondientes.
+
+La evaluación exige evidencia vigente y aprobación efectiva:
+- Para reglas de mercado se comprueba el estado aprobado, la versión más reciente y su vigencia de captura de 15 minutos.
+- Para costes y riesgo se comprueba que la versión aprobada sea también la versión más reciente; una versión posterior pendiente impide reutilizar una aprobación anterior.
+- La política de riesgo también debe incluir el símbolo y tipo de orden evaluados.
+- Cotización y feed se toman del bloque de datos del símbolo de esa orden. La ausencia o antigüedad de datos de ETH, por ejemplo, no se sustituye con los datos de BTC.
+- La contabilidad permanece no disponible porque todavía no existen reservas de efectivo, fills aplicados e inventario de activos conciliado. Por tanto, la evaluación no puede superar el bloqueo contable; incluso si todos los hechos estuvieran disponibles, el contrato conserva el bloqueo `BLOCKED_EXECUTION_NOT_IMPLEMENTED`.
+
+El dashboard presenta el estado y los bloqueos por orden. La ruta es informativa y de solo lectura: no cambia órdenes, no crea reservas, fills, posiciones ni movimientos, y no autoriza ejecución.
+
+### Validación CI del commit exacto
+
+- Python checks: [run 48806391679 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48806391679). Completó instalación, migraciones SQLite/PostgreSQL, validación Docker Compose, construcción y smoke tests del backend, pruebas PostgreSQL y validación del bundle de backup.
+- Android prototype checks: [run 48806391719 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48806391719). Compiló el APK debug para ARM64 y ARMv7 y publicó el artefacto.
+
+### Límites y siguiente paso
+
+- CI valida la suite y la compilación, no sustituye una prueba física del dashboard en el teléfono. No se solicita instalar otra APK.
+- No hay ciclo PAPER automático ni ejecución de órdenes; el motor sigue sin autorización económica.
+- No se tocó `.test2` ni sus datos. No se fusionó PR #3 ni se cambió su rama base.
+- Siguiente paso: auditar la integración recién conectada y sus pruebas por símbolo/estado de aprobación, buscando falsos positivos y casos de fail-closed antes de avanzar hacia cualquier componente transaccional. No implementar reservas, fills, inventario ni matching en esa auditoría.
