@@ -810,21 +810,24 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
         session.flush()
         session.add_all([
             PaperOrderLifecycleModel(
-                id=str(uuid4()), order_id=ids["order"], status=lifecycle_status_override or "PARTIALLY_FILLED",
+                id=str(uuid4()), order_id=ids["order"], status=lifecycle_status_override or "FILLED",
                 version=2, updated_at=now,
             ),
             PaperExecutionEventModel(
-                id=ids["event"], order_id=ids["order"], event_type="PARTIALLY_FILLED",
-                from_status="OPEN", to_status="PARTIALLY_FILLED",
+                id=ids["event"], order_id=ids["order"], event_type="FILLED",
+                from_status="OPEN", to_status="FILLED",
                 idempotency_key=f"test-fill-event-{ids['event']}",
                 payload={"test_fixture": True}, created_at=now,
             ),
         ])
         session.flush()
-        if add_terminal_release:
+        if add_terminal_release or add_nonterminal_release:
+            release_from_status = "FILLED" if add_terminal_release else "OPEN"
+            release_to_status = "CANCELLED" if add_terminal_release else "PARTIALLY_FILLED"
+            release_event_type = "CANCELLED" if add_terminal_release else "PARTIALLY_FILLED"
             session.add(PaperExecutionEventModel(
-                id=ids["release_event"], order_id=ids["order"], event_type="CANCELLED",
-                from_status="PARTIALLY_FILLED", to_status="CANCELLED",
+                id=ids["release_event"], order_id=ids["order"], event_type=release_event_type,
+                from_status=release_from_status, to_status=release_to_status,
                 idempotency_key=f"test-release-event-{ids['release_event']}",
                 payload={"test_fixture": True, "terminal_release": True}, created_at=now,
             ))
@@ -916,7 +919,7 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
                 id=str(uuid4()), reservation_id=ids["reservation"],
                 order_id=ids["order"], movement_sequence=3,
                 movement_type="RELEASED", amount=Decimal("1"), currency="USDT",
-                fill_id=None, execution_event_id=ids["event"],
+                fill_id=None, execution_event_id=ids["release_event"],
                 idempotency_key=f"test-release-{uuid4()}",
                 reason="Test-only invalid nonterminal release.", created_at=now,
             ))
