@@ -347,6 +347,94 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             BEGIN SELECT RAISE(ABORT, 'invalid local market rule approval transition'); END""",
         ),
     )
+
+    SQLiteMigration(
+        version=8,
+        name="create_incomplete_versioned_local_risk_policies",
+        statements=(
+            """CREATE TABLE paper_local_risk_policies (
+                policy_id TEXT PRIMARY KEY NOT NULL,
+                scope TEXT NOT NULL CHECK (scope = 'GLOBAL_PAPER'),
+                version INTEGER NOT NULL CHECK (version >= 1),
+                max_risk_per_trade_percent TEXT,
+                max_open_exposure_percent TEXT,
+                max_daily_loss_percent TEXT,
+                max_open_orders INTEGER,
+                max_quote_age_seconds INTEGER,
+                max_spread_bps TEXT,
+                allowed_symbols_json TEXT,
+                allowed_order_types_json TEXT,
+                validation_status TEXT NOT NULL CHECK (
+                    validation_status IN ('PENDING', 'VALIDATED')
+                ),
+                status TEXT NOT NULL CHECK (
+                    status IN ('DRAFT', 'APPROVED', 'RETIRED')
+                ),
+                created_at TEXT NOT NULL,
+                approved_at TEXT,
+                approved_by TEXT,
+                approval_reason TEXT,
+                UNIQUE (scope, version),
+                CHECK (
+                    (status = 'DRAFT' AND approved_at IS NULL
+                        AND approved_by IS NULL AND approval_reason IS NULL)
+                    OR
+                    (status IN ('APPROVED', 'RETIRED')
+                        AND validation_status = 'VALIDATED'
+                        AND max_risk_per_trade_percent IS NOT NULL
+                        AND max_open_exposure_percent IS NOT NULL
+                        AND max_daily_loss_percent IS NOT NULL
+                        AND max_open_orders IS NOT NULL
+                        AND max_quote_age_seconds IS NOT NULL
+                        AND max_spread_bps IS NOT NULL
+                        AND allowed_symbols_json IS NOT NULL
+                        AND allowed_order_types_json IS NOT NULL
+                        AND approved_at IS NOT NULL
+                        AND length(approved_by) BETWEEN 1 AND 128
+                        AND length(approval_reason) BETWEEN 1 AND 500)
+                )
+            )""",
+            """CREATE UNIQUE INDEX one_approved_local_risk_policy
+            ON paper_local_risk_policies(scope)
+            WHERE status = 'APPROVED'""",
+            """CREATE TRIGGER paper_local_risk_policies_no_delete
+            BEFORE DELETE ON paper_local_risk_policies
+            BEGIN SELECT RAISE(ABORT, 'local risk policy versions cannot be deleted'); END""",
+            """CREATE TRIGGER paper_local_risk_policy_content_immutable
+            BEFORE UPDATE OF policy_id, scope, version,
+                max_risk_per_trade_percent, max_open_exposure_percent,
+                max_daily_loss_percent, max_open_orders, max_quote_age_seconds,
+                max_spread_bps, allowed_symbols_json, allowed_order_types_json,
+                created_at
+            ON paper_local_risk_policies
+            BEGIN SELECT RAISE(ABORT, 'local risk policy content is immutable'); END""",
+            """CREATE TRIGGER paper_local_risk_policy_validation_transition
+            BEFORE UPDATE OF validation_status ON paper_local_risk_policies
+            WHEN NOT (
+                OLD.validation_status = 'PENDING'
+                AND NEW.validation_status = 'VALIDATED'
+                AND OLD.status = 'DRAFT' AND NEW.status = 'DRAFT'
+            )
+            BEGIN SELECT RAISE(ABORT, 'invalid local risk policy validation transition'); END""",
+            """CREATE TRIGGER paper_local_risk_policy_approval_transition
+            BEFORE UPDATE OF status, approved_at, approved_by, approval_reason
+            ON paper_local_risk_policies
+            WHEN NOT (
+                (OLD.status = 'DRAFT' AND NEW.status = 'APPROVED'
+                    AND OLD.validation_status = 'VALIDATED'
+                    AND NEW.validation_status = 'VALIDATED'
+                    AND NEW.approved_at IS NOT NULL
+                    AND length(NEW.approved_by) BETWEEN 1 AND 128
+                    AND length(NEW.approval_reason) BETWEEN 1 AND 500)
+                OR
+                (OLD.status = 'APPROVED' AND NEW.status = 'RETIRED'
+                    AND NEW.approved_at = OLD.approved_at
+                    AND NEW.approved_by = OLD.approved_by
+                    AND NEW.approval_reason = OLD.approval_reason)
+            )
+            BEGIN SELECT RAISE(ABORT, 'invalid local risk policy approval transition'); END""",
+        ),
+    ),
 )
 
  
