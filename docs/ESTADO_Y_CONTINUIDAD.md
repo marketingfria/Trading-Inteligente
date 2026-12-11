@@ -1423,3 +1423,38 @@ Se amplió `docs/DISENO_PERSISTENCIA_PAPER_ANDROID.md` con el contrato de lectur
 ### Siguiente paso exacto
 
 Implementar un lector Android dedicado que acepte una única conexión SQLite y construya un snapshot inmutable de los dominios que ya existen. Reutilizar las validaciones de ledger y lifecycle donde sea posible; leer quote/feed sin efectos secundarios; identificar IDs/versiones de reglas y políticas. Añadir primero pruebas WAL de dos conexiones, rollback, timeout, ausencia de escrituras y dominios no implementados. Integrarlo en el dashboard solo después de que esas pruebas pasen. Mantener sin resolver los umbrales 5/10/15 segundos hasta revisar el contrato de frescura por uso.
+
+
+## Integración del snapshot coherente en dashboard Android (11 dic 2026)
+
+**Commits de código:** `0332ff286eb20cf24315b25a349797231c93c607` y `672a095151e05a47e0563bd5f345e90cd057413f`.
+
+### Resultado
+
+- `dashboard_snapshot` utiliza `read_local_snapshot` para leer cartera/ledger, feed y quote, reglas, costes, riesgo, órdenes/lifecycle y análisis técnico desde una única transacción SQLite de solo lectura.
+- El snapshot es inmutable en profundidad. Una cotización cuya frescura ya venció se presenta como STALE sin escribir ese estado en SQLite.
+- Se incluyen las órdenes PAPER de todos los símbolos, no únicamente BTC/USDT.
+- El lector rechaza bases existentes con migraciones o checksums incompatibles; también descarta la lectura ante SQLITE_BUSY/locked y no devuelve resultados parciales.
+- Se corrigió el primer arranque: si el archivo SQLite todavía no existe, el dashboard devuelve estado vacío explícito (cartera NOT_INITIALIZED, feed NOT_CONNECTED y colecciones sin registros). No crea la base, no ejecuta migraciones y no inventa saldo, quote, políticas ni órdenes.
+- La prueba de primer arranque comprueba además que el dashboard no crea el archivo SQLite.
+
+### Validación CI
+
+Para el commit `672a095151e05a47e0563bd5f345e90cd057413f`:
+
+- Python checks: run `48799116502` — **SUCCESS**. Incluyó instalación backend/engine, migraciones SQLite y PostgreSQL, configuración Docker Compose, construcción de imagen, smoke tests, suite PostgreSQL y validación del bundle completo de backup.
+- Android prototype checks: run `48799116621` — **SUCCESS**. Compilación APK debug ARM64/ARMv7 y subida del artefacto completadas.
+
+El fallo anterior del test `test_dashboard_does_not_invent_wallet_balance` era una incompatibilidad del comportamiento de primer arranque con el nuevo lector read-only. Se corrigió preservando el contrato read-only y se añadió una aserción para impedir que vuelva a crear SQLite durante una lectura inicial.
+
+### Límites que permanecen
+
+- Este resultado valida el lector y su integración de dashboard; no demuestra que el ciclo de trading PAPER esté completo ni que la app ejecute estrategias.
+- No hay todavía reservas de efectivo, fills aplicados, inventario contable ni evaluador PAPER Android integrado.
+- No se crean reservas/fills/posiciones/movimientos desde el dashboard y `execution_authorized` continúa en `false`.
+- El motor sigue detenido y sin conexión privada ni órdenes reales.
+- No se instaló otra APK, no se modificó `.test2`, no se fusionó PR #3 y no se cambió la rama base.
+
+### Siguiente paso
+
+Antes de programar evaluación PAPER, revisar el manejo Android de errores de snapshot (en particular SQLITE_BUSY, esquema incompatible y corrupción) para que la interfaz muestre indisponibilidad explícita sin convertirla en datos vacíos ni perder el diagnóstico. Después, formalizar y probar contratos puros de evaluación informativa; no conectar todavía reservas ni lifecycle ejecutable.
