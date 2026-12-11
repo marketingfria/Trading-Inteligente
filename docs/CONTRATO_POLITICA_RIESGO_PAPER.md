@@ -240,3 +240,10 @@ La auditoría inicial de la sección 10 precede a la migración 0028 y a la impl
 - **Orden de trabajo vigente:** cerrar contrato de reserva parcial y sus transiciones; completar pruebas del conciliador ante discrepancias/rollback del futuro writer; definir valoración conservadora y fees sin doble contabilización; después implementar política de riesgo versionada y aprobación humana. La preparación contable no autoriza fills y la política aprobada no basta sin conciliación y evidencia vigente.
 - Las decisiones cuantitativas siguen pendientes. No aprobar por defecto 1 %, 10 % ni otros límites. Mantener `NOT_APPROVED` y `execution_authorized=false`.
 
+
+
+## 12. Nomenclatura obligatoria de métricas informativas (11 dic 2026)
+
+El servicio informativo no puede denominar equity al saldo agregado del ledger de efectivo. La respuesta utiliza ledger_cash_used y valuation_basis=LEDGER_CASH_ONLY. El notional de posiciones independientes se identifica mediante exposure_basis=RECORDED_POSITION_NOTIONAL.
+
+Estas etiquetas describen la base de cálculo, no una valoración completa del patrimonio ni del inventario. No existe todavía fórmula de equity total validada. La decisión continúa siendo INFORMATIONAL_ONLY y approved_for_simulation=false; ninguna métrica informativa autoriza órdenes, fills ni cambios de posición.

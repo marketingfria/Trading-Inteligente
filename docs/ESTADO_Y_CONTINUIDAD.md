@@ -1110,3 +1110,40 @@ Al retomar el proyecto:
 - PR #3 permanece abierto, draft, sin fusionar; head `09963c7c895e06103cb9cc9dbdcda6d182bf467c`, base `feature/shared-python-persistence-runtime`. No se cambió la rama base ni se habilitó ejecución.
 - Límites sin cambios: conciliador solo lectura; no writer de consumo/liberación parcial, no fill applier, no matching, no endpoints de ejecución, no política de riesgo aprobada, no ciclo PAPER operativo ni cambios Android/APK. `risk_policy=NOT_APPROVED` y `execution_authorized=false`.
 - Siguiente trabajo: terminar el contrato de reservas parciales y transiciones OPEN/PARTIALLY_FILLED, incluyendo importes acumulados, remanente, cancelación parcial y expiración. Mantener el writer bloqueado hasta cerrar contratos de riesgo y contabilidad.
+
+
+## 78. Auditoría integral del repositorio y correcciones de integridad (11 dic 2026)
+
+Se realizó inventario del árbol (226 archivos en el snapshot) y revisión profunda de rutas críticas de backend, motor Python, Android, persistencia, seguridad, datos y CI. Informe detallado: docs/AUDITORIA_INTEGRAL_REPOSITORIO_2026-12-11.md.
+
+Rama: feature/platform-neutral-domain-contracts. PR #3 sigue abierto, draft y sin fusionar; base feature/shared-python-persistence-runtime. HEAD al iniciar el corte: df338d1fed43b1e9a2b119f5d61dc2b9ac99454a.
+
+Correcciones comprometidas:
+- PaperReconciliationService valida cantidades acumuladas vs lifecycle, secuencia de fills, coherencia event_type/to_status y evento final de fills.
+- Fixture antiguo corregido: fill total debe terminar en FILLED, no PARTIALLY_FILLED.
+- RiskCheckResponse usa ledger_cash_used y explicita LEDGER_CASH_ONLY / RECORDED_POSITION_NOTIONAL. PaperPositionService usa el parámetro ledger_cash.
+- PaperTradingRuleValidator rechaza SELL; servicios de aprobación rechazan timestamps sin zona horaria.
+- Cotizaciones y reglas respetan Numeric(24,8); tasas de coste respetan Numeric(12,10).
+- PortfolioService reconoce PAPER_BUY_SETTLEMENT BUY negativo en USDT y el esquema LedgerEntry lo devuelve en la API.
+- Almacén anti-replay valida hash SHA-256 hexadecimal.
+- Se corrigieron escapes de salto de línea en la pantalla diagnóstica Android.
+- README raíz actualizado para reflejar Android-first y el estado real del prototipo.
+
+CI confirmada:
+- 48695682032 SUCCESS (conciliación de fills/lifecycle).
+- 48696191883 SUCCESS (base de riesgo y PaperPositionService).
+- 48696297601 SUCCESS (precisión de cotizaciones y reglas).
+- 48696382946 SUCCESS (precisión de políticas de costes).
+- 48696433447 SUCCESS (timestamp de aprobación de costes).
+- 48696690194 SUCCESS (PAPER_BUY_SETTLEMENT y respuesta de cartera).
+- 48695949729 SUCCESS (APK diagnóstico ARM64/ARMv7).
+- Las ejecuciones 48696936697 (eventos/lifecycle) y 48697087511/48697087509 (anti-replay, Python y Android) estaban en curso al redactar esta sección; verificar sus resultados antes de declarar el HEAD actual validado.
+
+Brechas pendientes:
+- Conciliador todavía debe validar snapshots de política de costes, regla de mercado y evidencia PERCENT_PRICE de reservas.
+- Falta cerrar cardinalidad/event history from_status y si un evento puede agrupar varios fills.
+- No hay fill applier, consumo parcial, inventario derivado de fills ni endpoint HTTP del nuevo PaperReconciliationService.
+- Política de riesgo versionada no aprobada.
+- Android sigue siendo prototipo diagnóstico: sin Foreground Service integrado ni ciclo PAPER autónomo recuperable.
+
+No se habilitó ejecución, no se modificó la rama base, no se fusionó el PR y no se alteró el alcance PAPER-only.
