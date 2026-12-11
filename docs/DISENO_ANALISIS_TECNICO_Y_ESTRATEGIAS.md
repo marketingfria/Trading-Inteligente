@@ -168,3 +168,35 @@ La sección de estado inicial y la secuencia histórica de este documento preced
 - CI del commit exacto `fd82798fe64559d7757e074d19d1dd9f3de6d2bf`: Python [48830108806 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48830108806), incluidas pruebas PostgreSQL y validación del bundle de backup; Android [48830108822 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48830108822), compilación ARM64/ARMv7.
 
 Bollinger continúa siendo un indicador descriptivo. No genera señal, recomendación ni autorización. El siguiente incremento de análisis será auditar y diseñar VWAP, definiendo de antemano su ventana/sesión, precio típico, volumen válido y comportamiento cuando no exista una sesión completa; no mezclarlo con volumen relativo, régimen o estrategias.
+
+
+## 12. Auditoría y contrato propuesto para VWAP técnico (sin implementación)
+
+La inspección de la rama distingue dos mecanismos que no deben confundirse:
+
+1. Existe `backend/app/services/binance_trade_vwap_service.py`, que calcula un VWAP rolling de operaciones agregadas (`aggTrades`) para el fallback de referencia PERCENT_PRICE. Admite ventanas de 1–1440 minutos, pagina por ID y falla cerrado si no demuestra completitud. Es un servicio del backend; no está integrado en el motor Python portable de Android ni es el indicador VWAP del panel técnico.
+2. El motor Android usa velas OHLCV de Binance Spot. `market_history.fetch_public_ohlcv` limita la petición a 34–500 velas y hace una sola consulta; el parser de esa ruta admite como máximo 1000. El helper `binance_klines_pagination` ya construye páginas de hasta 1000 y cursores sin solapamiento, pero todavía no está conectado a una adquisición de sesión completa.
+
+### Definición seleccionada
+
+- VWAP técnico anclado a la sesión diaria UTC, no rolling 24h ni VWAP de operaciones aggTrades.
+- Inicio de sesión: 00:00:00 UTC del día de la vela más reciente cerrada.
+- Fin: apertura de la siguiente vela que todavía no ha cerrado; se incluyen únicamente velas de 1m cerradas desde el inicio UTC hasta la última vela cerrada disponible.
+- Precio típico por vela: `(high + low + close) / 3`.
+- VWAP: `sum(precio_típico × volumen_base) / sum(volumen_base)`, con Decimal de extremo a extremo.
+- No se incluyen velas abiertas. No se usa quote volume como sustituto del volumen base ni se aproxima con el precio de cierre.
+- La sesión solo es válida si la primera vela empieza exactamente a las 00:00 UTC, todas las velas esperadas están presentes en orden y sin duplicados/huecos, todas están cerradas y el volumen base agregado es estrictamente positivo. Si falta una vela, el proveedor falla, el rango está incompleto o el volumen total es cero, VWAP queda NULL/no disponible; no se rellena ni se reutiliza el VWAP anterior.
+- La sesión diaria en curso no necesita tener 1440 velas: debe contener todas las velas de 1m transcurridas desde medianoche UTC hasta la última cerrada. La cantidad esperada se calcula con el tiempo del servidor de Binance, no con el reloj local del teléfono.
+
+### Consecuencias de integración
+
+- No aumentar silenciosamente el límite general de 500 velas ni cambiar el comportamiento de los indicadores existentes.
+- Crear una adquisición específica de sesión que use el reloj del servidor y el helper de paginación existente. Para una sesión completa de 1440 velas de 1m se requieren, como mínimo, dos páginas (1000 + 440); cada página debe avanzar con el cursor derivado de la última apertura recibida, sin huecos ni solapamientos.
+- Validar el conjunto completo de sesión en conjunto antes de calcular: símbolo/intervalo constantes, timestamps alineados, cierre temporal correcto, OHLCV válido, cierre de vela anterior al instante de captura, unicidad y continuidad exacta desde 00:00 UTC. No calcular sobre la primera página si la segunda falla.
+- La ventana normal de 500 velas para RSI/EMA/MACD/ATR/ADX/Bollinger permanece separada. El VWAP recibe el dataset de sesión completo, evitando forzar el límite `bar_count <= 500` del análisis general.
+- Persistir el resultado VWAP y sus metadatos de sesión de forma explícita (inicio UTC, última vela cerrada, número de velas, volumen base acumulado y estado de completitud). La ampliación debe ser aditiva, con migración nueva; el snapshot coordinado debe leer valor y metadatos en la misma transacción read-only. Un VWAP sin metadatos verificables no se presenta como válido.
+- Android debe mostrar el anclaje de sesión UTC y la hora de última vela; los estados INCOMPLETE/STALE/NO_VOLUME deben ser visibles y nunca sustituirse por cero.
+- Las pruebas deben cubrir límites de cambio de día UTC, una y varias páginas, 1000+440, vela ausente/duplicada/desordenada, segunda página fallida, vela abierta, volumen cero, volumen positivo, volumen base frente a quote volume, Decimal y snapshot/persistencia/migración.
+- El servicio backend aggTrades puede seguir sirviendo exclusivamente como referencia PERCENT_PRICE. No se comparte ni se reutiliza como indicador técnico hasta definir un contrato de dominio común explícito y demostrar que su semántica es idéntica, cosa que hoy no ocurre.
+
+Este apartado es una decisión de diseño/auditoría, no una implementación. No cambia código, migraciones, UI ni comportamiento. VWAP seguirá deshabilitado hasta que se implemente y valide la adquisición completa de sesión.
