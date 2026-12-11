@@ -1825,3 +1825,18 @@ No declarar el incremento validado hasta comprobar ambos workflows del commit ex
 - No instalar otra APK; no tocar `.test2` ni sus datos.
 - PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
 - Siguiente paso: verificar Python y Android CI del commit `2e407fac`; corregir solo fallos demostrados. Si ambos pasan, registrar el resultado definitivo y continuar con el siguiente indicador independiente, sin mezclar Bollinger, VWAP o estrategias.
+
+
+## 78. Bollinger Bands (20, 2) implementado y CI verificada — 2026-12-11
+
+- Rama: `feature/platform-neutral-domain-contracts`.
+- Commit de código validado: `fd82798fe64559d7757e074d19d1dd9f3de6d2bf`.
+- Se incorporaron Bandas de Bollinger (20, 2): media móvil simple de 20 cierres, desviación estándar poblacional y multiplicador 2, con aritmética Decimal y cálculo determinista.
+- El indicador se integra en el cálculo técnico, almacenamiento SQLite, snapshot coordinado y presentación Android. La migración local v11 es aditiva; no se reescribieron migraciones anteriores.
+- Las pruebas cubren calentamiento (19/20 velas), serie plana, desviación poblacional, precisión independiente del contexto Decimal global, persistencia/lectura y compatibilidad de datos existentes.
+- CI del commit exacto:
+  - Python checks [run 48830108806 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48830108806). Incluye migraciones, Docker runtime, pruebas PostgreSQL y validación del paquete completo de backup.
+  - Android prototype checks [run 48830108822 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48830108822). Compilación ARM64/ARMv7 superada.
+- La CI valida las pruebas automatizadas y la compilación; no sustituye una prueba física del APK. No se solicitó ni realizó otra instalación.
+- Límites conservados: PAPER informativo; no se generan recomendaciones/señales automáticas ni se autoriza ejecución. No se conectaron credenciales privadas ni órdenes reales. No se tocó `.test2` ni sus datos. PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
+- Siguiente paso: auditar la integración de Bollinger en el snapshot y la interpretación de sus valores en Android; después revisar VWAP como incremento separado. No crear un selector de estrategias ni señales hasta completar y validar el diseño de régimen, volumen y multitemporal.
