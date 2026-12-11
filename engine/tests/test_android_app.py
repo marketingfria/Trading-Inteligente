@@ -224,3 +224,20 @@ def test_android_facade_captures_public_market_rules_as_pending(tmp_path, monkey
     assert response["execution_authorized"] is False
     assert dashboard["market_rules"]["symbol"] == "BTCUSDT"
     assert dashboard["market_rules"]["approved_at"] is None
+
+
+def test_android_facade_creates_cost_policy_draft_without_approval(tmp_path):
+    import trading_engine.android_app as android_app
+
+    response = json.loads(android_app.create_paper_cost_policy_draft(
+        str(tmp_path), "BTCUSDT", "0.001", "0.0025"
+    ))
+    dashboard = json.loads(android_app.dashboard_snapshot(str(tmp_path)))
+
+    assert response["status"] == "DRAFT"
+    assert response["policy"]["fee_rate"] == "0.001"
+    assert response["policy"]["slippage_buffer_rate"] == "0.0025"
+    assert response["policy"]["approved_at"] is None
+    assert response["policy"]["approved_by"] is None
+    assert response["execution_authorized"] is False
+    assert dashboard["cost_policy"]["policy_id"] == response["policy"]["policy_id"]
