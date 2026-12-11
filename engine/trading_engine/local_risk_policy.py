@@ -287,7 +287,14 @@ class SQLiteRiskPolicyStore:
             ).fetchall()
             if len(rows) > 1:
                 raise LocalRiskPolicyError("Hay varias políticas de riesgo globales aprobadas.")
-            return dict(rows[0]) if rows else None
+            latest = connection.execute(
+                "SELECT policy_id,status FROM paper_local_risk_policies WHERE scope='GLOBAL_PAPER' ORDER BY version DESC LIMIT 1"
+            ).fetchone()
+            if latest is None or latest["status"] != "APPROVED":
+                return None
+            if not rows or rows[0]["policy_id"] != latest["policy_id"]:
+                raise LocalRiskPolicyError("La aprobación no corresponde a la versión más reciente.")
+            return dict(rows[0])
         finally:
             connection.close()
 
