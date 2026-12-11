@@ -1,0 +1,144 @@
+from decimal import Decimal
+import sqlite3
+
+import pytest
+
+from trading_engine.domain_contracts import CancelPaperOrder, CreatePaperOrder
+from trading_engine.local_order_store import (
+    LocalOrderConflictError,
+    LocalOrderInvariantError,
+    LocalOrderNotFoundError,
+    LocalOrderStateError,
+    SQLitePaperOrderStore,
+)
+from trading_engine.local_store import SQLitePaperStore
+
+
+def _setup(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    SQLitePaperStore(path).create_portfolio("1000")
+    return path, SQLitePaperOrderStore(path)
+
+
+def _request(key="paper-order-create-0001"):
+    return CreatePaperOrder(
+        symbol="BTCUSDT", side="LONG", trade_action="BUY", order_type="LIMIT",
+        quantity=Decimal("0.001"), stop_price=Decimal("60000"),
+        limit_price=Decimal("65000"), idempotency_key=key,
+    )
+
+
+def test_create_paper_order_persists_intent_without_execution_or_reservation(tmp_path):
+    path, store = _setup(tmp_path)
+    order = store.create(_request())
+
+    assert order.status == "AWAITING_PRICE"
+    assert order.version == 1
+    assert order.decision == "CREATED"
+    assert store.list_orders() == (order,)
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM paper_local_order_events").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='paper_fills'").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='paper_cash_reservations'").fetchone()[0] == 0
+
+
+def test_order_and_lifecycle_survive_store_reopen(tmp_path):
+    path, store = _setup(tmp_path)
+    created = store.create(_request())
+    reopened = SQLitePaperOrderStore(path)
+
+    recovered = reopened.list_orders()[0]
+    assert recovered.order_id == created.order_id
+    assert recovered.quantity == Decimal("0.001")
+    assert recovered.status == "AWAITING_PRICE"
+    assert recovered.version == 1
+
+
+def test_create_is_idempotent_and_rejects_different_payload(tmp_path):
+    _path, store = _setup(tmp_path)
+    first = store.create(_request())
+    replay = store.create(_request())
+    assert replay.order_id == first.order_id
+    assert replay.decision == "ALREADY_CREATED"
+
+    changed = CreatePaperOrder(
+        symbol="BTCUSDT", side="LONG", trade_action="BUY", order_type="LIMIT",
+        quantity=Decimal("0.002"), stop_price=Decimal("60000"),
+        limit_price=Decimal("65000"), idempotency_key="paper-order-create-0001",
+    )
+    with pytest.raises(LocalOrderConflictError):
+        store.create(changed)
+
+
+def test_create_requires_initialized_local_paper_portfolio(tmp_path):
+    store = SQLitePaperOrderStore(tmp_path / "empty.sqlite3")
+    with pytest.raises(LocalOrderInvariantError):
+        store.create(_request())
+
+
+def test_sell_and_short_orders_remain_blocked(tmp_path):
+    _path, store = _setup(tmp_path)
+    invalid = CreatePaperOrder(
+        symbol="BTCUSDT", side="SHORT", trade_action="SELL", order_type="MARKET",
+        quantity=Decimal("0.001"), stop_price=Decimal("70000"),
+        idempotency_key="paper-order-short-0001",
+    )
+    with pytest.raises(ValueError, match="BUY"):
+        store.create(invalid)
+
+
+def test_cancel_is_atomic_and_advances_lifecycle_once(tmp_path):
+    _path, store = _setup(tmp_path)
+    created = store.create(_request())
+    cancelled = store.cancel(
+        created.order_id, CancelPaperOrder(idempotency_key="paper-order-cancel-0001")
+    )
+    assert cancelled.status == "CANCELLED"
+    assert cancelled.version == 2
+
+    replay = store.cancel(
+        created.order_id, CancelPaperOrder(idempotency_key="paper-order-cancel-0001")
+    )
+    assert replay.status == "CANCELLED"
+    assert replay.version == 2
+    assert replay.decision == "ALREADY_CANCELLED"
+
+
+def test_cancel_rejects_reuse_of_key_for_another_order(tmp_path):
+    _path, store = _setup(tmp_path)
+    first = store.create(_request("paper-order-create-0001"))
+    second = store.create(_request("paper-order-create-0002"))
+    store.cancel(first.order_id, CancelPaperOrder(idempotency_key="paper-order-cancel-0001"))
+    with pytest.raises(LocalOrderConflictError):
+        store.cancel(second.order_id, CancelPaperOrder(idempotency_key="paper-order-cancel-0001"))
+
+
+def test_cancel_rejects_unknown_order_and_terminal_order(tmp_path):
+    _path, store = _setup(tmp_path)
+    with pytest.raises(LocalOrderNotFoundError):
+        store.cancel("00000000-0000-0000-0000-000000000000",
+                     CancelPaperOrder(idempotency_key="paper-order-cancel-0001"))
+    created = store.create(_request())
+    store.cancel(created.order_id, CancelPaperOrder(idempotency_key="paper-order-cancel-0002"))
+    with pytest.raises(LocalOrderStateError):
+        store.cancel(created.order_id, CancelPaperOrder(idempotency_key="paper-order-cancel-0003"))
+
+
+def test_order_events_are_append_only(tmp_path):
+    path, store = _setup(tmp_path)
+    created = store.create(_request())
+    with sqlite3.connect(path) as connection:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("UPDATE paper_local_order_events SET action='CANCELLED'")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("DELETE FROM paper_local_order_events")
+    assert store.list_orders()[0].order_id == created.order_id
+
+
+def test_schema_v5_is_recorded_in_shared_migration_history(tmp_path):
+    path, _store = _setup(tmp_path)
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute(
+            "SELECT version, name FROM paper_schema_migrations ORDER BY version"
+        ).fetchall()[-1] == (5, "persist_local_paper_order_intents_and_lifecycle")
