@@ -32,6 +32,9 @@ class MainActivity : Activity() {
     private lateinit var walletButton: Button
     private lateinit var marketButton: Button
     private lateinit var marketRulesButton: Button
+    private lateinit var marketRulesValidationButton: Button
+    private lateinit var marketRulesApprovalButton: Button
+    private var latestMarketRuleId: String? = null
     private lateinit var costPolicyButton: Button
     private lateinit var costPolicyApprovalButton: Button
     private var latestCostPolicyId: String? = null
@@ -84,6 +87,20 @@ class MainActivity : Activity() {
             setOnClickListener { fetchMarketRules() }
         }
         content.addView(marketRulesButton)
+
+        marketRulesValidationButton = Button(this).apply {
+            text = "Validar reglas públicas de mercado"
+            visibility = View.GONE
+            setOnClickListener { validateMarketRules() }
+        }
+        content.addView(marketRulesValidationButton)
+
+        marketRulesApprovalButton = Button(this).apply {
+            text = "Revisar y aprobar reglas de mercado"
+            visibility = View.GONE
+            setOnClickListener { showMarketRulesApprovalDialog() }
+        }
+        content.addView(marketRulesApprovalButton)
 
         costPolicyButton = Button(this).apply {
             text = "Configurar borrador de comisiones y deslizamiento"
@@ -281,9 +298,19 @@ class MainActivity : Activity() {
 
     private fun renderMarketRules(rule: JSONObject?) {
         if (rule == null) {
+            latestMarketRuleId = null
+            marketRulesValidationButton.visibility = View.GONE
+            marketRulesApprovalButton.visibility = View.GONE
             marketRulesValue.text = "Sin reglas guardadas. Pulsa Actualizar reglas públicas Spot."
             return
         }
+        latestMarketRuleId = rule.optString("rule_id").takeIf { it.isNotBlank() }
+        val ruleStatus = rule.optString("status")
+        val validationStatus = rule.optString("validation_status")
+        marketRulesValidationButton.visibility =
+            if (ruleStatus == "DRAFT" && validationStatus == "PENDING" && latestMarketRuleId != null) View.VISIBLE else View.GONE
+        marketRulesApprovalButton.visibility =
+            if (ruleStatus == "DRAFT" && validationStatus == "VALIDATED" && latestMarketRuleId != null) View.VISIBLE else View.GONE
         marketRulesValue.text = buildString {
             append(rule.optString("symbol")).append(" · versión ").append(rule.optInt("version"))
             append("\nEstado: ").append(rule.optString("status"))
@@ -297,7 +324,126 @@ class MainActivity : Activity() {
             append(" / ").append(rule.optString("max_price"))
             append("\nFuente: ").append(rule.optString("provider"))
             append("\nCapturadas: ").append(rule.optString("captured_at"))
-            append("\nNo aprobadas: no autorizan reservas ni ejecución.")
+            if (ruleStatus == "APPROVED") {
+                append("\nAprobada por: ").append(rule.optString("approved_by"))
+                append("\nMotivo: ").append(rule.optString("approval_reason"))
+                append("\nAprobación solo para PAPER; no autoriza reservas ni ejecución.")
+            } else {
+                append("\nPendiente de revisión humana; no autoriza reservas ni ejecución.")
+            }
+        }
+    }
+
+    private fun validateMarketRules() {
+        val ruleId = latestMarketRuleId
+        if (ruleId == null) {
+            Toast.makeText(this, "No hay una versión de reglas para validar", Toast.LENGTH_SHORT).show()
+            return
+        }
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr("validate_paper_market_rules", filesDir.absolutePath, ruleId).toString()
+                )
+                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "VALIDATED") {
+                        Toast.makeText(this, "Las reglas no superaron la validación", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { error ->
+                    messageValue.text = error.message ?: "No se pudieron validar las reglas."
+                    Toast.makeText(this, "Validación no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun showMarketRulesApprovalDialog() {
+        val ruleId = latestMarketRuleId
+        if (ruleId == null) {
+            Toast.makeText(this, "No hay reglas validadas para aprobar", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val actor = EditText(this).apply {
+            hint = "Responsable de la aprobación"
+            setSingleLine(true)
+        }
+        val reason = EditText(this).apply {
+            hint = "Motivo: qué filtros revisaste"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "La aprobación queda registrada localmente y no se puede editar. Comprueba símbolo, tick size, step size, cantidades y notional. Solo prepara reglas para PAPER; no activa reservas ni operaciones."
+                textSize = 14f
+            })
+            addView(actor)
+            addView(reason)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Confirmar aprobación de reglas")
+            .setView(container)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Aprobar reglas", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val approvedBy = actor.text.toString().trim()
+                val approvalReason = reason.text.toString().trim()
+                if (approvedBy.isBlank() || approvalReason.isBlank()) {
+                    Toast.makeText(this, "Responsable y motivo son obligatorios", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                approveMarketRules(ruleId, approvedBy, approvalReason)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun approveMarketRules(ruleId: String, approvedBy: String, reason: String) {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "approve_paper_market_rules",
+                        filesDir.absolutePath,
+                        ruleId,
+                        approvedBy,
+                        reason
+                    ).toString()
+                )
+                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "APPROVED") {
+                        Toast.makeText(this, "No se aprobaron las reglas", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { error ->
+                    messageValue.text = error.message ?: "No se pudieron aprobar las reglas."
+                    Toast.makeText(this, "Aprobación no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
         }
     }
 
@@ -769,6 +915,8 @@ class MainActivity : Activity() {
         walletButton.isEnabled = !busy
         marketButton.isEnabled = !busy
         marketRulesButton.isEnabled = !busy
+        marketRulesValidationButton.isEnabled = !busy
+        marketRulesApprovalButton.isEnabled = !busy
         costPolicyButton.isEnabled = !busy
         technicalButton.isEnabled = !busy
         orderButton.isEnabled = !busy
