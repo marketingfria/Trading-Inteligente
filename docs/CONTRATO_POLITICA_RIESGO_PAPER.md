@@ -209,7 +209,7 @@ El modelo `MarketQuoteModel` conserva bid, ask, last, proveedor, timestamp de or
 
 En `backend/app/db/models.py` no existe actualmente `RiskPolicyModel`, tabla `risk_policies` ni campo `risk_policy_version`. `RiskAssessmentModel` guarda request/result/decision, pero no vincula una política aprobada versionada ni contiene por sí mismo el snapshot económico completo definido en este contrato.
 
-Tampoco existe vínculo fill→posición ni libro `paper_asset_movements`. Esto confirma que el esquema actual no permite probar patrimonio e inventario a partir de liquidaciones conciliadas.
+No existe vínculo directo fill→`PaperPositionModel`; esa tabla sigue siendo una proyección independiente y no evidencia de inventario. Sin embargo, el libro append-only `paper_asset_movements` sí fue incorporado por la migración `0028_paper_asset_ledger_foundation`, con identidad congelada en fill y restricciones de integridad. Su existencia estructural no significa que haya un writer de fills ni inventario contabilizado: no hay fill applier y el conciliador read-only es quien verifica la correspondencia cuando existan datos. Por tanto, el esquema ya contiene la base pasiva para inventario derivado de fills, pero todavía no permite autorizar riesgo ni calcular equity operativo completo.
 
 ### 10.6 Orden de trabajo corregido
 
@@ -227,3 +227,16 @@ El contrato de riesgo y el libro de activos dependen uno del otro a nivel de dat
 La preparación del esquema y las pruebas contables no autorizan fills. A la inversa, aprobar parámetros tampoco autoriza ejecución si faltan libros conciliados o evidencia vigente.
 
 No usar el 1 % ni el 10 % como defaults aprobados, ni inferir límites por defecto. Hasta completar y aprobar la cadena, `risk_policy=NOT_APPROVED` y `execution_authorized=false` siguen siendo invariantes.
+
+
+## 11. Actualización tras la fundación del libro y el conciliador read-only — 2026-12-11
+
+La auditoría inicial de la sección 10 precede a la migración 0028 y a la implementación del conciliador. Para evitar usar conclusiones históricas como estado actual:
+
+- **Ya implementado:** `paper_asset_movements` append-only, identidad congelada en `PaperFillModel`, referencias de liquidación quote y movimiento base, y guards de integridad SQLite/PostgreSQL.
+- **Ya implementado:** `PaperReconciliationService` read-only con snapshot consistente y controles de ledger, fill/evento, settlement, movimiento base y reservas. Se reforzaron las invariantes de consumo y liberación de reserva; la CI del commit `d6b01727a9fe6a41216ca3c35687c599047d7b67` terminó SUCCESS en la ejecución `48684701316`.
+- **Todavía ausente:** `RiskPolicyModel`, almacenamiento versionado y flujo autenticado de aprobación; snapshots de riesgo completos vinculados a las tres versiones de política; fórmula operativa de equity basada en libros conciliados; consumo parcial de reservas; matching/fill applier; writer que actualice en una única transacción fill, reserva, ledger, inventario y proyecciones.
+- **Todavía no debe utilizarse:** `PaperPositionModel` como inventario o fuente de equity. No tiene vínculo económico a fill y sus registros no son evidencia de activos liquidables.
+- **Orden de trabajo vigente:** cerrar contrato de reserva parcial y sus transiciones; completar pruebas del conciliador ante discrepancias/rollback del futuro writer; definir valoración conservadora y fees sin doble contabilización; después implementar política de riesgo versionada y aprobación humana. La preparación contable no autoriza fills y la política aprobada no basta sin conciliación y evidencia vigente.
+- Las decisiones cuantitativas siguen pendientes. No aprobar por defecto 1 %, 10 % ni otros límites. Mantener `NOT_APPROVED` y `execution_authorized=false`.
+
