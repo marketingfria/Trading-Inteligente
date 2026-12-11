@@ -1145,3 +1145,47 @@ def test_reservation_rolls_back_if_failure_occurs_after_reservation_insert(reser
         )
         assert lifecycle.status == "AWAITING_PRICE"
         assert lifecycle.version == 1
+
+
+def test_reservation_uses_lifecycle_not_legacy_order_status(reservation_context):
+    _, order_id, _, _, _ = reservation_context
+    with reservation_context.session_factory.begin() as session:
+        order = session.get(PaperOrderModel, str(order_id))
+        order.status = "CANCELLED"
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == str(order_id)
+            )
+        )
+        lifecycle.status = "AWAITING_PRICE"
+
+    reservation = PaperCashReservationService(
+        reservation_context.session_factory
+    ).reserve(order_id, idempotency_key="reserve-lifecycle-authority-01")
+    assert reservation.status == "ACTIVE"
+    assert PortfolioService(reservation_context.session_factory).get().reserved_cash == reservation.amount
+
+
+def test_reservation_rejects_cancelled_lifecycle_even_if_legacy_status_is_active(reservation_context):
+    _, order_id, _, _, _ = reservation_context
+    with reservation_context.session_factory.begin() as session:
+        order = session.get(PaperOrderModel, str(order_id))
+        order.status = "AWAITING_PRICE"
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == str(order_id)
+            )
+        )
+        lifecycle.status = "CANCELLED"
+
+    with pytest.raises(CashReservationOrderStateError):
+        PaperCashReservationService(
+            reservation_context.session_factory
+        ).reserve(order_id, idempotency_key="reserve-cancelled-lifecycle-01")
+
+    with reservation_context.session_factory() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationModel).where(
+                PaperCashReservationModel.order_id == str(order_id)
+            )
+        ) == 0
