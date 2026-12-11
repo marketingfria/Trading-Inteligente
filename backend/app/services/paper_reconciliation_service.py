@@ -20,6 +20,8 @@ from app.db.models import (
     PaperOrderModel,
     PortfolioModel,
 )
+from trading_engine.paper_lifecycle import validate_paper_fill_progress
+
 from app.schemas.paper_reconciliation import (
     PaperReconciliationIssue,
     PaperReconciliationReport,
@@ -71,6 +73,16 @@ class PaperReconciliationService:
                     .join(PaperOrderModel, PaperOrderModel.id == PaperFillModel.order_id)
                     .where(PaperOrderModel.portfolio_id == portfolio.id)
                     .order_by(PaperFillModel.order_id, PaperFillModel.fill_sequence)
+                ).all()
+                orders = session.scalars(
+                    select(PaperOrderModel)
+                    .where(PaperOrderModel.portfolio_id == portfolio.id)
+                    .order_by(PaperOrderModel.created_at, PaperOrderModel.id)
+                ).all()
+                lifecycles = session.scalars(
+                    select(PaperOrderLifecycleModel)
+                    .join(PaperOrderModel, PaperOrderModel.id == PaperOrderLifecycleModel.order_id)
+                    .where(PaperOrderModel.portfolio_id == portfolio.id)
                 ).all()
                 movements = session.scalars(
                     select(PaperAssetMovementModel)
@@ -124,6 +136,43 @@ class PaperReconciliationService:
                                     "El signo del asiento tradicional no corresponde a su tipo.")
 
                 fills_by_id = {fill.id: fill for fill in fills}
+                fills_by_order: dict[str, list[PaperFillModel]] = {}
+                for fill in fills:
+                    fills_by_order.setdefault(fill.order_id, []).append(fill)
+                lifecycle_by_order = {
+                    lifecycle.order_id: lifecycle for lifecycle in lifecycles
+                }
+
+                # Reconcile the complete order projection against immutable fills.
+                # The portable helper is shared with the Android/domain package;
+                # this call makes its arithmetic an enforced backend invariant.
+                for order in orders:
+                    lifecycle = lifecycle_by_order.get(order.id)
+                    if lifecycle is None:
+                        self._issue(
+                            issues, "ORDER_LIFECYCLE_MISSING", order.id,
+                            "La orden no tiene una proyección lifecycle verificable.",
+                        )
+                        continue
+
+                    order_fills = fills_by_order.get(order.id, [])
+                    sequences = [fill.fill_sequence for fill in order_fills]
+                    if sequences != list(range(1, len(sequences) + 1)):
+                        self._issue(
+                            issues, "FILL_SEQUENCE_GAP", order.id,
+                            "La secuencia de fills debe ser continua y comenzar en 1.",
+                        )
+                    try:
+                        validate_paper_fill_progress(
+                            order.quantity,
+                            (fill.quantity for fill in order_fills),
+                            lifecycle.status,
+                        )
+                    except ValueError as exc:
+                        self._issue(
+                            issues, "ORDER_FILL_PROGRESS_MISMATCH", order.id,
+                            f"El lifecycle no concuerda con la cantidad acumulada de fills: {exc}",
+                        )
                 asset_by_fill: dict[str, list[PaperAssetMovementModel]] = {}
                 for movement in movements:
                     asset_by_fill.setdefault(movement.fill_id, []).append(movement)
