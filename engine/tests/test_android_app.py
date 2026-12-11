@@ -94,3 +94,65 @@ def test_android_market_fetch_persists_quote_and_records_failure(tmp_path, monke
     assert failed["latest_quote"]["last"] == "10.15"
     assert failed["feed_health"]["status"] == "ERROR"
     assert "network detail" not in json.dumps(failed)
+
+
+def test_android_facade_fetches_calculates_and_persists_technical_analysis(tmp_path, monkeypatch):
+    import trading_engine.android_app as android_app
+
+    calculated = {
+        "status": "READY",
+        "symbol": "BTCUSDT",
+        "interval": "1m",
+        "bar_count": 100,
+        "last_closed_at": "2026-01-01T00:01:00+00:00",
+        "last_close": "65000.125",
+        "indicators": {
+            "rsi_14": "55.25",
+            "ema_12": "64990.1",
+            "ema_26": "64980.2",
+            "macd_12_26": "9.9",
+            "macd_signal_9": "8.8",
+            "macd_histogram": "1.1",
+        },
+        "recommendation": None,
+        "strategy_evaluation_enabled": False,
+        "execution_authorized": False,
+    }
+    monkeypatch.setattr(android_app, "fetch_public_ohlcv", lambda **kwargs: object())
+    monkeypatch.setattr(android_app, "calculate_technical_indicators", lambda dataset: calculated)
+
+    response = json.loads(android_app.fetch_and_analyze_market_history(str(tmp_path)))
+    dashboard = json.loads(android_app.dashboard_snapshot(str(tmp_path)))
+
+    assert response["status"] == "READY"
+    assert response["analysis"]["indicators"]["rsi_14"] == "55.25"
+    assert dashboard["technical_analysis"]["last_close"] == "65000.125"
+    assert dashboard["technical_analysis"]["execution_authorized"] is False
+    assert dashboard["technical_analysis"]["recommendation"] is None
+
+
+def test_failed_market_history_refresh_preserves_last_valid_analysis(tmp_path, monkeypatch):
+    import trading_engine.android_app as android_app
+
+    calculated = {
+        "status": "READY", "symbol": "BTCUSDT", "interval": "1m", "bar_count": 100,
+        "last_closed_at": "2026-01-01T00:01:00+00:00", "last_close": "65000",
+        "indicators": {
+            "rsi_14": "50", "ema_12": "64990", "ema_26": "64980",
+            "macd_12_26": "10", "macd_signal_9": "9", "macd_histogram": "1",
+        },
+        "recommendation": None, "strategy_evaluation_enabled": False,
+        "execution_authorized": False,
+    }
+    monkeypatch.setattr(android_app, "fetch_public_ohlcv", lambda **kwargs: object())
+    monkeypatch.setattr(android_app, "calculate_technical_indicators", lambda dataset: calculated)
+    android_app.fetch_and_analyze_market_history(str(tmp_path))
+
+    monkeypatch.setattr(
+        android_app, "fetch_public_ohlcv",
+        lambda **kwargs: (_ for _ in ()).throw(TimeoutError("private network detail")),
+    )
+    failed = json.loads(android_app.fetch_and_analyze_market_history(str(tmp_path)))
+    assert failed["status"] == "ERROR"
+    assert failed["analysis"]["last_close"] == "65000"
+    assert "private network detail" not in json.dumps(failed)
