@@ -98,3 +98,106 @@ def test_rejects_wrong_symbol_or_interval():
             requested_end=START + timedelta(minutes=34),
             captured_at=START + timedelta(minutes=40),
         )
+
+
+def _session_row(opened):
+    price = "100"
+    return [
+        int(opened.timestamp() * 1000),
+        price,
+        "102",
+        "98",
+        price,
+        "3.25",
+        int((opened + timedelta(minutes=1) - timedelta(milliseconds=1)).timestamp() * 1000),
+        "325.0",
+        12,
+        "1.5",
+        "150.0",
+        "0",
+    ]
+
+
+def test_fetches_one_closed_candle_for_current_utc_session(monkeypatch):
+    from trading_engine import market_history
+
+    server_time = START + timedelta(minutes=1, milliseconds=500)
+    calls = []
+
+    def fake_get_json(path, params=None):
+        calls.append((path, params))
+        if path.endswith("/time"):
+            return json.dumps({"serverTime": int(server_time.timestamp() * 1000)}).encode()
+        return json.dumps([_session_row(START)]).encode()
+
+    monkeypatch.setattr(market_history, "_get_json", fake_get_json)
+    dataset = market_history.fetch_public_ohlcv_session("BTCUSDT")
+
+    assert len(dataset.bars) == 1
+    assert dataset.manifest.requested_start == START
+    assert dataset.manifest.requested_end == START + timedelta(minutes=1)
+    assert [call[0] for call in calls] == ["/api/v3/time", "/api/v3/klines"]
+    assert calls[1][1]["limit"] == 1
+
+
+def test_fetches_full_utc_day_in_two_non_overlapping_pages(monkeypatch):
+    from trading_engine import market_history
+
+    server_time = START + timedelta(days=1, seconds=2)
+    calls = []
+
+    def fake_get_json(path, params=None):
+        calls.append((path, params))
+        if path.endswith("/time"):
+            return json.dumps({"serverTime": int(server_time.timestamp() * 1000)}).encode()
+        first = datetime.fromtimestamp(params["startTime"] / 1000, tz=UTC)
+        return json.dumps([
+            _session_row(first + timedelta(minutes=index))
+            for index in range(params["limit"])
+        ]).encode()
+
+    monkeypatch.setattr(market_history, "_get_json", fake_get_json)
+    dataset = market_history.fetch_public_ohlcv_session("BTCUSDT")
+
+    assert len(dataset.bars) == 1440
+    assert dataset.bars[0].open_time == START
+    assert dataset.bars[-1].open_time == START + timedelta(minutes=1439)
+    assert [call[1]["limit"] for call in calls[1:]] == [1000, 440]
+    assert calls[2][1]["startTime"] == calls[1][1]["startTime"] + 1000 * 60_000
+    assert calls[1][1]["endTime"] + 1 == calls[2][1]["startTime"]
+
+
+def test_rejects_incomplete_first_session_page(monkeypatch):
+    from trading_engine import market_history
+
+    server_time = START + timedelta(minutes=3, milliseconds=500)
+
+    def fake_get_json(path, params=None):
+        if path.endswith("/time"):
+            return json.dumps({"serverTime": int(server_time.timestamp() * 1000)}).encode()
+        return json.dumps([_session_row(START), _session_row(START + timedelta(minutes=2))]).encode()
+
+    monkeypatch.setattr(market_history, "_get_json", fake_get_json)
+    with pytest.raises(PublicOHLCVError, match="todas las velas esperadas"):
+        market_history.fetch_public_ohlcv_session("BTCUSDT")
+
+
+def test_rejects_second_page_failure_without_returning_partial_session(monkeypatch):
+    from trading_engine import market_history
+
+    server_time = START + timedelta(days=1, seconds=2)
+
+    def fake_get_json(path, params=None):
+        if path.endswith("/time"):
+            return json.dumps({"serverTime": int(server_time.timestamp() * 1000)}).encode()
+        if params["startTime"] > int(START.timestamp() * 1000):
+            raise OSError("simulated network failure")
+        first = datetime.fromtimestamp(params["startTime"] / 1000, tz=UTC)
+        return json.dumps([
+            _session_row(first + timedelta(minutes=index))
+            for index in range(params["limit"])
+        ]).encode()
+
+    monkeypatch.setattr(market_history, "_get_json", fake_get_json)
+    with pytest.raises(PublicOHLCVError, match="adquirir y validar"):
+        market_history.fetch_public_ohlcv_session("BTCUSDT")
