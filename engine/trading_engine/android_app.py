@@ -270,6 +270,43 @@ def fetch_and_store_public_market_rules(private_data_dir: str, symbol: str = "BT
 
 
 
+
+def approve_paper_cost_policy(
+    private_data_dir: str,
+    policy_id: str,
+    approved_by: str,
+    approval_reason: str,
+) -> str:
+    """Approve one local cost-policy draft only after an explicit user confirmation."""
+    store = SQLiteCostPolicyStore(_store_path(private_data_dir))
+    try:
+        policy = store.approve(
+            policy_id, approved_by=approved_by, approval_reason=approval_reason
+        )
+        return json.dumps(
+            {
+                "status": policy["status"],
+                "policy": policy,
+                "execution_authorized": False,
+                "message": "Política aprobada y versionada para PAPER; esto todavía no autoriza reservas ni ejecución.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    except Exception as exc:
+        return json.dumps(
+            {
+                "status": "ERROR",
+                "policy": store.latest("BTCUSDT"),
+                "error_code": type(exc).__name__,
+                "execution_authorized": False,
+                "message": "No se pudo aprobar la política de costes.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+
+
 def create_paper_cost_policy_draft(
     private_data_dir: str,
     symbol: str,
