@@ -628,7 +628,7 @@ Antes de implementar el ciclo parcial, cerrar un contrato único que defina:
 
 - `paper_cash_reservation_movements` es el libro append-only de reservas. La proyección `paper_cash_reservation_state` se reconstruye desde esos movimientos y nunca es la fuente económica primaria.
 - `paper_execution_events` conserva el historial append-only de transiciones. `paper_order_lifecycle` es su proyección mutable con versión monotónica.
-- `paper_orders.status` debe permanecer sincronizado con `paper_order_lifecycle.status`. La migración actual restringe `paper_orders.status` a `AWAITING_PRICE/CANCELLED`; antes de admitir estados no terminales adicionales se requiere una migración explícita de su CHECK para admitir los estados definidos abajo. No actualizar solo una de las dos proyecciones.
+- `paper_order_lifecycle.status` es la única fuente de verdad del estado de negocio. `paper_orders.status` es un campo legacy con CHECK limitado a `AWAITING_PRICE/CANCELLED`; no es espejo obligatorio para los siete estados y no debe ampliarse ni recibir estados no admitidos. Los lectores de negocio consultan lifecycle. Los flujos actuales pueden conservar escrituras legacy compatibles (por ejemplo, `CANCELLED`), sin exigir igualdad global entre ambas columnas.
 - La reserva inicial es inmutable: `RESERVED` exactamente una vez, secuencia 1, por el total reservado y en la moneda quote USDT. No crear una segunda reserva para la misma orden.
 - **Alcance de fills actual:** la migración 0028 y sus triggers solo admiten fills de órdenes `LIMIT`, BUY + LONG Spot, quote USDT y fee USDT. MARKET no puede generar fills en esta primera fase; ampliar ese alcance exigiría una revisión independiente de reglas, evidencia de precio y pruebas.
 - Toda cantidad monetaria se maneja como Decimal canónico con escala máxima 8; nunca float ni redondeo silencioso. Importes de movimiento estrictamente positivos.
@@ -756,19 +756,19 @@ Antes de escribir servicios parciales:
 
 - paper_order_lifecycle será la **fuente de verdad del estado de negocio** porque contiene la máquina de estados completa y la versión monotónica.
 - paper_orders.status se conservará como **proyección de compatibilidad** para modelos y respuestas legacy durante esta transición. No será una segunda autoridad.
-- Todo futuro writer deberá bloquear y leer lifecycle, validar estado + versión esperados y actualizar lifecycle y el campo legacy al mismo estado dentro de la misma transacción. Si al comenzar la operación ambas proyecciones no coinciden, se aborta fail-closed; nunca se autocorrige una divergencia durante una operación económica.
-- Los lectores que decidan si una orden está activa/terminal deberán migrar progresivamente a lifecycle. La respuesta legacy podrá seguir exponiendo el estado espejo mientras se mantenga la invariante.
-- No se añadirá un trigger cross-table en esta migración pasiva. La igualdad entre tablas no se puede expresar con un CHECK ordinario; se impondrá en el writer único y se verificará con conciliación/lectores estrictos. Si posteriormente se demuestra necesario un guard de base de datos, deberá diseñarse y probarse por separado para SQLite y PostgreSQL.
+- Todo writer debe bloquear y leer lifecycle, validar estado + versión esperados y actualizar lifecycle en la misma transacción que el resto de efectos de negocio.
+- paper_orders.status solo puede recibir valores admitidos por su CHECK legacy (AWAITING_PRICE o CANCELLED) cuando el flujo actual necesite mantener compatibilidad. No se asignarán estados ficticios ni se mapearán OPEN, PARTIALLY_FILLED, FILLED, EXPIRED o REJECTED a otro valor legacy.
+- Una divergencia entre lifecycle y el campo legacy no invalida por sí sola el estado de negocio; las decisiones de actividad, terminalidad, reserva y cancelación se basan exclusivamente en lifecycle. Nunca se autocorrige una divergencia durante una operación económica.
+- No se añadirá trigger cross-table ni migración para ampliar el CHECK legacy. El campo antiguo se conserva como compatibilidad, no como segunda autoridad.
 
-### 22.3 Contrato de la futura migración pasiva
+### 22.3 Decisión sobre el CHECK legacy
 
-1. Ampliar el CHECK de paper_orders.status para admitir exactamente los siete estados ya permitidos por lifecycle. No cambiar estados existentes ni inferir transiciones históricas.
-2. Actualizar el CHECK correspondiente en PaperOrderModel para que metadata ORM y esquema migrado no diverjan.
-3. Mantener el backfill histórico de 0023: órdenes antiguas continúan con estado idéntico en ambas tablas.
-4. Preservar todas las claves, índices, FKs, triggers de trade_action, referencias compuestas usadas por fills y restricciones append-only de eventos/movimientos.
-5. Downgrade: comprobar antes de cualquier DDL si existe una orden con estado distinto de AWAITING_PRICE/CANCELLED. Si existe, abortar sin destruir ni traducir silenciosamente el estado. Solo entonces restaurar el CHECK antiguo.
-6. SQLite requiere una estrategia de reconstrucción de tabla compatible con las FKs y triggers existentes; PostgreSQL puede reemplazar el CHECK directamente. No se debe asumir que la operación Alembic es equivalente en ambos motores: validar upgrade/downgrade en bases reales de prueba, con foreign_keys habilitado y los triggers recreados/verificados.
-7. La migración será estrictamente pasiva: no insertará fills, eventos, movimientos de reserva, ledger ni inventario; no habilitará writers ni ejecución.
+- No se ampliará el CHECK de paper_orders.status para admitir los siete estados de negocio.
+- No se creará una migración 0029 para reconstruir esa tabla ni un trigger cross-table de sincronización.
+- Se conserva el CHECK AWAITING_PRICE/CANCELLED y se mantiene el modelo ORM alineado con el esquema existente.
+- Los estados OPEN, PARTIALLY_FILLED, FILLED, EXPIRED y REJECTED viven exclusivamente en paper_order_lifecycle; los lectores deben usar esa proyección.
+- No se traduce un estado lifecycle a un estado legacy artificial. La cancelación actual puede seguir escribiendo CANCELLED por compatibilidad, pero esa escritura no convierte el campo legacy en autoridad.
+- Cualquier cambio futuro de esta decisión requiere auditoría separada de compatibilidad y datos; no forma parte del contrato de reservas parciales.
 
 ### 22.4 Secuencia y barreras
 
@@ -1009,3 +1009,39 @@ Invariantes del marcador:
 Se corrigió `PaperReconciliationService` para aplicar esta semántica especial y se añadieron pruebas parametrizadas para preservar ambos estados históricos (`RELEASED` y `CONSUMED`) sin crear fills ni movimientos económicos. La conciliación sigue siendo read-only. La CI del SHA exacto de código/pruebas debe confirmarse antes de dar esta corrección por cerrada.
 
 No se debilitan constraints append-only ni se modifican datos históricos. No se habilitan consumo parcial, cancelación parcial, expiración ni fill applier.
+
+
+## 26. Auditoría adicional del contrato de fills parciales y estados legacy — 2026-12-11
+
+**Alcance:** comparación del contrato 21 con los modelos y el conciliador read-only actuales. No se modificó código, esquema ni comportamiento económico.
+
+### 26.1 Cantidad acumulada frente a cantidad solicitada
+
+- El conciliador valida identidad del fill, evento de ejecución (PARTIALLY_FILLED o FILLED), posting de ledger, movimiento de activo y consumo de reserva.
+- La revisión del código no encontró una comprobación agregada que sume PaperFillModel.quantity por orden y la contraste con PaperOrderModel.quantity.
+- Tampoco se encontró una validación global que obligue a que el lifecycle terminal FILLED tenga cantidad acumulada exactamente igual a la cantidad solicitada, o que PARTIALLY_FILLED tenga cantidad acumulada estrictamente menor.
+- La unicidad de (order_id, fill_sequence) impide repetir el mismo número, pero no garantiza por sí sola secuencia contigua, orden causal de eventos ni ausencia de fills después de una transición terminal.
+
+### 26.2 Invariantes que deben cerrarse antes del writer parcial
+
+1. Sumar cantidades de fills por orden con Decimal y exigir 0 < cumulative_quantity <= order.quantity; cualquier exceso es inconsistencia y debe bloquear.
+2. Para cada fill, el evento referenciado debe pertenecer a la misma orden, tener el tipo esperado y llevar to_status coherente con la acumulación resultante: PARTIALLY_FILLED si queda cantidad pendiente y FILLED solo cuando se alcanza exactamente la cantidad solicitada.
+3. El estado actual paper_order_lifecycle.status debe concordar con la suma reconstruida: OPEN sin fills; PARTIALLY_FILLED con cantidad positiva inferior a la solicitada; FILLED con igualdad exacta. Los estados CANCELLED/EXPIRED pueden conservar fills previos, pero no admitir nuevos fills posteriores al evento terminal.
+4. La secuencia de fills debe ser contigua desde 1 y su orden debe concordar con los eventos enlazados. No inferir causalidad solo por timestamps que puedan empatar.
+5. Los eventos deben formar una cadena válida de transiciones from_status → to_status, sin saltos ni transiciones desde estados terminales. La versión lifecycle debe reflejar las transiciones confirmadas.
+6. Cada fill debe corresponder a exactamente un CONSUMED, un posting de ledger y un movimiento de activo base, todos con referencias exactas al mismo fill/orden y confirmados en una única transacción.
+
+### 26.3 Pruebas read-only necesarias
+
+- Fill parcial seguido de otro parcial y finalmente fill completo; validar suma, secuencia y cadena de eventos.
+- Suma superior a cantidad de orden, cantidad cero/negativa, secuencia con huecos y secuencia duplicada.
+- Evento correcto por orden pero tipo, from_status o to_status incoherente.
+- Lifecycle OPEN/PARTIALLY_FILLED/FILLED divergente de la cantidad acumulada.
+- Fill posterior a CANCELLED/EXPIRED y evento terminal con fill adicional.
+- Orden cancelada/expirada tras uno o varios fills: preservar cantidades y libros anteriores, sin admitir nuevos fills.
+- Ejecutar escenarios equivalentes en SQLite y PostgreSQL y confirmar que el conciliador detecta cada inconsistencia sin escribir ni reparar datos.
+
+### 26.4 Decisión
+
+No añadir ahora un writer parcial ni modificar el esquema. La siguiente tarea es reforzar el conciliador read-only y sus pruebas para las cantidades acumuladas, secuencias y coherencia de eventos/lifecycle. Después se puede cerrar el contrato de expiración y revisar la semántica exacta de cancelación parcial. El fill applier seguirá bloqueado por la política de riesgo no aprobada y por la ausencia de pruebas de atomicidad de extremo a extremo.
+
