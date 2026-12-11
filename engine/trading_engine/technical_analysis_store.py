@@ -52,7 +52,7 @@ def _validate_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
         raise TechnicalAnalysisStoreError("Cantidad de velas fuera del límite.")
     indicators = snapshot.get("indicators")
     required = ("rsi_14", "ema_12", "ema_26", "macd_12_26", "macd_signal_9", "macd_histogram")
-    optional = ("ema_50", "ema_200", "atr_14")
+    optional = ("ema_50", "ema_200", "atr_14", "di_plus_14", "di_minus_14", "dx_14", "adx_14")
     if not isinstance(indicators, dict):
         raise TechnicalAnalysisStoreError("Faltan indicadores.")
     values: dict[str, str | None] = {}
@@ -72,6 +72,8 @@ def _validate_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
             raise TechnicalAnalysisStoreError(f"Indicador {key} no finito.")
         if key == "atr_14" and number < 0:
             raise TechnicalAnalysisStoreError("ATR no puede ser negativo.")
+        if key in {"di_plus_14", "di_minus_14", "dx_14", "adx_14"} and not 0 <= number <= 100:
+            raise TechnicalAnalysisStoreError(f"{key} debe estar entre 0 y 100.")
         values[key] = format(number, "f")
     if Decimal(values["rsi_14"]) < 0 or Decimal(values["rsi_14"]) > 100:
         raise TechnicalAnalysisStoreError("RSI fuera de rango.")
@@ -119,11 +121,13 @@ class SQLiteTechnicalAnalysisStore:
                 """INSERT INTO market_analysis_latest (
                     provider, symbol, interval, status, bar_count, last_closed_at,
                     last_close, rsi_14, ema_12, ema_26, macd_12_26,
-                    macd_signal_9, macd_histogram, ema_50, ema_200, atr_14, calculated_at
+                    macd_signal_9, macd_histogram, ema_50, ema_200, atr_14,
+                    di_plus_14, di_minus_14, dx_14, adx_14, calculated_at
                 ) VALUES (
                     :provider, :symbol, :interval, :status, :bar_count, :last_closed_at,
                     :last_close, :rsi_14, :ema_12, :ema_26, :macd_12_26,
-                    :macd_signal_9, :macd_histogram, :ema_50, :ema_200, :atr_14, :calculated_at
+                    :macd_signal_9, :macd_histogram, :ema_50, :ema_200, :atr_14,
+                    :di_plus_14, :di_minus_14, :dx_14, :adx_14, :calculated_at
                 )
                 ON CONFLICT(provider, symbol, interval) DO UPDATE SET
                     status=excluded.status, bar_count=excluded.bar_count,
@@ -132,6 +136,8 @@ class SQLiteTechnicalAnalysisStore:
                     macd_12_26=excluded.macd_12_26, macd_signal_9=excluded.macd_signal_9,
                     macd_histogram=excluded.macd_histogram, ema_50=excluded.ema_50,
                     ema_200=excluded.ema_200, atr_14=excluded.atr_14,
+                    di_plus_14=excluded.di_plus_14, di_minus_14=excluded.di_minus_14,
+                    dx_14=excluded.dx_14, adx_14=excluded.adx_14,
                     calculated_at=excluded.calculated_at
                 WHERE excluded.last_closed_at > market_analysis_latest.last_closed_at""",
                 item,
@@ -159,7 +165,8 @@ class SQLiteTechnicalAnalysisStore:
             row = db.execute(
                 """SELECT provider, symbol, interval, status, bar_count, last_closed_at,
                           last_close, rsi_14, ema_12, ema_26, macd_12_26,
-                          macd_signal_9, macd_histogram, ema_50, ema_200, atr_14, calculated_at
+                          macd_signal_9, macd_histogram, ema_50, ema_200, atr_14,
+                          di_plus_14, di_minus_14, dx_14, adx_14, calculated_at
                    FROM market_analysis_latest
                    WHERE provider='BINANCE_SPOT' AND symbol=? AND interval=?""",
                 (symbol, interval),
@@ -169,7 +176,11 @@ class SQLiteTechnicalAnalysisStore:
             result = dict(row)
             result["indicators"] = {
                 key: result.pop(key)
-                for key in ("rsi_14", "ema_12", "ema_26", "macd_12_26", "macd_signal_9", "macd_histogram", "ema_50", "ema_200", "atr_14")
+                for key in (
+                    "rsi_14", "ema_12", "ema_26", "macd_12_26", "macd_signal_9",
+                    "macd_histogram", "ema_50", "ema_200", "atr_14",
+                    "di_plus_14", "di_minus_14", "dx_14", "adx_14",
+                )
             }
             current_time = now or datetime.now(timezone.utc)
             if current_time.tzinfo is None or current_time.utcoffset() is None:
