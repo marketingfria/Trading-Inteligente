@@ -201,3 +201,39 @@ def test_rejects_second_page_failure_without_returning_partial_session(monkeypat
     monkeypatch.setattr(market_history, "_get_json", fake_get_json)
     with pytest.raises(PublicOHLCVError, match="adquirir y validar"):
         market_history.fetch_public_ohlcv_session("BTCUSDT")
+
+
+@pytest.mark.parametrize(
+    "indexes",
+    [
+        [0, 0, 2],  # duplicate open time
+        [1, 0, 2],  # out-of-order open times
+    ],
+)
+def test_session_acquisition_rejects_duplicate_or_out_of_order_candles(monkeypatch, indexes):
+    from trading_engine import market_history
+
+    server_time = START + timedelta(minutes=3, milliseconds=500)
+
+    def fake_get_json(path, params=None):
+        if path.endswith("/time"):
+            return json.dumps({"serverTime": int(server_time.timestamp() * 1000)}).encode()
+        return json.dumps([_session_row(START + timedelta(minutes=i)) for i in indexes]).encode()
+
+    monkeypatch.setattr(market_history, "_get_json", fake_get_json)
+    with pytest.raises(PublicOHLCVError):
+        market_history.fetch_public_ohlcv_session("BTCUSDT")
+
+
+def test_session_acquisition_rejects_when_utc_day_has_no_closed_candle(monkeypatch):
+    from trading_engine import market_history
+
+    server_time = START + timedelta(seconds=30)
+
+    def fake_get_json(path, params=None):
+        assert path.endswith("/time")
+        return json.dumps({"serverTime": int(server_time.timestamp() * 1000)}).encode()
+
+    monkeypatch.setattr(market_history, "_get_json", fake_get_json)
+    with pytest.raises(PublicOHLCVError, match="todavía no contiene velas cerradas"):
+        market_history.fetch_public_ohlcv_session("BTCUSDT")
