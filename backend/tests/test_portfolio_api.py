@@ -333,6 +333,31 @@ def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
                 status="ACTIVE", remaining_amount=amount, version=1, updated_at=now,
             ),
         ])
+    return reservation_id, order_id
+
+
+def _close_reservation_as_legacy(reservation_id: str, *, status: str):
+    now = datetime.now(timezone.utc)
+    with SessionLocal.begin() as session:
+        reservation = session.get(PaperCashReservationModel, reservation_id)
+        state = session.scalar(select(PaperCashReservationStateModel).where(
+            PaperCashReservationStateModel.reservation_id == reservation_id
+        ))
+        reservation.status = status
+        reservation.resolved_at = now
+        state.status = "RESOLVED"
+        state.remaining_amount = Decimal("0")
+        state.version += 1
+        session.add(PaperCashReservationMovementModel(
+            id=str(uuid4()), reservation_id=reservation.id, order_id=reservation.order_id,
+            movement_sequence=2, movement_type="LEGACY_CLOSED",
+            amount=reservation.amount, currency=reservation.currency,
+            fill_id=None, execution_event_id=None,
+            idempotency_key=f"migration-0022-closed-{reservation.id}",
+            reason=f"Backfill 0022: cabecera histórica {status}; no se infiere liquidación ni liberación económica.",
+            created_at=now,
+        ))
+
 
 def test_portfolio_separates_ledger_reserved_and_available_cash():
     assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
@@ -662,6 +687,17 @@ def test_create_portfolio_rolls_back_if_failure_occurs_after_initial_ledger_inse
 
     assert client.get("/api/v1/portfolio").status_code == 404
 
+
+
+@pytest.mark.parametrize("legacy_status", ["RELEASED", "CONSUMED"])
+def test_paper_reconciliation_reader_preserves_legacy_closed_reservation_status(legacy_status):
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    reservation_id, _ = _create_active_reservation(Decimal("100"))
+    _close_reservation_as_legacy(reservation_id, status=legacy_status)
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+
+    assert report.status == "CONSISTENT", [issue.code for issue in report.issues]
 
 
 def test_paper_reconciliation_reader_reports_empty_economic_books_consistent():
