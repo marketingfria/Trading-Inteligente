@@ -1706,3 +1706,8 @@ Ambos workflows finalizaron en SUCCESS sobre el mismo commit `928ee241`. Esto va
 ### Próximo paso técnico
 
 Consolidar el contrato de análisis técnico antes de ampliar indicadores o estrategias. El estado implementado es: descarga pública de velas OHLCV cerradas, validación de continuidad/tiempos y persistencia local; RSI 14, EMA 12/26 y MACD 12/26/9. Pendiente: EMA 50/200, ATR, ADX, Bollinger, VWAP, análisis de volumen, clasificación de régimen, confirmación multitemporal, selector de estrategias y backtesting. Esos componentes se añadirán incrementalmente con aritmética determinista, suficientes velas de calentamiento y pruebas; no se producirán señales de compra/venta hasta validar el diseño y los datos. Las primeras familias a estudiar serán seguimiento de tendencia y reversión a la media, siempre en simulación PAPER y sin autorización de ejecución.
+
+
+## Diseño de análisis técnico registrado (11 dic 2026)
+
+Se creó `docs/DISENO_ANALISIS_TECNICO_Y_ESTRATEGIAS.md` en el commit `43494e71af5b22ace303b7a6da447d876a3d7abd`. El documento separa lo ya implementado (OHLCV público validado, RSI 14, EMA 12/26 y MACD 12/26/9) de lo pendiente. Define incrementos para EMA 50/200, ATR, ADX, Bollinger, VWAP, volumen, régimen, multitemporal, estrategias de tendencia/reversión y backtesting. También fija calentamiento, aritmética Decimal, ausencia de look-ahead, migraciones SQLite compatibles y límites PAPER. Es documentación de diseño; no añade señales ni cambia el comportamiento de la aplicación.
