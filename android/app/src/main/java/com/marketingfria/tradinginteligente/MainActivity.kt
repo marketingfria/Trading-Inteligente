@@ -1,106 +1,214 @@
 package com.marketingfria.tradinginteligente
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
-import android.view.Gravity
+import android.text.InputType
+import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.chaquo.python.Python
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private lateinit var statusText: TextView
-    private lateinit var testButton: Button
-    private val probeExecutor = Executors.newSingleThreadExecutor()
+    private lateinit var content: LinearLayout
+    private lateinit var engineValue: TextView
+    private lateinit var walletValue: TextView
+    private lateinit var marketValue: TextView
+    private lateinit var analysisValue: TextView
+    private lateinit var messageValue: TextView
+    private lateinit var refreshButton: Button
+    private lateinit var walletButton: Button
+    private val worker = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        statusText = TextView(this).apply {
-            text = "Trading Inteligente\nModo PAPER · motor detenido"
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setPadding(32, 32, 32, 32)
-        }
-
-        testButton = Button(this).apply {
-            text = "Comprobar motor Python"
-            setOnClickListener { runCompatibilityProbe() }
-        }
-
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(24, 24, 24, 24)
-            addView(statusText)
-            addView(testButton)
-        }
-        setContentView(layout)
+        buildDashboard()
+        refreshDashboard()
     }
 
-    private fun runCompatibilityProbe() {
-        testButton.isEnabled = false
-        statusText.text = "Comprobando Python, contratos, Ed25519 y SQLite…"
+    private fun buildDashboard() {
+        content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 28, 24, 24)
+        }
+        content.addView(TextView(this).apply {
+            text = "TRADING INTELIGENTE"
+            textSize = 23f
+            setTextColor(0xFF14243A.toInt())
+            setPadding(0, 0, 0, 4)
+        })
+        content.addView(TextView(this).apply {
+            text = "Panel principal · Simulación PAPER"
+            textSize = 14f
+            setTextColor(0xFF536579.toInt())
+            setPadding(0, 0, 0, 20)
+        })
 
-        probeExecutor.execute {
-            val output = try {
-                val module = Python.getInstance().getModule("android_smoke")
-                val raw = module.callAttr("run_probe", filesDir.absolutePath).toString()
-                val result = JSONObject(raw)
-                val ok = result.optBoolean("ok", false)
+        engineValue = addSection("MOTOR", "Consultando estado…")
+        walletValue = addSection("CARTERA VIRTUAL", "Consultando saldo…")
+        marketValue = addSection("DATOS DE MERCADO", "Sin conexión")
+        analysisValue = addSection("ANÁLISIS", "Inactivo")
 
-                buildString {
-                    append(if (ok) "PRUEBA SUPERADA" else "PRUEBA FALLIDA")
-                    append("\n")
-                    append("Python: ").append(result.optString("python"))
-                    append("\n")
-                    append("Contratos dominio: ").append(result.optString("domain_contracts"))
-                    append("\n")
-                    append("SQLAlchemy SQLite: ").append(result.optString("sqlalchemy_sqlite"))
-                    append("\n")
-                    append("SQLite PAPER (WAL/migración/reapertura): ").append(result.optString("paper_database"))
-                    append("\n")
-                    append("SQLite PAPER tras reinicio de proceso: ").append(
-                        when (result.optString("paper_database_process_persistence")) {
-                            "PASS" -> "PASS"
-                            "PENDING_RESTART" -> "PENDIENTE · requiere cerrar y reabrir la app"
-                            else -> result.optString("paper_database_process_persistence")
-                        }
-                    )
-                    append("\n")
-                    append("Ed25519: ").append(result.optString("ed25519"))
-                    append("\n")
-                    append("Claves SQLite: ").append(result.optString("trusted_keys"))
-                    append("\n")
-                    append("Anti-repetición: ").append(result.optString("replay_protection"))
-                    append("\n")
-                    append("Persistencia tras reinicio: ").append(
-                        when (result.optString("persistence")) {
-                            "PASS" -> "PASS"
-                            "PENDING_RESTART" -> "PENDIENTE · requiere reiniciar la app"
-                            else -> result.optString("persistence")
-                        }
-                    )
-                    append("\n\n")
-                    append(result.optString("message"))
-                }
-            } catch (error: Exception) {
-                "Error de compatibilidad\n${error.javaClass.simpleName}: ${error.message}"
+        messageValue = TextView(this).apply {
+            textSize = 13f
+            setTextColor(0xFF536579.toInt())
+            setPadding(4, 12, 4, 16)
+        }
+        content.addView(messageValue)
+
+        walletButton = Button(this).apply {
+            text = "Crear cartera PAPER"
+            setOnClickListener { showCreateWalletDialog() }
+        }
+        content.addView(walletButton)
+
+        refreshButton = Button(this).apply {
+            text = "Actualizar panel"
+            setOnClickListener { refreshDashboard() }
+        }
+        content.addView(refreshButton)
+
+        content.addView(TextView(this).apply {
+            text = "Esta versión no realiza operaciones. No utiliza dinero real ni credenciales privadas de Binance."
+            textSize = 12f
+            setTextColor(0xFF68788A.toInt())
+            setPadding(4, 20, 4, 8)
+        })
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        })
+    }
+
+    private fun addSection(title: String, initial: String): TextView {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(18, 14, 18, 14)
+            setBackgroundColor(0xFFF1F5F9.toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 12 }
+        }
+        card.addView(TextView(this).apply {
+            text = title
+            textSize = 12f
+            setTextColor(0xFF536579.toInt())
+        })
+        val value = TextView(this).apply {
+            text = initial
+            textSize = 19f
+            setTextColor(0xFF14243A.toInt())
+            setPadding(0, 6, 0, 0)
+        }
+        card.addView(value)
+        content.addView(card)
+        return value
+    }
+
+    private fun refreshDashboard() {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
             }
-
             runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    statusText.text = output
-                    testButton.isEnabled = true
-                }
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { renderDashboard(it) }
+                    .onFailure {
+                        messageValue.text = "No se pudo leer el estado local: ${it.javaClass.simpleName}"
+                        Toast.makeText(this, "Error al actualizar el panel", Toast.LENGTH_SHORT).show()
+                    }
+                setBusy(false)
             }
         }
+    }
+
+    private fun renderDashboard(data: JSONObject) {
+        engineValue.text = "${data.optString("mode")} · ${data.optString("engine_status")}"
+        val wallet = data.optJSONObject("wallet") ?: JSONObject()
+        if (wallet.optString("status") == "READY") {
+            walletValue.text = "${wallet.optString("balance")} ${wallet.optString("currency")}"
+            walletButton.visibility = View.GONE
+        } else {
+            walletValue.text = "Todavía no creada"
+            walletButton.visibility = View.VISIBLE
+        }
+        marketValue.text = "Sin conexión de datos"
+        analysisValue.text = "Inactivo · sin recomendaciones"
+        messageValue.text = data.optString("message")
+    }
+
+    private fun showCreateWalletDialog() {
+        val amountInput = EditText(this).apply {
+            hint = "Ejemplo: 1000.00"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Define el saldo virtual inicial en USDT. No es un depósito real."
+                textSize = 14f
+            })
+            addView(amountInput)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Nueva cartera PAPER")
+            .setView(container)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Crear", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val amount = amountInput.text.toString().trim()
+                if (amount.isEmpty()) {
+                    amountInput.error = "Introduce un saldo virtual"
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                createWallet(amount)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun createWallet(amount: String) {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                module.callAttr("create_paper_wallet", filesDir.absolutePath, amount)
+                JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess {
+                    renderDashboard(it)
+                    Toast.makeText(this, "Cartera PAPER creada", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(this, "No se pudo crear: ${it.message ?: "importe no válido"}", Toast.LENGTH_LONG).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun setBusy(busy: Boolean) {
+        refreshButton.isEnabled = !busy
+        walletButton.isEnabled = !busy
     }
 
     override fun onDestroy() {
-        probeExecutor.shutdownNow()
+        worker.shutdownNow()
         super.onDestroy()
     }
 }
