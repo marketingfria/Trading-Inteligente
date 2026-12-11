@@ -36,7 +36,7 @@ def test_reopening_database_does_not_repeat_migrations(tmp_path):
 
     second = connect_local_database(path)
     try:
-        assert second.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert second.execute("PRAGMA user_version").fetchone()[0] == 8
         assert second.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
         ).fetchone()[0] == 7
@@ -84,7 +84,7 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     connection = connect_local_database(tmp_path / "rollback.sqlite3")
     migration_set = MIGRATIONS + (
         SQLiteMigration(
-            version=8,
+            version=9,
             name="failing_test_migration",
             statements=(
                 "CREATE TABLE should_rollback (id INTEGER PRIMARY KEY)",
@@ -95,7 +95,7 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     try:
         with pytest.raises(LocalDatabaseError, match="instrucciones SQL|No se pudo migrar"):
             migrate_database(connection, migrations=migration_set)
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
         ).fetchone()[0] == 8
@@ -122,7 +122,7 @@ def test_migration_set_must_be_contiguous(tmp_path):
 def test_memory_database_is_supported_for_unit_tests():
     connection = connect_local_database(":memory:")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     finally:
         connection.close()
