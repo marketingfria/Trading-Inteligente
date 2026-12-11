@@ -97,6 +97,15 @@ def test_stale_cost_policy_cannot_be_approved_after_newer_draft(tmp_path):
     assert store.latest("BTCUSDT")["policy_id"] == newer["policy_id"]
 
 
+def test_older_approved_cost_policy_is_not_active_after_newer_draft(tmp_path):
+    store = SQLiteCostPolicyStore(tmp_path / "paper.sqlite3")
+    first = store.create_draft("BTCUSDT", "0.001", "0.002")
+    store.approve(first["policy_id"], approved_by="Local user", approval_reason="Initial review.")
+    newer = store.create_draft("BTCUSDT", "0.0012", "0.0025")
+    assert newer["version"] > first["version"]
+    assert store.approved("BTCUSDT") is None
+
+
 def test_cost_policy_approval_cannot_be_reused_with_different_audit_reason(tmp_path):
     store = SQLiteCostPolicyStore(tmp_path / "paper.sqlite3")
     draft = store.create_draft("BTCUSDT", "0.001", "0.002")
