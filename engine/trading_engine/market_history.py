@@ -130,6 +130,8 @@ def parse_binance_spot_klines(
                 ingested_at=captured_at,
                 is_closed=True,
             ))
+        except PublicOHLCVError:
+            raise
         except (BinanceOHLCVIngestionError, TypeError, ValueError) as exc:
             raise PublicOHLCVError("Una vela contiene datos no válidos.") from exc
 
