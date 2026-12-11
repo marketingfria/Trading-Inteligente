@@ -4,9 +4,9 @@
 >
 > **Regla de mantenimiento:** actualizar este documento al terminar cada bloque de trabajo que cambie el estado real del proyecto. Registrar solo cambios comprobados. Si no hubo cambios necesarios, anotarlo sin modificar código.
 
-**Última actualización:** 2026-12-09  
+**Última actualización:** 2026-12-11  
 **Rama de trabajo documentada:** `feature/platform-neutral-domain-contracts`  
-**Última referencia CI verificada:** [run 48416808453 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48416808453), sobre el commit `9038bc06afcc6f14997c21e0be3d1db00068caf6`. La auditoría documental más reciente está registrada en el commit `0e6e8ee3997c1dcadea7fa298b148310235c68c2`; consultar GitHub para su CI.  
+**Última referencia CI verificada:** [Android run 48800048505 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48800048505) y [Python run 48800048534 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48800048534), sobre el commit `c34cc15205fe42a6c9b40efb8971b6530bc7ead8`.  
 **HEAD de la rama:** consultar GitHub al retomar; no usar hashes históricos de esta cabecera como HEAD vigente.  
 **PR asociado:** [#3 — Extract platform-neutral trading domain contracts](https://github.com/marketingfria/Trading-Inteligente/pull/3) (abierto, draft; no fusionado).
 
@@ -1458,3 +1458,36 @@ El fallo anterior del test `test_dashboard_does_not_invent_wallet_balance` era u
 ### Siguiente paso
 
 Antes de programar evaluación PAPER, revisar el manejo Android de errores de snapshot (en particular SQLITE_BUSY, esquema incompatible y corrupción) para que la interfaz muestre indisponibilidad explícita sin convertirla en datos vacíos ni perder el diagnóstico. Después, formalizar y probar contratos puros de evaluación informativa; no conectar todavía reservas ni lifecycle ejecutable.
+
+
+## Protección Android ante snapshot local no disponible (11 dic 2026)
+
+**Commit:** `c34cc15205fe42a6c9b40efb8971b6530bc7ead8` en `feature/platform-neutral-domain-contracts`.
+
+### Hallazgo y corrección
+
+La revisión de `MainActivity.kt` detectó que, si fallaba la actualización del dashboard, la interfaz conservaba visibles los valores del snapshot anterior. Aunque se notificaba el error, esos valores podían confundirse con información vigente.
+
+Se añadió un estado explícito de disponibilidad del dashboard y una ruta de fallo cerrado:
+
+- Ante error de lectura, los paneles de motor, cartera, mercado, análisis, órdenes y políticas pasan a `NO DISPONIBLE`.
+- El análisis muestra `BLOQUEADO · snapshot local no validado`.
+- Se limpian las referencias de regla y política que podrían haber quedado obsoletas.
+- Se ocultan las acciones de validación/aprobación dependientes del estado local y se deshabilita la cancelación de órdenes.
+- La actualización y el diagnóstico permanecen disponibles para permitir recuperación y comprobación.
+- Un dashboard solo vuelve a estar disponible después de recibir y representar un snapshot validado.
+
+El cambio evita presentar datos anteriores como actuales cuando SQLite no puede proporcionar una lectura coherente. No altera datos persistidos ni introduce escrituras de negocio.
+
+### Validación CI del commit exacto
+
+- Android prototype checks: [run 48800048505 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48800048505). Compilación debug APK ARM64/ARMv7 y subida de artefacto completadas.
+- Python checks: [run 48800048534 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48800048534). Instalación backend/engine, migraciones SQLite/PostgreSQL, configuración y smoke tests Docker, pruebas PostgreSQL y validación del bundle de backup completadas.
+
+### Límites y siguiente paso
+
+- La validación CI no sustituye una prueba física del comportamiento en el teléfono; no se solicita instalar otra APK.
+- No se tocó `.test2` ni sus datos. No se fusionó PR #3 ni se cambió su rama base.
+- PAPER continúa detenido; sin dinero real, claves privadas ni órdenes reales.
+- No se añadieron reservas, fills, inventario contable ni ejecución.
+- **Siguiente paso:** auditar los demás flujos de acciones Android que refrescan el dashboard para asegurar que un error posterior a una operación tampoco deje datos anteriores presentados como vigentes. Después, avanzar con contratos puros y pruebas deterministas de evaluación PAPER informativa, sin efectos económicos.
