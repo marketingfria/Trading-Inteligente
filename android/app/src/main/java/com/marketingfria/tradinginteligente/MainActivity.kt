@@ -24,6 +24,7 @@ class MainActivity : Activity() {
     private lateinit var messageValue: TextView
     private lateinit var refreshButton: Button
     private lateinit var walletButton: Button
+    private lateinit var marketButton: Button
     private val worker = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,8 +53,14 @@ class MainActivity : Activity() {
 
         engineValue = addSection("MOTOR", "Consultando estado…")
         walletValue = addSection("CARTERA VIRTUAL", "Consultando saldo…")
-        marketValue = addSection("DATOS DE MERCADO", "Sin conexión")
+        marketValue = addSection("DATOS DE MERCADO · BTC/USDT", "Sin consulta")
         analysisValue = addSection("ANÁLISIS", "Inactivo")
+
+        marketButton = Button(this).apply {
+            text = "Consultar precio público BTC/USDT"
+            setOnClickListener { fetchMarketSnapshot() }
+        }
+        content.addView(marketButton)
 
         messageValue = TextView(this).apply {
             textSize = 13f
@@ -75,7 +82,7 @@ class MainActivity : Activity() {
         content.addView(refreshButton)
 
         content.addView(TextView(this).apply {
-            text = "Esta versión no realiza operaciones. No utiliza dinero real ni credenciales privadas de Binance."
+            text = "La consulta de mercado es pública y puntual. No mantiene conexión en segundo plano, no usa credenciales privadas y no realiza operaciones."
             textSize = 12f
             setTextColor(0xFF68788A.toInt())
             setPadding(4, 20, 4, 8)
@@ -141,9 +148,40 @@ class MainActivity : Activity() {
             walletValue.text = "Todavía no creada"
             walletButton.visibility = View.VISIBLE
         }
-        marketValue.text = "Sin conexión de datos"
+        if (marketValue.text == "Consultando cotización pública…") {
+            marketValue.text = "Sin consulta"
+        }
         analysisValue.text = "Inactivo · sin recomendaciones"
         messageValue.text = data.optString("message")
+    }
+
+    private fun fetchMarketSnapshot() {
+        setBusy(true)
+        marketValue.text = "Consultando Binance público…"
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.market_data")
+                JSONObject(module.callAttr("fetch_public_ticker_json", "BTCUSDT").toString())
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { quote ->
+                    marketValue.text = buildString {
+                        append("Último: ").append(quote.optString("last")).append(" USDT")
+                        append("\nBid: ").append(quote.optString("bid"))
+                        append(" · Ask: ").append(quote.optString("ask"))
+                        append("\nDato recibido hace ").append(quote.optLong("age_ms"))
+                            .append(" ms · ").append(quote.optString("status"))
+                    }
+                    messageValue.text = "Cotización pública recibida y validada. No se ha creado ninguna orden."
+                }.onFailure { error ->
+                    marketValue.text = "Sin cotización válida"
+                    messageValue.text = error.message ?: "No se pudo consultar el mercado."
+                    Toast.makeText(this, "Consulta de mercado no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
     }
 
     private fun showCreateWalletDialog() {
@@ -205,6 +243,7 @@ class MainActivity : Activity() {
     private fun setBusy(busy: Boolean) {
         refreshButton.isEnabled = !busy
         walletButton.isEnabled = !busy
+        marketButton.isEnabled = !busy
     }
 
     override fun onDestroy() {
