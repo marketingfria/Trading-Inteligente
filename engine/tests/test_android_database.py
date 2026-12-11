@@ -16,12 +16,12 @@ def test_connect_creates_versioned_private_store_and_enables_safe_pragmas(tmp_pa
 
     connection = connect_local_database(path)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 7
+        ).fetchone()[0] == 8
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='paper_store_metadata'"
         ).fetchone() is not None
@@ -98,7 +98,7 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 7
+        ).fetchone()[0] == 8
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='should_rollback'"
         ).fetchone() is None
@@ -128,7 +128,7 @@ def test_memory_database_is_supported_for_unit_tests():
         connection.close()
 
 
-def test_schema_v7_preserves_versioned_policy_approval_rules(tmp_path):
+def test_schema_v8_preserves_existing_policies_and_adds_risk_policy_table(tmp_path):
     connection = connect_local_database(tmp_path / "paper.sqlite3")
     try:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
@@ -140,8 +140,9 @@ def test_schema_v7_preserves_versioned_policy_approval_rules(tmp_path):
         assert "paper_local_cost_policies" in tables
         assert "paper_local_market_rules" in tables
         assert connection.execute(
-            "SELECT COUNT(*) FROM paper_schema_migrations WHERE version=6"
+            "SELECT COUNT(*) FROM paper_schema_migrations WHERE version=8"
         ).fetchone()[0] == 1
+        assert "paper_local_risk_policies" in tables
     finally:
         connection.close()
 
@@ -252,6 +253,60 @@ def test_market_rule_validation_has_one_way_transition_and_then_allows_approval(
         with pytest.raises(sqlite3.IntegrityError):
             connection.execute(
                 "UPDATE paper_local_market_rules SET validation_status='PENDING' WHERE rule_id='rule-v7'"
+            )
+    finally:
+        connection.close()
+
+
+
+def test_risk_policy_draft_can_be_incomplete_then_freezes_after_validation(tmp_path):
+    connection = connect_local_database(tmp_path / "risk-policy.sqlite3")
+    try:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+        connection.execute(
+            """INSERT INTO paper_local_risk_policies
+            (policy_id, scope, version, validation_status, status, created_at)
+            VALUES ('risk-v1', 'GLOBAL_PAPER', 1, 'PENDING', 'DRAFT',
+                    '2026-12-11T00:00:00Z')"""
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """UPDATE paper_local_risk_policies SET status='APPROVED',
+                    approved_at='2026-12-11T00:01:00Z', approved_by='operator',
+                    approval_reason='Incomplete' WHERE policy_id='risk-v1'"""
+            )
+        connection.execute(
+            """UPDATE paper_local_risk_policies
+            SET max_risk_per_trade_percent='1.0',
+                max_open_exposure_percent='10.0',
+                max_daily_loss_percent='2.0',
+                max_open_orders=3, max_quote_age_seconds=30,
+                max_spread_bps='15',
+                allowed_symbols_json='["BTCUSDT"]',
+                allowed_order_types_json='["LIMIT"]'
+            WHERE policy_id='risk-v1'"""
+        )
+        connection.execute(
+            """UPDATE paper_local_risk_policies SET validation_status='VALIDATED'
+            WHERE policy_id='risk-v1'"""
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """UPDATE paper_local_risk_policies
+                SET max_risk_per_trade_percent='2.0' WHERE policy_id='risk-v1'"""
+            )
+        connection.execute(
+            """UPDATE paper_local_risk_policies
+            SET status='APPROVED', approved_at='2026-12-11T00:02:00Z',
+                approved_by='operator', approval_reason='Explicit review'
+            WHERE policy_id='risk-v1'"""
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """INSERT INTO paper_local_risk_policies
+                (policy_id, scope, version, validation_status, status, created_at)
+                VALUES ('risk-v2', 'GLOBAL_PAPER', 2, 'PENDING', 'APPROVED',
+                        '2026-12-11T00:03:00Z')"""
             )
     finally:
         connection.close()
