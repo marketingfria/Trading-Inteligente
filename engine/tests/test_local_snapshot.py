@@ -121,8 +121,9 @@ def test_snapshot_rollback_discards_partial_result(tmp_path, monkeypatch):
     import trading_engine.local_snapshot as reader
 
     path = _database(tmp_path)
+    SQLitePaperStore(path).create_portfolio("1000", idempotency_key="snapshot-rollback-001")
     observed = {}
-    original_connect = reader.connect_local_database
+    original_connect = reader.connect_local_database_readonly
 
     def tracked_connect(*args, **kwargs):
         connection = original_connect(*args, **kwargs)
@@ -132,7 +133,7 @@ def test_snapshot_rollback_discards_partial_result(tmp_path, monkeypatch):
     def fail_after_read(connection, symbol, now):
         raise LocalSnapshotError("injected read failure")
 
-    monkeypatch.setattr(reader, "connect_local_database", tracked_connect)
+    monkeypatch.setattr(reader, "connect_local_database_readonly", tracked_connect)
     monkeypatch.setattr(reader, "_read_market_data", fail_after_read)
     with pytest.raises(LocalSnapshotError, match="injected"):
         reader.read_local_snapshot(path)
@@ -173,22 +174,15 @@ def test_readonly_connection_enforces_query_only_and_uses_requested_busy_timeout
 
 def test_readonly_connection_rejects_database_with_pending_migration(tmp_path):
     from trading_engine.android_database import (
-        LocalDatabaseError, SQLiteMigration, connect_local_database,
-        connect_local_database_readonly, migrate_database,
+        LocalDatabaseError, connect_local_database,
+        connect_local_database_readonly,
     )
 
     path = _database(tmp_path)
     connection = connect_local_database(path)
     try:
-        connection.execute("BEGIN EXCLUSIVE")
-        connection.execute("DROP TABLE paper_local_risk_policies")
-        connection.execute("DROP TRIGGER paper_local_risk_policy_approval_transition")
-        connection.execute("DROP TRIGGER paper_local_risk_policy_validation_transition")
-        connection.execute("DROP TRIGGER paper_local_risk_policy_content_immutable")
-        connection.execute("DROP TRIGGER paper_local_risk_policies_no_delete")
-        connection.execute("DROP INDEX one_approved_local_risk_policy")
-        connection.execute("DROP TABLE paper_local_risk_policies")
-        connection.execute("DELETE FROM paper_schema_migrations WHERE version=8")
+        # Simulate a schema whose user_version is behind the current migrations.
+        # Keep the objects intact: SQLite owns their trigger/index dependencies.
         connection.execute("PRAGMA user_version = 7")
         connection.commit()
     finally:
