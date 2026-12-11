@@ -213,7 +213,7 @@ class PaperCostPolicyApprovalService:
 
     @staticmethod
     def _utc(value: datetime) -> datetime:
-        if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise CostPolicyInputError("El timestamp de aprobación debe incluir una zona horaria explícita.")
         return value.astimezone(timezone.utc)
 
