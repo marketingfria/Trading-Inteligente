@@ -1003,7 +1003,8 @@ Invariantes del marcador:
 3. Solo es válido para cabeceras históricas `RELEASED` o `CONSUMED`.
 4. No puede coexistir con consumos/liberaciones runtime ni con otros movimientos; no se permiten movimientos posteriores.
 5. No se debe sumar a `consumed_total` ni a `released_total`, ni exigir evento terminal, porque no acredita una liquidación o liberación concreta.
-6. Ningún writer runtime debe crear `LEGACY_CLOSED`; es exclusivamente un marcador de backfill/migración.
+6. La procedencia se valida con la clave exacta `migration-0022-closed-{reservation_id}` y la razón de backfill correspondiente al estado original de la cabecera; una fila runtime que imite el tipo sin esa procedencia es inconsistente.
+7. Ningún writer runtime debe crear `LEGACY_CLOSED`; es exclusivamente un marcador de backfill/migración.
 
 Se corrigió `PaperReconciliationService` para aplicar esta semántica especial y se añadieron pruebas parametrizadas para preservar ambos estados históricos (`RELEASED` y `CONSUMED`) sin crear fills ni movimientos económicos. La conciliación sigue siendo read-only. La CI del SHA exacto de código/pruebas debe confirmarse antes de dar esta corrección por cerrada.
 
