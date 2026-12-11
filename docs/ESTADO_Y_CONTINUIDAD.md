@@ -1097,3 +1097,16 @@ Al retomar el proyecto:
 - Commit de corrección del contrato: `d25b67e421d6409120502fd95ff18e77c2d50bf6`. La CI específica de este SHA debe verificarse antes de dar por validado el último cambio documental.
 - PR #3 permanece abierto, draft, sin fusionar y con base `feature/shared-python-persistence-runtime`.
 - Próxima tarea: cerrar el contrato de reservas parciales y transiciones OPEN/PARTIALLY_FILLED sin ampliar todavía el writer ni la ejecución. Después, definir pruebas transaccionales y revisar valoración/equity antes de implementar la política de riesgo.
+
+
+
+## 77. Cierre de semántica histórica LEGACY_CLOSED y CI — 2026-12-11
+
+- Se corrigió el conciliador PAPER read-only para tratar `LEGACY_CLOSED` exclusivamente como marcador histórico creado por el backfill de la migración 0022. No representa una liberación ni un consumo económico real y no incrementa los acumulados `released_total` o `consumed_total`.
+- El marcador solo se acepta con la forma y procedencia exactas del backfill: secuencia 2 tras el movimiento RESERVED, importe igual a la reserva completa/remanente, clave idempotente `migration-0022-closed-{reservation_id}`, motivo histórico exacto, sin fill ni evento asociados y sin movimientos posteriores. La cabecera histórica debe conservar estado RELEASED o CONSUMED y la proyección permanecer resuelta.
+- Se añadieron pruebas positivas para cabeceras históricas RELEASED y CONSUMED sin inventar liquidaciones, y una prueba negativa que rechaza una clave de idempotencia que no corresponde al backfill.
+- Código y pruebas: commit `6463c71ff08dc6fe443efc2cbe7eccf07c56b6b4`; CI [48687089694](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48687089694), **SUCCESS**. Pasaron migraciones SQLite/PostgreSQL, configuración Docker, build, runtime smoke, suite PostgreSQL y validación del backup.
+- Documentación de diseño actualizada en commit `09963c7c895e06103cb9cc9dbdcda6d182bf467c`; CI [48687117108](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48687117108), **SUCCESS**.
+- PR #3 permanece abierto, draft, sin fusionar; head `09963c7c895e06103cb9cc9dbdcda6d182bf467c`, base `feature/shared-python-persistence-runtime`. No se cambió la rama base ni se habilitó ejecución.
+- Límites sin cambios: conciliador solo lectura; no writer de consumo/liberación parcial, no fill applier, no matching, no endpoints de ejecución, no política de riesgo aprobada, no ciclo PAPER operativo ni cambios Android/APK. `risk_policy=NOT_APPROVED` y `execution_authorized=false`.
+- Siguiente trabajo: terminar el contrato de reservas parciales y transiciones OPEN/PARTIALLY_FILLED, incluyendo importes acumulados, remanente, cancelación parcial y expiración. Mantener el writer bloqueado hasta cerrar contratos de riesgo y contabilidad.
