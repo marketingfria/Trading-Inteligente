@@ -61,6 +61,22 @@ def _current_approved_policy(rows, *, require_validation: bool = False):
     return approved[0]
 
 
+def _risk_policy_allows_order(policy, order) -> bool:
+    if policy is None:
+        return False
+    try:
+        allowed_symbols = json.loads(policy["allowed_symbols_json"])
+        allowed_order_types = json.loads(policy["allowed_order_types_json"])
+    except (KeyError, TypeError, json.JSONDecodeError):
+        return False
+    return (
+        isinstance(allowed_symbols, list)
+        and order["symbol"] in allowed_symbols
+        and isinstance(allowed_order_types, list)
+        and order["order_type"] in allowed_order_types
+    )
+
+
 def _market_rules_are_current(rows, captured_at: str):
     approved = _current_approved_policy(rows, require_validation=True)
     if approved is None:
@@ -125,12 +141,19 @@ def dashboard_snapshot(private_data_dir: str) -> str:
         symbol_quote = symbol_market.get("latest_quote")
         market_readiness = evaluate_market_data_readiness(symbol_market)
         feed_ready = symbol_health.get("status") == "FRESH"
+        max_quote_age_seconds = (
+            approved_risk.get("max_quote_age_seconds", 15)
+            if approved_risk is not None else 15
+        )
+        if isinstance(max_quote_age_seconds, bool) or not isinstance(max_quote_age_seconds, int):
+            max_quote_age_seconds = 0
+        quote_age_limit_ms = min(15000, max(0, max_quote_age_seconds) * 1000)
         quote_fresh = (
             isinstance(symbol_quote, dict)
             and symbol_quote.get("status") == "FRESH"
             and isinstance(symbol_quote.get("age_ms"), int)
             and not isinstance(symbol_quote.get("age_ms"), bool)
-            and 0 <= symbol_quote["age_ms"] <= 15000
+            and 0 <= symbol_quote["age_ms"] <= quote_age_limit_ms
         )
         symbol_rules = symbol_data.get("market_rules") or ()
         symbol_costs = symbol_data.get("cost_policies") or ()
@@ -138,7 +161,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             order_status=order["status"],
             feed_ready=feed_ready,
             quote_fresh=quote_fresh,
-            risk_policy_approved=approved_risk is not None,
+            risk_policy_approved=_risk_policy_allows_order(approved_risk, order),
             cost_policy_approved=_current_approved_policy(symbol_costs) is not None,
             market_rules_approved=_market_rules_are_current(symbol_rules, snapshot.captured_at),
             accounting_ready=False,
@@ -158,7 +181,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
                 "feed_ready": feed_ready,
                 "quote_fresh": quote_fresh,
                 "market_data_status": market_readiness["status"],
-                "risk_policy_approved": approved_risk is not None,
+                "risk_policy_approved": _risk_policy_allows_order(approved_risk, order),
                 "cost_policy_approved": _current_approved_policy(symbol_costs) is not None,
                 "market_rules_approved": _market_rules_are_current(symbol_rules, snapshot.captured_at),
                 "accounting_ready": False,
