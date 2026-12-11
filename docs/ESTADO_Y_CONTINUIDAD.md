@@ -1384,3 +1384,42 @@ Antes de programar un evaluador Android unificado, cerrar primero el contrato de
 Después se podrán implementar primero contratos puros y pruebas deterministas; solo cuando el contrato y las garantías SQLite estén probados se añadirá un servicio de lectura/evaluación sin efectos económicos. Reserva, lifecycle ejecutable y fills seguirán siendo entregas separadas.
 
 **No se creó un documento duplicado ni se cambió código funcional.** La revisión solo actualiza la guía de continuidad.
+
+
+## Contrato de lectura coherente SQLite — auditoría y diseño (11 dic 2026)
+
+**HEAD antes del bloque:** `8741438620cd703bd8cf5b59c6a5afc5b7af3f14`.
+
+### Hallazgo
+
+La fachada `android_app.dashboard_snapshot` construye su respuesta consultando sucesivamente varios almacenes. Cartera, quote/feed, análisis, reglas, costes, riesgo y órdenes abren conexiones independientes. Cada consulta aislada es válida, pero el conjunto no representa necesariamente un mismo instante: una escritura concurrente podría confirmar entre dos lecturas y producir una pantalla con datos de versiones temporales distintas.
+
+La lectura de quote/feed también puede cambiar `market_feed_health` al detectar STALE; ese comportamiento es razonable para un método de snapshot individual, pero no debe ejecutarse dentro de un lector coordinado que promete no escribir.
+
+### Decisión documentada
+
+Se amplió `docs/DISENO_PERSISTENCIA_PAPER_ANDROID.md` con el contrato de lectura coherente:
+
+- Una conexión y una transacción diferida `BEGIN` para todos los datos del snapshot; primera lectura inmediata y `COMMIT` solo tras validar el conjunto completo.
+- En WAL, el lector mantiene una vista consistente aunque otro escritor confirme cambios posteriores; la siguiente lectura verá esos cambios.
+- El lector no escribe, no actualiza health, no realiza red ni cálculos pesados dentro de la transacción.
+- Las escrituras siguen siendo propiedad de Python y usan transacciones `BEGIN IMMEDIATE`; WAL no elimina la serialización de escritores.
+- `SQLITE_BUSY`/timeout produce rollback, cierre y snapshot descartado. No se reutiliza una conexión fallida ni se reintenta dentro de la transacción.
+- Se detectó una diferencia de configuración que debe resolverse en implementación: varios almacenes pasan `timeout_seconds=15`, mientras la conexión común establece `PRAGMA busy_timeout=10000`; el valor efectivo debe centralizarse y probarse.
+- Los dominios todavía inexistentes (reservas, fills e inventario contabilizado) se marcarán no implementados, nunca como cero o lista vacía.
+- No se define hash hasta fijar serialización canónica versionada. Los IDs/versiones y la transacción son necesarios por separado.
+
+### Archivos
+
+- `docs/DISENO_PERSISTENCIA_PAPER_ANDROID.md`: nueva sección 9, contrato de lectura coherente y criterios de aceptación.
+- `docs/ESTADO_Y_CONTINUIDAD.md`: registro de auditoría, límites y siguiente paso.
+
+### Pruebas y alcance
+
+- Cambio documental únicamente; no se modificó código ni esquema SQLite.
+- No se ejecutó CI porque no hubo cambios de código.
+- No se instaló APK, no se tocó `.test2`, no se creó evaluador, reserva, fill ni ejecución.
+
+### Siguiente paso exacto
+
+Implementar un lector Android dedicado que acepte una única conexión SQLite y construya un snapshot inmutable de los dominios que ya existen. Reutilizar las validaciones de ledger y lifecycle donde sea posible; leer quote/feed sin efectos secundarios; identificar IDs/versiones de reglas y políticas. Añadir primero pruebas WAL de dos conexiones, rollback, timeout, ausencia de escrituras y dominios no implementados. Integrarlo en el dashboard solo después de que esas pruebas pasen. Mantener sin resolver los umbrales 5/10/15 segundos hasta revisar el contrato de frescura por uso.
