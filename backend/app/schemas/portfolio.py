@@ -25,7 +25,7 @@ class LedgerEntry(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: UUID
-    entry_type: Literal["INITIAL_DEPOSIT", "DEPOSIT", "WITHDRAWAL"]
+    entry_type: Literal["INITIAL_DEPOSIT", "DEPOSIT", "WITHDRAWAL", "PAPER_BUY_SETTLEMENT"]
     amount: Decimal
     currency: Literal["USDT"]
     description: str

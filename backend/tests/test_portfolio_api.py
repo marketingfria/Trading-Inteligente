@@ -1071,3 +1071,7 @@ def test_deposit_after_paper_buy_settlement_remains_available():
     assert response.status_code == 200
     assert Decimal(response.json()["ledger_balance"]) == Decimal("949")
     assert Decimal(response.json()["available_balance"]) == Decimal("949")
+    assert any(
+        entry["entry_type"] == "PAPER_BUY_SETTLEMENT"
+        for entry in response.json()["ledger"]
+    )
