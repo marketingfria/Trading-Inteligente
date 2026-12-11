@@ -1711,3 +1711,8 @@ Consolidar el contrato de análisis técnico antes de ampliar indicadores o estr
 ## Diseño de análisis técnico registrado (11 dic 2026)
 
 Se creó `docs/DISENO_ANALISIS_TECNICO_Y_ESTRATEGIAS.md` en el commit `43494e71af5b22ace303b7a6da447d876a3d7abd`. El documento separa lo ya implementado (OHLCV público validado, RSI 14, EMA 12/26 y MACD 12/26/9) de lo pendiente. Define incrementos para EMA 50/200, ATR, ADX, Bollinger, VWAP, volumen, régimen, multitemporal, estrategias de tendencia/reversión y backtesting. También fija calentamiento, aritmética Decimal, ausencia de look-ahead, migraciones SQLite compatibles y límites PAPER. Es documentación de diseño; no añade señales ni cambia el comportamiento de la aplicación.
+
+
+### Auditoría de límites para ampliar indicadores
+
+La revisión de integración quedó registrada en `docs/DISENO_ANALISIS_TECNICO_Y_ESTRATEGIAS.md`, commit `89c8e23f85915d5cbe72f5b422d56d6b2707e251`. La API pública acepta 34–500 velas y SQLite ya permite almacenar hasta 500, pero el botón Android sigue solicitando explícitamente 100. La tabla de análisis solo contiene las columnas de indicadores actuales y el esquema local está en migración v8. Por ello, EMA 200/ATR no deben añadirse solo al cálculo Python: el incremento deberá incluir migración aditiva, validación del almacenamiento, pruebas con 199/200/500 velas y actualización coordinada de la solicitud Android. No se modificó código de ejecución en esta auditoría.
