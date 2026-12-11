@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var ordersValue: TextView
     private lateinit var marketRulesValue: TextView
     private lateinit var costPolicyValue: TextView
+    private lateinit var riskPolicyValue: TextView
     private lateinit var messageValue: TextView
     private lateinit var refreshButton: Button
     private lateinit var walletButton: Button
@@ -83,6 +84,7 @@ class MainActivity : Activity() {
         ordersValue = addSection("ÓRDENES PAPER LOCALES", "Todavía no hay órdenes")
         marketRulesValue = addSection("REGLAS DE MERCADO · BTC/USDT", "Sin reglas capturadas")
         costPolicyValue = addSection("POLÍTICA DE COSTES · BTC/USDT", "Sin política configurada")
+        riskPolicyValue = addSection("POLÍTICA DE RIESGO · PAPER", "Consultando política local…")
 
         marketButton = Button(this).apply {
             text = "Consultar precio público BTC/USDT"
@@ -278,6 +280,7 @@ class MainActivity : Activity() {
         renderTechnicalAnalysis(data.optJSONObject("technical_analysis"))
         renderMarketRules(data.optJSONObject("market_rules"))
         renderCostPolicy(data.optJSONObject("cost_policy"))
+        renderRiskPolicy(data.optJSONObject("risk_policy"))
         renderPaperOrders(data.optJSONArray("paper_orders"))
         messageValue.text = data.optString("message")
     }
@@ -603,6 +606,36 @@ class MainActivity : Activity() {
             append("\nDeslizamiento: ").append(slippagePercent).append("%")
             append("\nCreada: ").append(policy.optString("created_at"))
             append("\nAún no aprobada: no autoriza reservas ni ejecución.")
+        }
+    }
+
+    private fun renderRiskPolicy(snapshot: JSONObject?) {
+        val risk = snapshot ?: JSONObject()
+        val latest = risk.optJSONObject("latest")
+        val approved = risk.optJSONObject("approved")
+        if (latest == null) {
+            riskPolicyValue.text = "No configurada. No se han definido límites de riesgo."
+            return
+        }
+        riskPolicyValue.text = buildString {
+            append("Versión ").append(latest.optInt("version"))
+            append("\\nEstado: ").append(latest.optString("status"))
+            append(" / ").append(latest.optString("validation_status"))
+            append("\\nRiesgo máximo por operación: ").append(latest.optString("max_risk_per_trade_percent")).append("%")
+            append("\\nExposición máxima: ").append(latest.optString("max_open_exposure_percent")).append("%")
+            append("\\nPérdida diaria máxima: ").append(latest.optString("max_daily_loss_percent")).append("%")
+            append("\\nÓrdenes abiertas máximas: ").append(latest.optInt("max_open_orders"))
+            append("\\nAntigüedad máxima de cotización: ").append(latest.optInt("max_quote_age_seconds")).append(" s")
+            append("\\nSpread máximo: ").append(latest.optString("max_spread_bps")).append(" bps")
+            append("\\nSímbolos: ").append(latest.optString("allowed_symbols_json"))
+            append("\\nTipos de orden: ").append(latest.optString("allowed_order_types_json"))
+            if (approved != null) {
+                append("\\nAprobada por: ").append(approved.optString("approved_by"))
+                append("\\nMotivo: ").append(approved.optString("approval_reason"))
+            } else {
+                append("\\nSin política aprobada.")
+            }
+            append("\\nSolo lectura: no autoriza reservas, órdenes ni ejecución.")
         }
     }
 
