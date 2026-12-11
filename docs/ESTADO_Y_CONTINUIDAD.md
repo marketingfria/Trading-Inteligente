@@ -1762,3 +1762,33 @@ La CI valida la suite y la compilación, pero no sustituye una prueba física en
 - No se instaló otro APK ni se modificó `.test2` o sus datos.
 - PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
 - Siguiente paso: auditar la integración de EMA50/EMA200/ATR14 y sus resultados persistidos en snapshots v9; después abordar ADX14 en un incremento separado, con calentamiento documentado y pruebas. No mezclar todavía Bollinger, VWAP, estrategias o backtesting.
+
+
+## Auditoría de snapshot de indicadores y CI verificada (11 dic 2026)
+
+**Rama:** `feature/platform-neutral-domain-contracts`  
+**Commit de prueba:** `56b7e21f597a42f67c6c416fcf62b874630ab5ae`.
+
+### Cobertura añadida
+
+Se añadió `test_snapshot_exposes_persisted_ema50_ema200_and_atr14` en `engine/tests/test_local_snapshot.py`. La prueba guarda un análisis técnico de 500 velas en SQLite, lo recupera mediante `read_local_snapshot` y verifica que el snapshot expone EMA50, EMA200 y ATR14 con estado FRESH. También comprueba que la lectura no genera recomendación, no activa evaluación de estrategia y no autoriza ejecución.
+
+### CI del commit exacto
+
+- Python checks: [run 48825255320 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48825255320).
+- Android prototype checks: [run 48825255284 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48825255284), compilación ARM64 y ARMv7 superada.
+
+Ambos workflows finalizaron correctamente. Esto valida la prueba Python y la compilación Android; no sustituye una prueba física ni implica que exista un ciclo PAPER automático.
+
+### Estado y límites
+
+- La ruta de lectura coordinada recupera EMA50, EMA200 y ATR14 persistidos en el snapshot.
+- Se conserva SQLite v9; esta prueba no requiere migración adicional.
+- No se modificó lógica de ejecución ni se añadieron señales.
+- No se instalará otra APK; `.test2` y sus datos permanecen intactos.
+- PR #3 sigue abierto/draft, sin fusionar y con su rama base intacta.
+- El sistema continúa en PAPER informativo, sin claves privadas ni órdenes reales.
+
+### Siguiente paso
+
+Auditar el cálculo e integración de ADX14 antes de implementarlo: revisar la metodología de suavizado Wilder y calentamiento, la interfaz de indicadores, los límites OHLCV, la persistencia SQLite y la presentación Android. Después definir un incremento aislado con migración aditiva v10 y pruebas de bordes y series conocidas. No mezclar todavía Bollinger, VWAP, estrategias, señales ni backtesting.
