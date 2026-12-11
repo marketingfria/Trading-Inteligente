@@ -10,6 +10,7 @@ from app.db.models import (
     LedgerEntryModel,
     PaperCashReservationModel,
     PaperCostPolicyModel,
+    PaperOrderLifecycleModel,
     PaperOrderModel,
     PortfolioModel,
 )
@@ -45,6 +46,10 @@ def cash_estimate_state(tmp_path):
         )
         session.add(order)
         session.flush()
+        session.add(PaperOrderLifecycleModel(
+            id=str(uuid4()), order_id=order.id, status="AWAITING_PRICE",
+            version=1, updated_at=datetime.now(timezone.utc),
+        ))
         ids = (portfolio.id, order.id, symbol)
     try:
         yield (*ids, runtime.session_factory)
@@ -146,3 +151,32 @@ def test_estimate_is_read_only_and_creates_no_reservation_or_ledger_entry(cash_e
             session.query(LedgerEntryModel).count(),
         )
     assert after == before == (0, 0)
+
+
+def test_estimate_uses_lifecycle_not_legacy_order_status(cash_estimate_state):
+    _, order_id, symbol, session_factory = cash_estimate_state
+    with session_factory.begin() as session:
+        session.add(_policy(symbol))
+        order = session.get(PaperOrderModel, order_id)
+        order.status = "CANCELLED"
+
+    estimate = PaperCashEstimateService(session_factory).estimate_for_order(
+        __import__("uuid").UUID(order_id)
+    )
+    assert estimate.order_id == __import__("uuid").UUID(order_id)
+
+
+def test_estimate_fails_closed_when_lifecycle_is_missing(cash_estimate_state):
+    _, order_id, _, session_factory = cash_estimate_state
+    with session_factory.begin() as session:
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == order_id
+            )
+        )
+        session.delete(lifecycle)
+
+    with pytest.raises(UnsupportedCashEstimateOrderError):
+        PaperCashEstimateService(session_factory).estimate_for_order(
+            __import__("uuid").UUID(order_id)
+        )
