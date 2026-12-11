@@ -162,6 +162,23 @@ def test_rule_validation_rejects_stale_snapshot_and_old_version(tmp_path):
     assert store.validate(second["rule_id"], now=now)["validation_status"] == "VALIDATED"
 
 
+def test_older_approved_rule_is_not_active_after_newer_capture(tmp_path):
+    store = SQLiteMarketRulesStore(tmp_path / "paper.sqlite3")
+    now = datetime(2026, 12, 11, 0, 10, tzinfo=timezone.utc)
+    first = store.save(parse_binance_spot_market_rule(
+        _payload(), "BTCUSDT", captured_at="2026-12-11T00:00:00Z"
+    ))
+    store.validate(first["rule_id"], now=now)
+    store.approve(first["rule_id"], approved_by="Local user", approval_reason="Initial review.", now=now)
+    newer = store.save(parse_binance_spot_market_rule(
+        _payload(), "BTCUSDT", captured_at="2026-12-11T00:09:00Z"
+    ))
+    assert newer["version"] > first["version"]
+    assert store.approved("BTCUSDT") is None
+    with pytest.raises(LocalMarketRulesError, match="más reciente"):
+        store.validate(first["rule_id"], now=now)
+
+
 def test_rule_cannot_be_approved_without_validation_or_changed_after_approval(tmp_path):
     path = tmp_path / "paper.sqlite3"
     store = SQLiteMarketRulesStore(path)
