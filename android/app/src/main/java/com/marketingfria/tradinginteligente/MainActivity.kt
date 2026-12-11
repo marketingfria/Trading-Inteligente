@@ -21,10 +21,12 @@ class MainActivity : Activity() {
     private lateinit var walletValue: TextView
     private lateinit var marketValue: TextView
     private lateinit var analysisValue: TextView
+    private lateinit var technicalValue: TextView
     private lateinit var messageValue: TextView
     private lateinit var refreshButton: Button
     private lateinit var walletButton: Button
     private lateinit var marketButton: Button
+    private lateinit var technicalButton: Button
     private val worker = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,13 +56,20 @@ class MainActivity : Activity() {
         engineValue = addSection("MOTOR", "Consultando estado…")
         walletValue = addSection("CARTERA VIRTUAL", "Consultando saldo…")
         marketValue = addSection("DATOS DE MERCADO · BTC/USDT", "Sin consulta")
-        analysisValue = addSection("ANÁLISIS", "Inactivo")
+        analysisValue = addSection("VALIDACIÓN DE MERCADO", "Inactivo")
+        technicalValue = addSection("INDICADORES TÉCNICOS · BTC/USDT · 1m", "Sin análisis guardado")
 
         marketButton = Button(this).apply {
             text = "Consultar precio público BTC/USDT"
             setOnClickListener { fetchMarketSnapshot() }
         }
         content.addView(marketButton)
+
+        technicalButton = Button(this).apply {
+            text = "Analizar mercado (100 velas cerradas)"
+            setOnClickListener { analyzeMarketHistory() }
+        }
+        content.addView(technicalButton)
 
         messageValue = TextView(this).apply {
             textSize = 13f
@@ -154,6 +163,7 @@ class MainActivity : Activity() {
             "DATA_READY" -> "Datos válidos · estrategia todavía no activada"
             else -> "Bloqueado · " + analysis.optString("message", "datos no disponibles")
         }
+        renderTechnicalAnalysis(data.optJSONObject("technical_analysis"))
         messageValue.text = data.optString("message")
     }
 
@@ -182,6 +192,65 @@ class MainActivity : Activity() {
                 }
                 setBusy(false)
             }
+        }
+    }
+
+    private fun analyzeMarketHistory() {
+        setBusy(true)
+        technicalValue.text = "Descargando y validando velas públicas…"
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "fetch_and_analyze_market_history",
+                        filesDir.absolutePath,
+                        "BTCUSDT",
+                        "1m",
+                        100
+                    ).toString()
+                )
+                val dashboard = JSONObject(
+                    module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()
+                )
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "READY") {
+                        Toast.makeText(this, "No se pudo actualizar el análisis", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure { error ->
+                    messageValue.text = error.message ?: "No se pudo analizar el mercado."
+                    Toast.makeText(this, "Análisis no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun renderTechnicalAnalysis(data: JSONObject?) {
+        if (data == null) {
+            technicalValue.text = "Sin análisis local guardado. Pulsa Analizar mercado."
+            return
+        }
+        val indicators = data.optJSONObject("indicators") ?: JSONObject()
+        technicalValue.text = buildString {
+            append("Estado: ").append(data.optString("status", "UNKNOWN"))
+            append("\\nVelas cerradas: ").append(data.optInt("bar_count"))
+            append("\\nÚltimo cierre: ").append(data.optString("last_close")).append(" USDT")
+            append("\\nRSI(14): ").append(indicators.optString("rsi_14"))
+            append("\\nEMA(12): ").append(indicators.optString("ema_12"))
+            append("\\nEMA(26): ").append(indicators.optString("ema_26"))
+            append("\\nMACD: ").append(indicators.optString("macd_12_26"))
+            append("\\nSeñal MACD(9): ").append(indicators.optString("macd_signal_9"))
+            append("\\nHistograma: ").append(indicators.optString("macd_histogram"))
+            append("\\nÚltima vela: ").append(data.optString("last_closed_at"))
+            append("\\nCalculado: ").append(data.optString("calculated_at"))
+            append("\\nSin señal ni autorización de operaciones.")
         }
     }
 
@@ -264,6 +333,7 @@ class MainActivity : Activity() {
         refreshButton.isEnabled = !busy
         walletButton.isEnabled = !busy
         marketButton.isEnabled = !busy
+        technicalButton.isEnabled = !busy
     }
 
     override fun onDestroy() {
