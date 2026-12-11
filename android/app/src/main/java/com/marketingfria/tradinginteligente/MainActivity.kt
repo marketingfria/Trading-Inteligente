@@ -69,7 +69,7 @@ class MainActivity : Activity() {
                             else -> result.optString("paper_database_process_persistence")
                         }
                     )
-                    append("\\n")
+                    append("\n")
                     append("Ed25519: ").append(result.optString("ed25519"))
                     append("\n")
                     append("Claves SQLite: ").append(result.optString("trusted_keys"))
@@ -87,7 +87,7 @@ class MainActivity : Activity() {
                     append(result.optString("message"))
                 }
             } catch (error: Exception) {
-                "Error de compatibilidad\\n${error.javaClass.simpleName}: ${error.message}"
+                "Error de compatibilidad\n${error.javaClass.simpleName}: ${error.message}"
             }
 
             runOnUiThread {
