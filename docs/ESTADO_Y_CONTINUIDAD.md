@@ -1304,3 +1304,19 @@ La política de riesgo sigue sin estar conectada al dashboard Android ni al eval
 **Límites mantenidos:** PAPER, motor STOPPED, sin claves de exchange ni órdenes reales. Mostrar una política APPROVED no autoriza reservas, fills ni ejecución; la fachada informa explícitamente `execution_authorized=false`. No se añadió formulario ni se inventaron límites. No se instaló APK ni se modificó `.test2`.
 
 **Siguiente auditoría:** revisar la frontera entre política de riesgo aprobada y evaluación/reserva PAPER. Primero mapear todos los puntos donde se crean reservas y se evalúan órdenes; comprobar que no haya camino que ignore los límites, que la política aplicada quede identificada por versión y que la ausencia de política aprobada bloquee cualquier evaluación que dependa de ella. No habilitar fills ni ejecución como parte de esta auditoría.
+
+
+## Auditoría inicial: órdenes locales Android y frontera de reservas (11 dic 2026)
+
+Revisión de `engine/trading_engine/local_order_store.py`, `paper_lifecycle.py`, `android_app.py` y pruebas locales:
+
+- `SQLitePaperOrderStore.create` persiste únicamente intenciones Spot `BUY/LONG`, exige cartera PAPER inicializada y utiliza idempotencia transaccional.
+- La orden nace en `AWAITING_PRICE`; cancelación solo desde ese estado y con evento append-only.
+- El módulo declara explícitamente que no reserva efectivo, no evalúa riesgo, no crea fills/posiciones y no ejecuta órdenes.
+- Las pruebas verifican que crear/cancelar intenciones no cambia el libro de efectivo y que las tablas de reservas/fills no existen en esta fase.
+- `paper_lifecycle.py` contiene aritmética pura para remanentes y validación de progreso de fills, pero no persiste movimientos ni autoriza su aplicación.
+- Por tanto, la política local de riesgo recién mostrada en el dashboard no tiene aún un consumidor de reservas Android. No debe conectarse a una ruta inexistente ni inferirse que una orden `AWAITING_PRICE` ha sido evaluada o aprobada.
+
+**Decisión técnica:** mantener el estado actual. No crear reservas, fills, posiciones ni un evaluador parcial como parte de esta auditoría. El siguiente diseño deberá hacer que toda evaluación/reserva PAPER lea una versión aprobada e identificable de política de riesgo dentro de la misma frontera transaccional que valide cartera, cotización, reglas de mercado y costes. La ausencia, obsolescencia o incompatibilidad de la política debe bloquear la operación. La evaluación deberá registrar la versión exacta aplicada y no habilitar ejecución real.
+
+No se ha cambiado el código funcional en esta auditoría. PR #3 permanece sin fusionar; no se ha instalado APK ni tocado `.test2`.
