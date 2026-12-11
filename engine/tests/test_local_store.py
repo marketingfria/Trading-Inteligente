@@ -101,7 +101,7 @@ def test_deposit_and_withdrawal_are_signed_append_only_movements(tmp_path):
     assert deposit.amount == Decimal("50")
     assert withdrawal.amount == Decimal("-20.25")
     assert store.snapshot().ledger_balance == Decimal("1029.75")
-    assert store.snapshot().ledger_entries == 2
+    assert store.snapshot().ledger_entries == 3
 
 
 def test_same_idempotency_key_and_payload_returns_original_entry(tmp_path):
