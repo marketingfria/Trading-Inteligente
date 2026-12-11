@@ -14,6 +14,8 @@ from trading_engine.local_store import (
     SQLitePaperStore,
 )
 from trading_engine.runtime import TradingEngine
+from trading_engine.market_data import fetch_public_ticker_json
+from trading_engine.market_data_store import SQLiteMarketDataStore
 
 
 def _store_path(private_data_dir: str) -> Path:
@@ -24,6 +26,8 @@ def dashboard_snapshot(private_data_dir: str) -> str:
     """Return a JSON-safe dashboard snapshot without inventing wallet funds."""
     engine = TradingEngine().snapshot()
     store = SQLitePaperStore(_store_path(private_data_dir))
+    market_store = SQLiteMarketDataStore(_store_path(private_data_dir))
+    market = market_store.snapshot("BTCUSDT")
     wallet: dict[str, object]
     try:
         portfolio = store.snapshot()
@@ -49,7 +53,8 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             "live_trading_enabled": engine.live_trading_enabled,
             "connected": engine.connected,
             "wallet": wallet,
-            "market_data_status": "NOT_CONNECTED",
+            "market_data_status": market["feed_health"]["status"],
+            "market_data": market,
             "analysis_status": "INACTIVE",
             "message": "El motor permanece detenido; esta versión no ejecuta operaciones.",
         },
@@ -75,3 +80,39 @@ def create_paper_wallet(private_data_dir: str, initial_balance: str) -> str:
         separators=(",", ":"),
         sort_keys=True,
     )
+
+
+def fetch_and_store_market_ticker(private_data_dir: str, symbol: str = "BTCUSDT") -> str:
+    """Fetch one public ticker, persist it, and record durable feed health."""
+    market_store = SQLiteMarketDataStore(_store_path(private_data_dir))
+    try:
+        quote = json.loads(fetch_public_ticker_json(symbol))
+        persistence_status = market_store.save_quote(quote)
+        snapshot = market_store.snapshot(symbol)
+        return json.dumps(
+            {
+                "status": quote["status"],
+                "persistence_status": persistence_status,
+                "latest_quote": snapshot["latest_quote"],
+                "feed_health": snapshot["feed_health"],
+                "message": "Cotización validada y estado local actualizado.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    except Exception as exc:
+        # Store only the exception class, not raw network text or sensitive data.
+        market_store.record_failure(symbol, type(exc).__name__)
+        snapshot = market_store.snapshot(symbol)
+        return json.dumps(
+            {
+                "status": "ERROR",
+                "persistence_status": "NOT_SAVED",
+                "latest_quote": snapshot["latest_quote"],
+                "feed_health": snapshot["feed_health"],
+                "error_code": type(exc).__name__,
+                "message": "No se pudo obtener una cotización válida. Se conserva el último dato guardado.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
