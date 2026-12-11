@@ -51,7 +51,10 @@ def test_saves_and_reopens_latest_analysis_from_local_sqlite(tmp_path):
 def test_new_analysis_replaces_only_same_symbol_and_interval(tmp_path):
     store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
     store.save(_analysis())
-    updated = _analysis(last_close="65100", bar_count=120)
+    updated = _analysis(
+        last_close="65100", bar_count=120,
+        last_closed_at="2026-01-01T00:02:00+00:00",
+    )
     saved = store.save(updated)
 
     assert saved["last_close"] == "65100"
@@ -90,3 +93,19 @@ def test_database_schema_is_version_four_and_analysis_is_durable(tmp_path):
         assert connection.execute(
             "SELECT COUNT(*) FROM market_analysis_latest"
         ).fetchone()[0] == 1
+
+
+def test_older_or_duplicate_candle_snapshot_cannot_replace_newer_analysis(tmp_path):
+    store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
+    newest = _analysis(last_close="66000", last_closed_at="2026-01-01T00:05:00+00:00")
+    older = _analysis(last_close="64000", last_closed_at="2026-01-01T00:04:00+00:00")
+    store.save(newest)
+
+    saved_older = store.save(older)
+    saved_duplicate = store.save(newest)
+    current = store.snapshot("BTCUSDT", "1m")
+
+    assert saved_older["last_close"] == "66000"
+    assert saved_duplicate["last_close"] == "66000"
+    assert current["last_closed_at"] == "2026-01-01T00:05:00Z"
+    assert current["last_close"] == "66000"
