@@ -10,7 +10,8 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import sqlite3
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Mapping
 
 from trading_engine.android_database import connect_local_database_readonly
 from trading_engine.local_store import canonical_decimal
@@ -23,21 +24,30 @@ class LocalSnapshotError(RuntimeError):
 @dataclass(frozen=True, slots=True)
 class LocalReadSnapshot:
     captured_at: str
-    portfolio: dict[str, Any] | None
-    market_data: dict[str, Any]
-    market_rules: tuple[dict[str, Any], ...]
-    cost_policies: tuple[dict[str, Any], ...]
-    risk_policies: tuple[dict[str, Any], ...]
-    orders: tuple[dict[str, Any], ...]
-    technical_analysis: tuple[dict[str, Any], ...]
+    portfolio: Mapping[str, Any] | None
+    market_data: Mapping[str, Any]
+    market_rules: tuple[Mapping[str, Any], ...]
+    cost_policies: tuple[Mapping[str, Any], ...]
+    risk_policies: tuple[Mapping[str, Any], ...]
+    orders: tuple[Mapping[str, Any], ...]
+    technical_analysis: tuple[Mapping[str, Any], ...]
     unavailable_domains: tuple[str, ...] = ("cash_reservations", "fills", "asset_inventory")
 
 
-def _dict_rows(rows) -> tuple[dict[str, Any], ...]:
-    return tuple(dict(row) for row in rows)
+def _freeze(value: Any) -> Any:
+    """Recursively freeze snapshot containers so callers cannot mutate a read."""
+    if isinstance(value, dict):
+        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze(item) for item in value)
+    return value
 
 
-def _ledger_snapshot(connection: sqlite3.Connection) -> dict[str, Any] | None:
+def _dict_rows(rows) -> tuple[Mapping[str, Any], ...]:
+    return tuple(_freeze(dict(row)) for row in rows)
+
+
+def _ledger_snapshot(connection: sqlite3.Connection) -> Mapping[str, Any] | None:
     portfolios = connection.execute(
         "SELECT portfolio_id, currency, created_at FROM paper_portfolios ORDER BY created_at, portfolio_id"
     ).fetchall()
@@ -75,13 +85,13 @@ def _ledger_snapshot(connection: sqlite3.Connection) -> dict[str, Any] | None:
         balance += amount
     if initial[0]["amount"] is None or Decimal(initial[0]["amount"]) <= 0 or balance < 0:
         raise LocalSnapshotError("El saldo reconstruido del ledger no es válido.")
-    return {
+    return _freeze({
         "portfolio_id": portfolio["portfolio_id"],
         "currency": portfolio["currency"],
         "ledger_balance": str(balance),
         "ledger_entries": len(entries),
         "initial_deposit_count": len(initial),
-    }
+    })
 
 
 def _read_market_data(connection: sqlite3.Connection, symbol: str, now: datetime) -> dict[str, Any]:
@@ -103,10 +113,27 @@ def _read_market_data(connection: sqlite3.Connection, symbol: str, now: datetime
         try:
             source = datetime.fromisoformat(quote_data["source_event_at"].replace("Z", "+00:00"))
             received = datetime.fromisoformat(quote_data["received_at"].replace("Z", "+00:00"))
-            if source.tzinfo is None or received.tzinfo is None:
+            if source.tzinfo is None or source.utcoffset() is None:
                 raise ValueError
-            bid, ask, last = (Decimal(quote_data[key]) for key in ("bid", "ask", "last"))
+            if received.tzinfo is None or received.utcoffset() is None:
+                raise ValueError
+            bid, ask, last = (
+                Decimal(canonical_decimal(quote_data[key]))
+                for key in ("bid", "ask", "last")
+            )
             if any(not value.is_finite() or value <= 0 for value in (bid, ask, last)) or bid > ask:
+                raise ValueError
+            receive_delta_ms = int(
+                (received.astimezone(timezone.utc) - source.astimezone(timezone.utc)).total_seconds() * 1000
+            )
+            persisted_age_ms = quote_data["age_ms"]
+            if isinstance(persisted_age_ms, bool) or not isinstance(persisted_age_ms, int):
+                raise ValueError
+            if receive_delta_ms < -3000 or receive_delta_ms > 15000:
+                raise ValueError
+            if max(0, receive_delta_ms) != persisted_age_ms:
+                raise ValueError
+            if (received.astimezone(timezone.utc) - now).total_seconds() > 3:
                 raise ValueError
         except (ValueError, TypeError, InvalidOperation, KeyError) as exc:
             raise LocalSnapshotError("La cotización persistida es inválida.") from exc
@@ -118,7 +145,7 @@ def _read_market_data(connection: sqlite3.Connection, symbol: str, now: datetime
         if quote_data["status"] == "STALE" and health_data["status"] == "FRESH":
             # A read snapshot must not persist the derived STALE state.
             health_data["status"] = "STALE"
-    return {"latest_quote": quote_data, "feed_health": health_data}
+    return _freeze({"latest_quote": quote_data, "feed_health": health_data})
 
 
 def read_local_snapshot(
