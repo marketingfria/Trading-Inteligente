@@ -162,8 +162,10 @@ def test_retired_policy_cannot_be_reapproved(approval_state):
         {"symbol": "BTCUSDT", "quote_currency": "USDC"},
         {"fee_rate": Decimal("-0.01")},
         {"fee_rate": Decimal("1")},
+        {"fee_rate": Decimal("0.00000000001")},
         {"slippage_buffer_rate": Decimal("-0.01")},
         {"slippage_buffer_rate": Decimal("1")},
+        {"slippage_buffer_rate": Decimal("0.00000000001")},
     ],
 )
 def test_invalid_policy_inputs_are_rejected(values, approval_state):

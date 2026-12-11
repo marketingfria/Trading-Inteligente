@@ -81,6 +81,13 @@ class PaperCostPolicyApprovalService:
             or slippage_buffer_rate >= 1
         ):
             raise CostPolicyInputError("Las tasas deben estar entre 0 inclusive y 1 exclusive.")
+        if (
+            fee_rate.as_tuple().exponent < -10
+            or slippage_buffer_rate.as_tuple().exponent < -10
+        ):
+            raise CostPolicyInputError(
+                "Las tasas superan la precisión Numeric(12,10) soportada (10 decimales)."
+            )
 
         try:
             with self._session_factory.begin() as session:
