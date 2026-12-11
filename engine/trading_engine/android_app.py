@@ -24,6 +24,7 @@ from trading_engine.market_analysis import evaluate_market_data_readiness
 from trading_engine.market_history import fetch_public_ohlcv
 from trading_engine.technical_indicators import calculate_technical_indicators
 from trading_engine.technical_analysis_store import SQLiteTechnicalAnalysisStore
+from trading_engine.market_rules import SQLiteMarketRulesStore, fetch_public_spot_market_rule
 
 
 def _store_path(private_data_dir: str) -> Path:
@@ -39,6 +40,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
     analysis = evaluate_market_data_readiness(market)
     technical_store = SQLiteTechnicalAnalysisStore(_store_path(private_data_dir))
     latest_technical_analysis = technical_store.snapshot("BTCUSDT", "1m")
+    market_rules = SQLiteMarketRulesStore(_store_path(private_data_dir)).latest("BTCUSDT")
     wallet: dict[str, object]
     try:
         portfolio = store.snapshot()
@@ -72,6 +74,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             "analysis_status": analysis["status"],
             "analysis": analysis,
             "technical_analysis": latest_technical_analysis,
+            "market_rules": market_rules,
             "paper_orders": paper_orders,
             "message": "El motor permanece detenido; esta versión no ejecuta operaciones.",
         },
@@ -225,6 +228,38 @@ def fetch_and_analyze_market_history(
                 "analysis": previous,
                 "error_code": type(exc).__name__,
                 "message": "No se pudo completar un nuevo análisis. Se conserva el último análisis local válido.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+
+
+
+def fetch_and_store_public_market_rules(private_data_dir: str, symbol: str = "BTCUSDT") -> str:
+    """Capture public Binance Spot filters into a versioned DRAFT/PENDING snapshot."""
+    store = SQLiteMarketRulesStore(_store_path(private_data_dir))
+    try:
+        rule = fetch_public_spot_market_rule(symbol)
+        saved = store.save(rule)
+        return json.dumps(
+            {
+                "status": "SAVED",
+                "rule": saved,
+                "message": "Reglas públicas capturadas y guardadas como borrador pendiente; no están aprobadas.",
+                "execution_authorized": False,
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    except Exception as exc:
+        previous = store.latest(symbol) if symbol.endswith("USDT") else None
+        return json.dumps(
+            {
+                "status": "ERROR",
+                "rule": previous,
+                "error_code": type(exc).__name__,
+                "message": "No se pudieron actualizar las reglas. Se conserva la última versión local.",
+                "execution_authorized": False,
             },
             separators=(",", ":"),
             sort_keys=True,
