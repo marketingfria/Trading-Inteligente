@@ -619,23 +619,23 @@ class MainActivity : Activity() {
         }
         riskPolicyValue.text = buildString {
             append("Versión ").append(latest.optInt("version"))
-            append("\\nEstado: ").append(latest.optString("status"))
+            append("\nEstado: ").append(latest.optString("status"))
             append(" / ").append(latest.optString("validation_status"))
-            append("\\nRiesgo máximo por operación: ").append(latest.optString("max_risk_per_trade_percent")).append("%")
-            append("\\nExposición máxima: ").append(latest.optString("max_open_exposure_percent")).append("%")
-            append("\\nPérdida diaria máxima: ").append(latest.optString("max_daily_loss_percent")).append("%")
-            append("\\nÓrdenes abiertas máximas: ").append(latest.optInt("max_open_orders"))
-            append("\\nAntigüedad máxima de cotización: ").append(latest.optInt("max_quote_age_seconds")).append(" s")
-            append("\\nSpread máximo: ").append(latest.optString("max_spread_bps")).append(" bps")
-            append("\\nSímbolos: ").append(latest.optString("allowed_symbols_json"))
-            append("\\nTipos de orden: ").append(latest.optString("allowed_order_types_json"))
+            append("\nRiesgo máximo por operación: ").append(latest.optString("max_risk_per_trade_percent")).append("%")
+            append("\nExposición máxima: ").append(latest.optString("max_open_exposure_percent")).append("%")
+            append("\nPérdida diaria máxima: ").append(latest.optString("max_daily_loss_percent")).append("%")
+            append("\nÓrdenes abiertas máximas: ").append(latest.optInt("max_open_orders"))
+            append("\nAntigüedad máxima de cotización: ").append(latest.optInt("max_quote_age_seconds")).append(" s")
+            append("\nSpread máximo: ").append(latest.optString("max_spread_bps")).append(" bps")
+            append("\nSímbolos: ").append(latest.optString("allowed_symbols_json"))
+            append("\nTipos de orden: ").append(latest.optString("allowed_order_types_json"))
             if (approved != null) {
-                append("\\nAprobada por: ").append(approved.optString("approved_by"))
-                append("\\nMotivo: ").append(approved.optString("approval_reason"))
+                append("\nAprobada por: ").append(approved.optString("approved_by"))
+                append("\nMotivo: ").append(approved.optString("approval_reason"))
             } else {
-                append("\\nSin política aprobada.")
+                append("\nSin política aprobada.")
             }
-            append("\\nSolo lectura: no autoriza reservas, órdenes ni ejecución.")
+            append("\nSolo lectura: no autoriza reservas, órdenes ni ejecución.")
         }
     }
 
