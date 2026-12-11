@@ -127,7 +127,7 @@ class MainActivity : Activity() {
         content.addView(costPolicyApprovalButton)
 
         technicalButton = Button(this).apply {
-            text = "Analizar mercado (100 velas cerradas)"
+            text = "Analizar mercado (500 velas cerradas)"
             setOnClickListener { analyzeMarketHistory() }
         }
         content.addView(technicalButton)
@@ -792,7 +792,7 @@ class MainActivity : Activity() {
                         filesDir.absolutePath,
                         "BTCUSDT",
                         "1m",
-                        100
+                        500
                     ).toString()
                 )
                 val dashboard = readDashboardSnapshot {
@@ -835,6 +835,9 @@ class MainActivity : Activity() {
             append("\nRSI(14): ").append(indicators.optString("rsi_14"))
             append("\nEMA(12): ").append(indicators.optString("ema_12"))
             append("\nEMA(26): ").append(indicators.optString("ema_26"))
+            append("\nEMA(50): ").append(if (indicators.isNull("ema_50")) "Calentando" else indicators.optString("ema_50"))
+            append("\nEMA(200): ").append(if (indicators.isNull("ema_200")) "Calentando (requiere 200 velas)" else indicators.optString("ema_200"))
+            append("\nATR(14): ").append(indicators.optString("atr_14"))
             append("\nMACD: ").append(indicators.optString("macd_12_26"))
             append("\nSeñal MACD(9): ").append(indicators.optString("macd_signal_9"))
             append("\nHistograma: ").append(indicators.optString("macd_histogram"))
