@@ -407,7 +407,8 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
                 max_spread_bps, allowed_symbols_json, allowed_order_types_json,
                 created_at
             ON paper_local_risk_policies
-            BEGIN SELECT RAISE(ABORT, 'local risk policy content is immutable'); END""",
+            WHEN OLD.status <> 'DRAFT' OR OLD.validation_status <> 'PENDING'
+            BEGIN SELECT RAISE(ABORT, 'validated local risk policy content is immutable'); END""",
             """CREATE TRIGGER paper_local_risk_policy_validation_transition
             BEFORE UPDATE OF validation_status ON paper_local_risk_policies
             WHEN NOT (
