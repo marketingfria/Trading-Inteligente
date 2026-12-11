@@ -5,7 +5,7 @@ signals, risk approvals, orders, or execution state are accepted here.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
 import sqlite3
@@ -14,7 +14,9 @@ from typing import Any
 from .android_database import connect_local_database
 
 _SYMBOL = re.compile(r"^[A-Z0-9]{5,20}$")
-_INTERVAL = re.compile(r"^[1-9][mhdwM]$")
+_INTERVAL = re.compile(r"^[1-9][0-9]?[mhdwM]$")
+_INTERVAL_MS = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000, "M": 2_592_000_000}
+_FRESHNESS_GRACE_MS = 5_000
 
 
 class TechnicalAnalysisStoreError(ValueError):
@@ -131,7 +133,8 @@ class SQLiteTechnicalAnalysisStore:
             connection.close()
 
     def snapshot(
-        self, symbol: str, interval: str, *, connection: sqlite3.Connection | None = None
+        self, symbol: str, interval: str, *, connection: sqlite3.Connection | None = None,
+        now: datetime | None = None,
     ) -> dict[str, Any] | None:
         if not isinstance(symbol, str) or _SYMBOL.fullmatch(symbol) is None:
             raise TechnicalAnalysisStoreError("Símbolo no válido.")
@@ -155,11 +158,31 @@ class SQLiteTechnicalAnalysisStore:
                 key: result.pop(key)
                 for key in ("rsi_14", "ema_12", "ema_26", "macd_12_26", "macd_signal_9", "macd_histogram")
             }
+            current_time = now or datetime.now(timezone.utc)
+            if current_time.tzinfo is None or current_time.utcoffset() is None:
+                raise TechnicalAnalysisStoreError("La hora de lectura debe incluir zona horaria.")
+            current_time = current_time.astimezone(timezone.utc)
+            closed_at = datetime.fromisoformat(result["last_closed_at"].replace("Z", "+00:00"))
+            age_ms = int((current_time - closed_at).total_seconds() * 1000)
+            interval_value = int(interval[:-1])
+            interval_unit = interval[-1]
+            interval_ms = interval_value * _INTERVAL_MS[interval_unit]
+            freshness_limit_ms = (2 * interval_ms) + _FRESHNESS_GRACE_MS
+            freshness_status = (
+                "FRESH" if 0 <= age_ms <= freshness_limit_ms else "STALE"
+            )
             result.update({
+                "age_ms": age_ms,
+                "freshness_status": freshness_status,
+                "freshness_limit_ms": freshness_limit_ms,
                 "recommendation": None,
                 "strategy_evaluation_enabled": False,
                 "execution_authorized": False,
-                "message": "Último análisis local de indicadores; no es una señal de compra o venta.",
+                "message": (
+                    "Último análisis local; no es una señal de compra o venta."
+                    if freshness_status == "FRESH"
+                    else "El análisis guardado está desactualizado; actualiza las velas antes de usarlo."
+                ),
             })
             return result
         finally:
