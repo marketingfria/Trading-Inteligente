@@ -94,6 +94,8 @@ def test_rejects_gapped_history_even_if_dataset_object_is_constructed():
 
 
 @pytest.mark.parametrize("count,ema50_ready,ema200_ready", [
+    (49, False, False),
+    (50, True, False),
     (199, True, False),
     (200, True, True),
     (500, True, True),
