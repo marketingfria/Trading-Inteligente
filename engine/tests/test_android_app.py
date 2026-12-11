@@ -500,8 +500,10 @@ def test_dashboard_evaluates_each_order_against_its_own_symbol_and_stays_blocked
         allowed_order_types=["LIMIT"],
     )
     newer_cost = costs.create_draft("BTCUSDT", "0.0015", "0.0025")
+    newer_rule_payload = json_module.loads(json_module.dumps(payload))
+    newer_rule_payload["symbols"][0]["filters"][0]["tickSize"] = "0.02"
     newer_rule = parse_binance_spot_market_rule(
-        json_module.dumps(payload).encode(), "BTCUSDT", captured_at=timestamp
+        json_module.dumps(newer_rule_payload).encode(), "BTCUSDT", captured_at=timestamp
     )
     rules.save(newer_rule)
 
