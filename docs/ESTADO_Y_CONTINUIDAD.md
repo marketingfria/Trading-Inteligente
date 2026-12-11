@@ -1491,3 +1491,38 @@ El cambio evita presentar datos anteriores como actuales cuando SQLite no puede 
 - PAPER continúa detenido; sin dinero real, claves privadas ni órdenes reales.
 - No se añadieron reservas, fills, inventario contable ni ejecución.
 - **Siguiente paso:** auditar los demás flujos de acciones Android que refrescan el dashboard para asegurar que un error posterior a una operación tampoco deje datos anteriores presentados como vigentes. Después, avanzar con contratos puros y pruebas deterministas de evaluación PAPER informativa, sin efectos económicos.
+
+
+## Manejo uniforme de fallos de snapshot desde acciones Android (11 dic 2026)
+
+**Commit de código:** `4298bdcd9013b06d82acfbf9856a36b690eea145`.
+
+### Auditoría y cambio
+
+Se revisaron las rutas Android que ejecutan una acción y después vuelven a leer `dashboard_snapshot`: consulta de mercado, reglas, validación/aprobación de reglas, borrador/aprobación de costes, análisis técnico, creación de cartera, creación/cancelación de órdenes y actualización manual.
+
+Antes, algunas de esas rutas mostraban un error de acción pero dejaban los valores del dashboard anterior sin distinguir si la lectura posterior había fallado. También había un mensaje que decía que se conservaba el último registro de reglas, aunque el estado de snapshot podía no haberse podido verificar.
+
+Se añadió un wrapper `readDashboardSnapshot` que identifica específicamente las excepciones producidas al leer el snapshot:
+
+- Si falla la lectura del snapshot, la interfaz llama a `showDashboardUnavailable`, limpia identificadores operativos y bloquea acciones dependientes.
+- Si falla la acción previa (por ejemplo, una consulta de red o una validación rechazada por error), conserva el último snapshot que sí se había validado y muestra el error de esa acción.
+- Las llamadas a `dashboard_snapshot` de la actividad pasan por el wrapper; la actualización manual también utiliza el mismo mecanismo.
+- Se retiró el mensaje que sugería conservar reglas previas en una ruta donde el nuevo snapshot no podía verificarse.
+
+Este ajuste es deliberadamente conservador: no cambia reglas, políticas, cartera ni órdenes, y no crea movimientos ni efectos económicos.
+
+### CI
+
+Al registrar esta entrada, los runs del commit exacto están en ejecución:
+- Android prototype checks: [run 48801024760](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48801024760).
+- Python checks: [run 48801024656](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48801024656).
+
+No declarar el cambio validado hasta comprobar la conclusión de ambos runs. Android está compilando el APK debug ARM64/ARMv7; Python ya superó migraciones SQLite/PostgreSQL y configuración Docker, y está construyendo la imagen de backend.
+
+### Límites y siguiente paso
+
+- No se solicita instalar APK ni repetir pruebas físicas.
+- No se modifica `.test2` ni sus datos; PR #3 permanece abierto/draft y sin fusionar.
+- PAPER continúa detenido; sin dinero real, claves privadas ni órdenes reales.
+- Tras CI, actualizar este registro con el resultado real y continuar con el contrato puro de evaluación PAPER informativa y sus pruebas deterministas. No conectar reservas, fills ni lifecycle ejecutable.
