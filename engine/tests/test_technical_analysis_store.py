@@ -109,3 +109,52 @@ def test_older_or_duplicate_candle_snapshot_cannot_replace_newer_analysis(tmp_pa
     assert saved_duplicate["last_close"] == "66000"
     assert current["last_closed_at"] == "2026-01-01T00:05:00Z"
     assert current["last_close"] == "66000"
+
+
+def test_snapshot_reports_freshness_using_interval_aware_age(tmp_path):
+    store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
+    store.save(_analysis(last_closed_at="2026-01-01T00:01:00+00:00"))
+
+    fresh = store.snapshot(
+        "BTCUSDT", "1m",
+        now=datetime(2026, 1, 1, 0, 2, 0, tzinfo=timezone.utc),
+    )
+    stale = store.snapshot(
+        "BTCUSDT", "1m",
+        now=datetime(2026, 1, 1, 0, 3, 10, tzinfo=timezone.utc),
+    )
+    future = store.snapshot(
+        "BTCUSDT", "1m",
+        now=datetime(2026, 1, 1, 0, 0, 50, tzinfo=timezone.utc),
+    )
+
+    assert fresh["freshness_status"] == "FRESH"
+    assert fresh["age_ms"] == 60_000
+    assert fresh["freshness_limit_ms"] == 125_000
+    assert stale["freshness_status"] == "STALE"
+    assert stale["age_ms"] == 130_000
+    assert future["freshness_status"] == "STALE"
+    assert future["age_ms"] == -10_000
+
+
+def test_reopened_old_analysis_is_marked_stale_not_deleted(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    SQLiteTechnicalAnalysisStore(path).save(
+        _analysis(last_closed_at="2026-01-01T00:01:00+00:00")
+    )
+
+    reopened = SQLiteTechnicalAnalysisStore(path).snapshot(
+        "BTCUSDT", "1m",
+        now=datetime(2026, 1, 1, 0, 10, 0, tzinfo=timezone.utc),
+    )
+
+    assert reopened["freshness_status"] == "STALE"
+    assert reopened["last_close"] == "65000.125"
+    assert reopened["indicators"]["rsi_14"] == "55.25"
+
+
+def test_snapshot_rejects_naive_clock_for_freshness(tmp_path):
+    store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
+    store.save(_analysis())
+    with pytest.raises(TechnicalAnalysisStoreError, match="zona horaria"):
+        store.snapshot("BTCUSDT", "1m", now=datetime(2026, 1, 1))
