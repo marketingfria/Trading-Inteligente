@@ -242,17 +242,17 @@ class MainActivity : Activity() {
             val freshness = data.optString("freshness_status", "UNKNOWN")
             append("Estado del análisis: ").append(freshness)
             append(" · antigüedad: ").append(data.optLong("age_ms")).append(" ms")
-            append("\\nVelas cerradas: ").append(data.optInt("bar_count"))
-            append("\\nÚltimo cierre: ").append(data.optString("last_close")).append(" USDT")
-            append("\\nRSI(14): ").append(indicators.optString("rsi_14"))
-            append("\\nEMA(12): ").append(indicators.optString("ema_12"))
-            append("\\nEMA(26): ").append(indicators.optString("ema_26"))
-            append("\\nMACD: ").append(indicators.optString("macd_12_26"))
-            append("\\nSeñal MACD(9): ").append(indicators.optString("macd_signal_9"))
-            append("\\nHistograma: ").append(indicators.optString("macd_histogram"))
-            append("\\nÚltima vela: ").append(data.optString("last_closed_at"))
-            append("\\nCalculado: ").append(data.optString("calculated_at"))
-            append("\\nSin señal ni autorización de operaciones.")
+            append("\nVelas cerradas: ").append(data.optInt("bar_count"))
+            append("\nÚltimo cierre: ").append(data.optString("last_close")).append(" USDT")
+            append("\nRSI(14): ").append(indicators.optString("rsi_14"))
+            append("\nEMA(12): ").append(indicators.optString("ema_12"))
+            append("\nEMA(26): ").append(indicators.optString("ema_26"))
+            append("\nMACD: ").append(indicators.optString("macd_12_26"))
+            append("\nSeñal MACD(9): ").append(indicators.optString("macd_signal_9"))
+            append("\nHistograma: ").append(indicators.optString("macd_histogram"))
+            append("\nÚltima vela: ").append(data.optString("last_closed_at"))
+            append("\nCalculado: ").append(data.optString("calculated_at"))
+            append("\nSin señal ni autorización de operaciones.")
         }
     }
 
@@ -266,11 +266,11 @@ class MainActivity : Activity() {
             buildString {
                 append("Última cotización guardada\\n")
                 append("Último: ").append(quote.optString("last")).append(" USDT")
-                append("\\nBid: ").append(quote.optString("bid"))
+                append("\nBid: ").append(quote.optString("bid"))
                 append(" · Ask: ").append(quote.optString("ask"))
-                append("\\nRecibida hace ").append(quote.optLong("age_ms")).append(" ms")
-                append("\\nEvento: ").append(quote.optString("source_event_at"))
-                append("\\nEstado del feed: ").append(feedStatus)
+                append("\nRecibida hace ").append(quote.optLong("age_ms")).append(" ms")
+                append("\nEvento: ").append(quote.optString("source_event_at"))
+                append("\nEstado del feed: ").append(feedStatus)
             }
         }
     }
