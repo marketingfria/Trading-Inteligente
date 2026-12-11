@@ -70,8 +70,80 @@ def _atr_wilder(bars: tuple[OHLCVBar, ...], period: int = 14) -> Decimal:
     return average
 
 
+
+def _adx_wilder(
+    bars: tuple[OHLCVBar, ...], period: int = 14
+) -> tuple[Decimal | None, Decimal | None, Decimal | None, Decimal | None]:
+    """Return latest +DI, -DI, DX and ADX using Wilder's directional system.
+
+    The first directional observation uses bars[0] as the reference candle.
+    Initial smoothed sums use the first period directional observations;
+    the first ADX is the SMA of period DX values. ADX(14) first exists
+    with 28 closed candles.
+    """
+    if len(bars) <= period:
+        return None, None, None, None
+
+    true_ranges: list[Decimal] = []
+    plus_movements: list[Decimal] = []
+    minus_movements: list[Decimal] = []
+    for index in range(1, len(bars)):
+        current = bars[index]
+        previous = bars[index - 1]
+        up_move = current.high - previous.high
+        down_move = previous.low - current.low
+        plus_movements.append(
+            up_move if up_move > down_move and up_move > 0 else Decimal("0")
+        )
+        minus_movements.append(
+            down_move if down_move > up_move and down_move > 0 else Decimal("0")
+        )
+        true_ranges.append(max(
+            current.high - current.low,
+            abs(current.high - previous.close),
+            abs(current.low - previous.close),
+        ))
+
+    smoothed_tr = sum(true_ranges[:period], Decimal("0"))
+    smoothed_plus = sum(plus_movements[:period], Decimal("0"))
+    smoothed_minus = sum(minus_movements[:period], Decimal("0"))
+
+    dx_values: list[Decimal] = []
+    plus_di: Decimal | None = None
+    minus_di: Decimal | None = None
+    dx: Decimal | None = None
+    adx: Decimal | None = None
+
+    for index in range(period, len(true_ranges)):
+        if index > period:
+            smoothed_tr = smoothed_tr - (smoothed_tr / Decimal(period)) + true_ranges[index]
+            smoothed_plus = smoothed_plus - (smoothed_plus / Decimal(period)) + plus_movements[index]
+            smoothed_minus = smoothed_minus - (smoothed_minus / Decimal(period)) + minus_movements[index]
+
+        if smoothed_tr == 0:
+            plus_di = Decimal("0")
+            minus_di = Decimal("0")
+        else:
+            plus_di = Decimal("100") * smoothed_plus / smoothed_tr
+            minus_di = Decimal("100") * smoothed_minus / smoothed_tr
+
+        directional_sum = plus_di + minus_di
+        dx = (
+            Decimal("0")
+            if directional_sum == 0
+            else Decimal("100") * abs(plus_di - minus_di) / directional_sum
+        )
+        dx_values.append(dx)
+
+        if len(dx_values) == period:
+            adx = sum(dx_values[:period], Decimal("0")) / Decimal(period)
+        elif len(dx_values) > period and adx is not None:
+            adx = (adx * Decimal(period - 1) + dx) / Decimal(period)
+
+    return plus_di, minus_di, dx, adx
+
 def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, object]:
-    """Calculate RSI(14), EMA(12/26/50/200), MACD(12,26,9), and ATR(14)."""
+    """Calculate RSI, EMA, MACD, ATR and Wilder ADX(14) from closed candles."""
     if not isinstance(dataset, ValidatedDataset) or not dataset.bars:
         raise TechnicalIndicatorError("Se requiere un dataset OHLCV validado.")
     if len(dataset.bars) < 34:
@@ -95,6 +167,7 @@ def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, objec
     ema26 = _ema(closes, 26)
     ema50 = _ema(closes, 50)
     ema200 = _ema(closes, 200)
+    di_plus, di_minus, dx, adx = _adx_wilder(bars)
     macd_values = [
         ema12[index] - ema26[index]
         for index in range(len(closes))
@@ -120,6 +193,10 @@ def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, objec
             "ema_50": _decimal_text(ema50[-1]) if ema50[-1] is not None else None,
             "ema_200": _decimal_text(ema200[-1]) if ema200[-1] is not None else None,
             "atr_14": _decimal_text(_atr_wilder(bars)),
+            "di_plus_14": _decimal_text(di_plus) if di_plus is not None else None,
+            "di_minus_14": _decimal_text(di_minus) if di_minus is not None else None,
+            "dx_14": _decimal_text(dx) if dx is not None else None,
+            "adx_14": _decimal_text(adx) if adx is not None else None,
             "macd_12_26": _decimal_text(macd_last),
             "macd_signal_9": _decimal_text(signal_last),
             "macd_histogram": _decimal_text(macd_last - signal_last),
