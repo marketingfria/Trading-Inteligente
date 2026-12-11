@@ -138,3 +138,60 @@ def test_snapshot_rollback_discards_partial_result(tmp_path, monkeypatch):
         reader.read_local_snapshot(path)
     with pytest.raises(sqlite3.ProgrammingError):
         observed["connection"].execute("SELECT 1")
+
+
+
+def test_snapshot_opens_database_without_running_migrations(tmp_path, monkeypatch):
+    import trading_engine.android_database as database
+    import trading_engine.local_snapshot as reader
+
+    path = _database(tmp_path)
+    SQLitePaperStore(path).create_portfolio("1000", idempotency_key="snapshot-readonly-001")
+
+    def migrations_must_not_run(*args, **kwargs):
+        raise AssertionError("El lector no debe ejecutar migraciones.")
+
+    monkeypatch.setattr(database, "migrate_database", migrations_must_not_run)
+    snapshot = reader.read_local_snapshot(path)
+    assert snapshot.portfolio["ledger_balance"] == "1000"
+
+
+def test_readonly_connection_enforces_query_only_and_uses_requested_busy_timeout(tmp_path):
+    from trading_engine.android_database import connect_local_database_readonly
+
+    path = _database(tmp_path)
+    SQLitePaperStore(path).create_portfolio("1000", idempotency_key="snapshot-readonly-002")
+    connection = connect_local_database_readonly(path, timeout_seconds=2.5)
+    try:
+        assert connection.execute("PRAGMA query_only").fetchone()[0] == 1
+        assert connection.execute("PRAGMA busy_timeout").fetchone()[0] == 2500
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            connection.execute("UPDATE paper_portfolios SET currency='USDT'")
+    finally:
+        connection.close()
+
+
+def test_readonly_connection_rejects_database_with_pending_migration(tmp_path):
+    from trading_engine.android_database import (
+        LocalDatabaseError, SQLiteMigration, connect_local_database,
+        connect_local_database_readonly, migrate_database,
+    )
+
+    path = _database(tmp_path)
+    connection = connect_local_database(path)
+    try:
+        connection.execute("BEGIN EXCLUSIVE")
+        connection.execute("DROP TABLE paper_local_risk_policies")
+        connection.execute("DROP TRIGGER paper_local_risk_policy_approval_transition")
+        connection.execute("DROP TRIGGER paper_local_risk_policy_validation_transition")
+        connection.execute("DROP TRIGGER paper_local_risk_policy_content_immutable")
+        connection.execute("DROP TRIGGER paper_local_risk_policies_no_delete")
+        connection.execute("DROP INDEX one_approved_local_risk_policy")
+        connection.execute("DROP TABLE paper_local_risk_policies")
+        connection.execute("DELETE FROM paper_schema_migrations WHERE version=8")
+        connection.execute("PRAGMA user_version = 7")
+        connection.commit()
+    finally:
+        connection.close()
+    with pytest.raises(LocalDatabaseError, match="necesita migración"):
+        connect_local_database_readonly(path)
