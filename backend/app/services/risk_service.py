@@ -32,7 +32,7 @@ def _ceil(value: Decimal, precision: Decimal) -> Decimal:
 def calculate_position_size(
     request: RiskCheck, *, ledger_cash: Decimal, existing_exposure: Decimal
 ) -> RiskCheckResponse:
-    """Pure informational calculation using equity/exposure supplied by the trusted service layer."""
+    """Pure informational calculation using ledger cash and recorded position notional."""
     risk_per_unit = abs(request.entry_price - request.stop_price)
     cost_bps = request.round_trip_fee_bps + request.round_trip_spread_bps + request.round_trip_slippage_bps
     estimated_cost_per_unit = request.entry_price * cost_bps / BASIS_POINTS
