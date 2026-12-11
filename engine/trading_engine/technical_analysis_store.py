@@ -28,6 +28,12 @@ def _utc_now() -> str:
 def _validate_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(snapshot, dict) or snapshot.get("status") != "READY":
         raise TechnicalAnalysisStoreError("Solo se guardan análisis READY.")
+    if snapshot.get("recommendation") is not None:
+        raise TechnicalAnalysisStoreError("El análisis no puede incluir recomendaciones.")
+    if snapshot.get("strategy_evaluation_enabled") is not False:
+        raise TechnicalAnalysisStoreError("La evaluación de estrategia debe permanecer desactivada.")
+    if snapshot.get("execution_authorized") is not False:
+        raise TechnicalAnalysisStoreError("El análisis no puede autorizar ejecuciones.")
     symbol = snapshot.get("symbol")
     interval = snapshot.get("interval")
     if not isinstance(symbol, str) or _SYMBOL.fullmatch(symbol) is None:
