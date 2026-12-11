@@ -44,20 +44,22 @@ def reset_risk_test_state():
 
 def test_position_size_obeys_risk_and_exposure_caps():
     request = RiskCheckRequest(side="LONG", entry_price="100", stop_price="95")
-    result = calculate_position_size(request, equity=Decimal("1000"), existing_exposure=Decimal("0"))
-    assert result.equity_used == Decimal("1000")
+    result = calculate_position_size(request, ledger_cash=Decimal("1000"), existing_exposure=Decimal("0"))
+    assert result.ledger_cash_used == Decimal("1000")
     assert result.max_risk_amount == Decimal("10.00")
     assert result.max_position_notional == Decimal("100.00")
     assert result.suggested_quantity == Decimal("1.00000000")
     assert result.estimated_notional == Decimal("100.00")
     assert result.estimated_total_loss == Decimal("5.00")
+    assert result.valuation_basis == "LEDGER_CASH_ONLY"
+    assert result.exposure_basis == "RECORDED_POSITION_NOTIONAL"
     assert result.approved_for_simulation is False
     assert result.leverage_allowed is False
 
 
 def test_short_position_uses_stop_above_entry():
     request = RiskCheckRequest(side="SHORT", entry_price="100", stop_price="105")
-    result = calculate_position_size(request, equity=Decimal("2000"), existing_exposure=Decimal("0"))
+    result = calculate_position_size(request, ledger_cash=Decimal("2000"), existing_exposure=Decimal("0"))
     assert result.max_risk_amount == Decimal("20.00")
     assert result.suggested_quantity == Decimal("2.00000000")
 
@@ -67,7 +69,7 @@ def test_costs_reduce_quantity_and_are_included_in_risk_budget():
         side="LONG", entry_price="100", stop_price="90",
         round_trip_fee_bps="10", round_trip_spread_bps="5", round_trip_slippage_bps="5",
     )
-    result = calculate_position_size(request, equity=Decimal("1000"), existing_exposure=Decimal("0"))
+    result = calculate_position_size(request, ledger_cash=Decimal("1000"), existing_exposure=Decimal("0"))
     assert result.estimated_cost_per_unit == Decimal("0.200")
     assert result.suggested_quantity == Decimal("0.98039215")
     assert result.estimated_total_loss <= result.max_risk_amount
@@ -100,7 +102,7 @@ def test_persisted_exposure_reduces_remaining_capacity_and_caller_cannot_overrid
     })
     assert response.status_code == 200
     payload = response.json()
-    assert Decimal(payload["equity_used"]) == Decimal("1000")
+    assert Decimal(payload["ledger_cash_used"]) == Decimal("1000")
     assert Decimal(payload["existing_exposure"]) == Decimal("50")
     assert Decimal(payload["remaining_exposure_capacity"]) == Decimal("50")
     assert Decimal(payload["suggested_quantity"]) == Decimal("0.50000000")
