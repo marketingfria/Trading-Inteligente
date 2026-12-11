@@ -18,6 +18,9 @@ def test_dashboard_does_not_invent_wallet_balance(tmp_path):
     assert result["analysis_status"] == "BLOCKED"
     assert result["analysis"]["recommendation"] is None
     assert result["analysis"]["execution_authorized"] is False
+    assert result["risk_policy"]["latest"] is None
+    assert result["risk_policy"]["approved"] is None
+    assert result["risk_policy"]["execution_authorized"] is False
 
 
 def test_user_can_create_and_reopen_local_paper_wallet(tmp_path):
@@ -318,3 +321,41 @@ def test_android_facade_validates_and_audits_market_rule_approval(tmp_path, monk
     assert dashboard["market_rules"]["rule_id"] == rule_id
     assert dashboard["market_rules"]["status"] == "APPROVED"
 
+
+
+
+def test_dashboard_exposes_latest_and_approved_risk_policy_read_only(tmp_path):
+    from trading_engine.local_risk_policy import SQLiteRiskPolicyStore
+
+    database = tmp_path / "trading-inteligente" / "paper-wallet.sqlite3"
+    store = SQLiteRiskPolicyStore(database)
+    draft = store.create_draft(
+        max_risk_per_trade_percent="0.5",
+        max_open_exposure_percent="10",
+        max_daily_loss_percent="2",
+        max_open_orders=3,
+        max_quote_age_seconds=15,
+        max_spread_bps="25",
+        allowed_symbols=["BTCUSDT"],
+        allowed_order_types=["LIMIT"],
+    )
+
+    pending = json.loads(dashboard_snapshot(str(tmp_path)))
+    assert pending["risk_policy"]["latest"]["policy_id"] == draft["policy_id"]
+    assert pending["risk_policy"]["latest"]["status"] == "DRAFT"
+    assert pending["risk_policy"]["latest"]["validation_status"] == "PENDING"
+    assert pending["risk_policy"]["approved"] is None
+    assert pending["risk_policy"]["execution_authorized"] is False
+
+    store.validate(draft["policy_id"])
+    store.approve(
+        draft["policy_id"],
+        approved_by="Local user",
+        approval_reason="Explicit PAPER policy review.",
+    )
+    approved = json.loads(dashboard_snapshot(str(tmp_path)))
+    assert approved["risk_policy"]["latest"]["status"] == "APPROVED"
+    assert approved["risk_policy"]["approved"]["policy_id"] == draft["policy_id"]
+    assert approved["risk_policy"]["execution_authorized"] is False
+    assert approved["engine_status"] == "STOPPED"
+    assert approved["live_trading_enabled"] is False
