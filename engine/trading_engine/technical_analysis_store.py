@@ -143,7 +143,7 @@ class SQLiteTechnicalAnalysisStore:
     ) -> dict[str, Any] | None:
         if not isinstance(symbol, str) or _SYMBOL.fullmatch(symbol) is None:
             raise TechnicalAnalysisStoreError("Símbolo no válido.")
-        if not isinstance(interval, str) or _INTERVAL.fullmatch(interval) is None:
+        if not isinstance(interval, str) or interval not in _SUPPORTED_INTERVALS_MS:
             raise TechnicalAnalysisStoreError("Intervalo no válido.")
         owns_connection = connection is None
         db = connection or connect_local_database(self.database_path, timeout_seconds=15.0)
