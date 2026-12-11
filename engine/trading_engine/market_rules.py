@@ -400,9 +400,16 @@ class SQLiteMarketRulesStore:
             ).fetchall()
             if len(rows) > 1:
                 raise LocalMarketRulesError("Hay varias versiones de reglas aprobadas para el mismo mercado.")
-            if rows:
-                self._validate_snapshot(dict(rows[0]))
-                return dict(rows[0])
-            return None
+            latest = connection.execute(
+                """SELECT rule_id,status FROM paper_local_market_rules
+                WHERE symbol=? AND quote_currency='USDT' ORDER BY version DESC LIMIT 1""",
+                (symbol.strip().upper(),),
+            ).fetchone()
+            if latest is None or latest["status"] != "APPROVED":
+                return None
+            if not rows or rows[0]["rule_id"] != latest["rule_id"]:
+                raise LocalMarketRulesError("La aprobación no corresponde a la versión más reciente.")
+            self._validate_snapshot(dict(rows[0]))
+            return dict(rows[0])
         finally:
             connection.close()
