@@ -51,8 +51,27 @@ def _decimal_text(value: Decimal) -> str:
     return format(value.normalize(), "f")
 
 
+def _atr_wilder(bars: tuple[OHLCVBar, ...], period: int = 14) -> Decimal:
+    """Calculate ATR using true range and Wilder smoothing on closed candles."""
+    if len(bars) <= period:
+        raise TechnicalIndicatorError("Se requieren al menos 15 velas para ATR(14).")
+    true_ranges: list[Decimal] = []
+    for index in range(1, len(bars)):
+        current = bars[index]
+        previous_close = bars[index - 1].close
+        true_ranges.append(max(
+            current.high - current.low,
+            abs(current.high - previous_close),
+            abs(current.low - previous_close),
+        ))
+    average = sum(true_ranges[:period], Decimal("0")) / Decimal(period)
+    for value in true_ranges[period:]:
+        average = (average * Decimal(period - 1) + value) / Decimal(period)
+    return average
+
+
 def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, object]:
-    """Calculate RSI(14), EMA(12/26), MACD(12,26,9) on closed candles."""
+    """Calculate RSI(14), EMA(12/26/50/200), MACD(12,26,9), and ATR(14)."""
     if not isinstance(dataset, ValidatedDataset) or not dataset.bars:
         raise TechnicalIndicatorError("Se requiere un dataset OHLCV validado.")
     if len(dataset.bars) < 34:
@@ -74,6 +93,8 @@ def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, objec
     closes = [bar.close for bar in bars]
     ema12 = _ema(closes, 12)
     ema26 = _ema(closes, 26)
+    ema50 = _ema(closes, 50)
+    ema200 = _ema(closes, 200)
     macd_values = [
         ema12[index] - ema26[index]
         for index in range(len(closes))
@@ -96,6 +117,9 @@ def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, objec
             "rsi_14": _decimal_text(_rsi_wilder(closes)),
             "ema_12": _decimal_text(ema12[-1]),  # type: ignore[arg-type]
             "ema_26": _decimal_text(ema26[-1]),  # type: ignore[arg-type]
+            "ema_50": _decimal_text(ema50[-1]) if ema50[-1] is not None else None,
+            "ema_200": _decimal_text(ema200[-1]) if ema200[-1] is not None else None,
+            "atr_14": _decimal_text(_atr_wilder(bars)),
             "macd_12_26": _decimal_text(macd_last),
             "macd_signal_9": _decimal_text(signal_last),
             "macd_histogram": _decimal_text(macd_last - signal_last),
