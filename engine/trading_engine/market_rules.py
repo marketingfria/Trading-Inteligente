@@ -292,8 +292,6 @@ class SQLiteMarketRulesStore:
             if row is None:
                 raise LocalMarketRulesError("No existe la versión de reglas indicada.")
             snapshot = dict(row)
-            if snapshot["status"] != "DRAFT":
-                raise LocalMarketRulesError("Solo se pueden validar reglas en estado DRAFT.")
             latest = connection.execute(
                 """SELECT rule_id FROM paper_local_market_rules
                 WHERE symbol=? AND quote_currency='USDT' ORDER BY version DESC LIMIT 1""",
@@ -301,6 +299,8 @@ class SQLiteMarketRulesStore:
             ).fetchone()
             if latest is None or latest["rule_id"] != rule_id:
                 raise LocalMarketRulesError("Solo se puede validar la versión más reciente del mercado.")
+            if snapshot["status"] != "DRAFT":
+                raise LocalMarketRulesError("Solo se pueden validar reglas en estado DRAFT.")
             if snapshot["validation_status"] == "VALIDATED":
                 self._validate_snapshot(snapshot, now=now)
                 connection.commit()
