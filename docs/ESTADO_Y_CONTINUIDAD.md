@@ -1526,3 +1526,46 @@ No declarar el cambio validado hasta comprobar la conclusión de ambos runs. And
 - No se modifica `.test2` ni sus datos; PR #3 permanece abierto/draft y sin fusionar.
 - PAPER continúa detenido; sin dinero real, claves privadas ni órdenes reales.
 - Tras CI, actualizar este registro con el resultado real y continuar con el contrato puro de evaluación PAPER informativa y sus pruebas deterministas. No conectar reservas, fills ni lifecycle ejecutable.
+
+
+## Primer contrato puro de evaluación informativa PAPER (11 dic 2026)
+
+**Código:** `engine/trading_engine/paper_evaluation.py`  
+**Pruebas:** `engine/tests/test_paper_evaluation.py`  
+**Commits:** contrato `49a8e85a2dd24f9e373e46ecf0cdd30f6ea733eb`; pruebas `cc36353830449554976c3f3335249e5091ec2687`; endurecimiento de resultado no autorizante `8fbea5ec36b39fe48817eefc463e774bfcdb3d62`; prueba de no constructibilidad de autorización `af898e055a3c641a4e0b2e8d68f7b09c0ecf14ca`.
+
+### Alcance implementado
+
+Se creó un módulo puro de biblioteca estándar, sin SQLite, SQLAlchemy, Pydantic, red ni acceso al exchange. Recibe hechos explícitos derivados de un snapshot validado y devuelve un informe inmutable de preparación.
+
+Comprueba:
+- orden en estado `AWAITING_PRICE` (o identifica cancelación/estado no evaluable);
+- disponibilidad del feed y frescura de cotización;
+- política de riesgo aprobada;
+- política de costes aprobada;
+- reglas de mercado aprobadas;
+- contabilidad completa disponible.
+
+Devuelve todos los bloqueos en orden estable. Si todos los indicadores se presentan como disponibles, devuelve igualmente `BLOCKED_EXECUTION_NOT_IMPLEMENTED`. Los campos que podrían confundirse con permisos —autorización, reserva, fill o mutación de orden— están fijados a `False` y no se pueden proporcionar al construir el resultado.
+
+### Pruebas añadidas
+
+- Cada prerrequisito ausente bloquea por separado.
+- Todos los bloqueos se reportan de forma determinista.
+- Orden cancelada y estados distintos de `AWAITING_PRICE` se bloquean.
+- Incluso con todos los prerrequisitos en `True`, no existe resultado elegible ni autorizante.
+- Contrato inmutable, booleanos explícitos, estado desconocido e intento de construir un resultado con autorización.
+
+### Límites expresos
+
+Esta es solo la primera capa de preparación, no una evaluación completa de precio, stop, tamaño, riesgo, exposición o matching. Todavía no está conectada al dashboard ni a órdenes persistidas. El llamador futuro deberá derivar los hechos exclusivamente del snapshot coherente y fail-closed; nunca de datos enviados por el cliente.
+
+La contabilidad actual sigue incompleta: el snapshot identifica como no disponibles reservas de efectivo, fills e inventario de activos. Las reglas capturadas se mantienen pendientes y la aprobación local de una política no sustituye un guard transaccional ni la contabilidad. Por ello, no se puede convertir este contrato en una autorización ni conectarlo a reservas/fills.
+
+### CI del commit más reciente
+
+En el momento de esta actualización:
+- Python checks: [run 48802011151](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48802011151), en ejecución.
+- Android prototype checks: [run 48802011150](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48802011150), en ejecución.
+
+No declarar el bloque validado hasta comprobar ambos resultados. No se ha solicitado ni realizado instalación de APK; no se ha tocado `.test2`; PR #3 permanece sin fusionar.
