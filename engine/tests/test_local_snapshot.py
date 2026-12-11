@@ -248,3 +248,31 @@ def test_snapshot_rejects_quote_received_in_future(tmp_path):
 
     with pytest.raises(LocalSnapshotError, match="cotización persistida es inválida"):
         read_local_snapshot(path)
+
+
+
+def test_snapshot_uses_ledger_append_order_not_mutable_timestamp_order(tmp_path):
+    path = _database(tmp_path)
+    wallet = SQLitePaperStore(path)
+    wallet.create_portfolio("1000", idempotency_key="snapshot-ledger-order-001")
+    wallet.post_cash_movement(
+        "DEPOSIT", "25", idempotency_key="snapshot-ledger-order-002"
+    )
+    connection = connect_local_database(path)
+    try:
+        # Simulate damaged metadata timestamps in a disposable test database.
+        connection.execute("DROP TRIGGER paper_ledger_no_update")
+        connection.execute(
+            """
+            UPDATE paper_ledger_entries
+            SET created_at='2000-01-01T00:00:00+00:00'
+            WHERE entry_type='INITIAL_DEPOSIT'
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    snapshot = read_local_snapshot(path)
+    assert snapshot.portfolio["ledger_balance"] == "1025"
+    assert snapshot.portfolio["initial_deposit_count"] == 1
