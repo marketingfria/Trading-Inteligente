@@ -353,3 +353,44 @@ def test_snapshot_marks_missing_quote_for_order_symbol_not_connected(tmp_path):
     assert snapshot.symbol_data["ETHUSDT"]["market_data"]["latest_quote"] is None
     assert snapshot.symbol_data["ETHUSDT"]["market_data"]["feed_health"]["status"] == "NOT_CONNECTED"
     assert snapshot.symbol_data["BTCUSDT"]["market_data"]["latest_quote"]["status"] == "FRESH"
+
+
+def test_snapshot_exposes_persisted_ema50_ema200_and_atr14(tmp_path):
+    from trading_engine.technical_analysis_store import SQLiteTechnicalAnalysisStore
+
+    path = _database(tmp_path)
+    analysis = {
+        "status": "READY",
+        "symbol": "BTCUSDT",
+        "interval": "1m",
+        "bar_count": 500,
+        "last_closed_at": datetime.now(timezone.utc).isoformat(),
+        "last_close": "65000",
+        "indicators": {
+            "rsi_14": "55",
+            "ema_12": "65001",
+            "ema_26": "64999",
+            "ema_50": "64990",
+            "ema_200": "64800",
+            "atr_14": "125.5",
+            "macd_12_26": "2",
+            "macd_signal_9": "1",
+            "macd_histogram": "1",
+        },
+        "recommendation": None,
+        "strategy_evaluation_enabled": False,
+        "execution_authorized": False,
+    }
+    SQLiteTechnicalAnalysisStore(path).save(analysis)
+
+    snapshot = read_local_snapshot(path, now=datetime.now(timezone.utc))
+
+    assert len(snapshot.technical_analysis) == 1
+    stored = snapshot.technical_analysis[0]
+    assert stored["freshness_status"] == "FRESH"
+    assert stored["indicators"]["ema_50"] == "64990"
+    assert stored["indicators"]["ema_200"] == "64800"
+    assert stored["indicators"]["atr_14"] == "125.5"
+    assert stored["recommendation"] is None
+    assert stored["strategy_evaluation_enabled"] is False
+    assert stored["execution_authorized"] is False
