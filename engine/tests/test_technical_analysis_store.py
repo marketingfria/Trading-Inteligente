@@ -27,6 +27,9 @@ def _analysis(**changes):
             "di_minus_14": "8.5",
             "dx_14": "45.0",
             "adx_14": "31.25",
+            "bollinger_middle_20": "65000",
+            "bollinger_upper_20_2": "65200",
+            "bollinger_lower_20_2": "64800",
             "macd_12_26": "9.9",
             "macd_signal_9": "8.8",
             "macd_histogram": "1.1",
@@ -58,6 +61,9 @@ def test_saves_and_reopens_latest_analysis_from_local_sqlite(tmp_path):
     assert reopened["indicators"]["di_minus_14"] == "8.5"
     assert reopened["indicators"]["dx_14"] == "45.0"
     assert reopened["indicators"]["adx_14"] == "31.25"
+    assert reopened["indicators"]["bollinger_middle_20"] == "65000"
+    assert reopened["indicators"]["bollinger_upper_20_2"] == "65200"
+    assert reopened["indicators"]["bollinger_lower_20_2"] == "64800"
     assert reopened["recommendation"] is None
     assert reopened["execution_authorized"] is False
 
@@ -89,6 +95,9 @@ def test_new_analysis_replaces_only_same_symbol_and_interval(tmp_path):
         {"indicators": {**_analysis()["indicators"], "atr_14": "-1"}},
         {"indicators": {**_analysis()["indicators"], "adx_14": "100.1"}},
         {"indicators": {**_analysis()["indicators"], "di_plus_14": "-0.1"}},
+        {"indicators": {**_analysis()["indicators"], "bollinger_middle_20": "NaN"}},
+        {"indicators": {**_analysis()["indicators"], "bollinger_upper_20_2": None}},
+        {"indicators": {**_analysis()["indicators"], "bollinger_lower_20_2": "65300"}},
     ],
 )
 def test_rejects_invalid_or_unready_analysis(changes, tmp_path):
@@ -98,12 +107,12 @@ def test_rejects_invalid_or_unready_analysis(changes, tmp_path):
     assert store.snapshot("BTCUSDT", "1m") is None
 
 
-def test_database_schema_is_version_ten_and_analysis_is_durable(tmp_path):
+def test_database_schema_is_version_eleven_and_analysis_is_durable(tmp_path):
     path = tmp_path / "paper.sqlite3"
     SQLiteTechnicalAnalysisStore(path).save(_analysis())
     import sqlite3
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
         ).fetchone()[0] == 10
