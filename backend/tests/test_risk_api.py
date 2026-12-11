@@ -98,7 +98,7 @@ def test_persisted_exposure_reduces_remaining_capacity_and_caller_cannot_overrid
         ])
     response = client.post("/api/v1/risk/position-size", json={
         "side": "LONG", "entry_price": "100", "stop_price": "95",
-        "equity": "999999", "existing_exposure": "0",
+        "ledger_cash_used": "999999", "existing_exposure": "0",
     })
     assert response.status_code == 200
     payload = response.json()
