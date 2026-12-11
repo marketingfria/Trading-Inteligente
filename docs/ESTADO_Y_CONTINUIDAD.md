@@ -1569,3 +1569,41 @@ En el momento de esta actualización:
 - Android prototype checks: [run 48802011150](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48802011150), en ejecución.
 
 No declarar el bloque validado hasta comprobar ambos resultados. No se ha solicitado ni realizado instalación de APK; no se ha tocado `.test2`; PR #3 permanece sin fusionar.
+
+## CI del contrato PAPER y auditoría previa a su integración (11 dic 2026)
+
+**Contrato y pruebas:** commit `af898e055a3c641a4e0b2e8d68f7b09c0ecf14ca`.
+
+### CI verificada del commit exacto
+
+- Python checks: [run 48802011151 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48802011151). Completó instalación, migraciones SQLite/PostgreSQL, configuración y smoke tests Docker, pruebas PostgreSQL y validación del bundle de backup.
+- Android prototype checks: [run 48802011150 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48802011150). Compiló el APK debug para ARM64 y ARMv7 y publicó el artefacto.
+
+Esto valida contrato, suite y compilación; no demuestra evaluación PAPER integrada ni comportamiento físico nuevo en el teléfono. No se solicita instalar APK.
+
+### Auditoría antes de conectar el evaluador
+
+Se inspeccionaron `paper_evaluation.py`, `local_snapshot.py`, `android_app.dashboard_snapshot`, los almacenes de reglas/costes/riesgo y sus estados.
+
+**Hallazgo que impide una integración general segura en este momento:**
+
+- El snapshot lee cotización/feed, reglas de mercado y políticas de costes para un único símbolo solicitado (actualmente `BTCUSDT`).
+- La misma lectura devuelve todas las órdenes PAPER, incluidas las de otros símbolos (por ejemplo, `ETHUSDT`).
+- La política de riesgo es global PAPER, pero reglas y costes son específicos del símbolo.
+- Por tanto, no es correcto aplicar a todas las órdenes la cotización, reglas o política de costes de BTCUSDT. Hacerlo podría atribuir evidencia de un símbolo a otro.
+- Los dominios `cash_reservations`, `fills` y `asset_inventory` siguen sin estar implementados. En consecuencia, `accounting_ready` debe permanecer `False`, y ninguna orden puede superar el bloqueo contable.
+
+No se modificó código para evitar integrar una evaluación con evidencia incompleta.
+
+### Siguiente paso técnico exacto
+
+Ampliar el lector coordinado, manteniendo una sola conexión/transacción read-only, para obtener quote/feed y reglas/costes de cada símbolo que aparezca en las órdenes del snapshot (además del símbolo principal del dashboard). Mantener la política de riesgo global. Si falta cualquier dato de un símbolo, su evaluación debe fallar cerrada y no reutilizar datos de otro.
+
+Añadir primero pruebas con órdenes BTCUSDT y ETHUSDT simultáneas, políticas distintas por símbolo, quote ausente o STALE en uno de ellos, y verificación de que ninguna lectura escribe en SQLite. Después se podrá conectar el contrato de readiness al dashboard como informe estrictamente informativo, conservando `accounting_ready=False` y `BLOCKED_EXECUTION_NOT_IMPLEMENTED`. No implementar reservas, fills, inventario ni matching en ese paso.
+
+### Límites conservados
+
+- PAPER detenido; sin dinero real, claves privadas ni órdenes reales.
+- No se instala otra APK ni se repiten pruebas físicas.
+- No tocar `.test2` ni sus datos.
+- PR #3 permanece abierto/draft, sin fusionar y sin cambiar su rama base.
