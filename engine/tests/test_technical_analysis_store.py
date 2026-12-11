@@ -20,6 +20,9 @@ def _analysis(**changes):
             "rsi_14": "55.25",
             "ema_12": "64990.1",
             "ema_26": "64980.2",
+            "ema_50": "64970.3",
+            "ema_200": None,
+            "atr_14": "125.5",
             "macd_12_26": "9.9",
             "macd_signal_9": "8.8",
             "macd_histogram": "1.1",
@@ -44,6 +47,9 @@ def test_saves_and_reopens_latest_analysis_from_local_sqlite(tmp_path):
     assert reopened is not None
     assert reopened["last_close"] == "65000.125"
     assert reopened["indicators"]["macd_histogram"] == "1.1"
+    assert reopened["indicators"]["ema_50"] == "64970.3"
+    assert reopened["indicators"]["ema_200"] is None
+    assert reopened["indicators"]["atr_14"] == "125.5"
     assert reopened["recommendation"] is None
     assert reopened["execution_authorized"] is False
 
@@ -81,15 +87,15 @@ def test_rejects_invalid_or_unready_analysis(changes, tmp_path):
     assert store.snapshot("BTCUSDT", "1m") is None
 
 
-def test_database_schema_is_version_seven_and_analysis_is_durable(tmp_path):
+def test_database_schema_is_version_nine_and_analysis_is_durable(tmp_path):
     path = tmp_path / "paper.sqlite3"
     SQLiteTechnicalAnalysisStore(path).save(_analysis())
     import sqlite3
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 8
+        ).fetchone()[0] == 9
         assert connection.execute(
             "SELECT COUNT(*) FROM market_analysis_latest"
         ).fetchone()[0] == 1
