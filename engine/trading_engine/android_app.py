@@ -270,6 +270,71 @@ def fetch_and_store_public_market_rules(private_data_dir: str, symbol: str = "BT
 
 
 
+def validate_paper_market_rules(private_data_dir: str, rule_id: str) -> str:
+    """Validate one fresh latest public market-rule snapshot for PAPER review."""
+    store = SQLiteMarketRulesStore(_store_path(private_data_dir))
+    try:
+        rule = store.validate(rule_id)
+        return json.dumps(
+            {
+                "status": "VALIDATED",
+                "rule": rule,
+                "execution_authorized": False,
+                "message": "Reglas verificadas y listas para revisión humana; todavía no están aprobadas ni autorizan reservas.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    except Exception as exc:
+        return json.dumps(
+            {
+                "status": "ERROR",
+                "rule": store.latest("BTCUSDT"),
+                "error_code": type(exc).__name__,
+                "execution_authorized": False,
+                "message": "No se pudieron validar las reglas; no se modificó su estado.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+
+
+def approve_paper_market_rules(
+    private_data_dir: str,
+    rule_id: str,
+    approved_by: str,
+    approval_reason: str,
+) -> str:
+    """Approve one validated latest market-rule snapshot with explicit audit fields."""
+    store = SQLiteMarketRulesStore(_store_path(private_data_dir))
+    try:
+        rule = store.approve(
+            rule_id, approved_by=approved_by, approval_reason=approval_reason
+        )
+        return json.dumps(
+            {
+                "status": rule["status"],
+                "rule": rule,
+                "execution_authorized": False,
+                "message": "Reglas aprobadas y auditadas para PAPER; esto no autoriza reservas ni ejecución.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    except Exception as exc:
+        return json.dumps(
+            {
+                "status": "ERROR",
+                "rule": store.latest("BTCUSDT"),
+                "error_code": type(exc).__name__,
+                "execution_authorized": False,
+                "message": "No se pudieron aprobar las reglas de mercado.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+
+
 
 def approve_paper_cost_policy(
     private_data_dir: str,
