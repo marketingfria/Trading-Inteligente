@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 import pytest
 
@@ -7,6 +7,7 @@ from trading_engine.ohlcv import OHLCVBar, validate_ohlcv_dataset
 from trading_engine.technical_indicators import (
     TechnicalIndicatorError,
     _adx_wilder,
+    _bollinger_bands,
     calculate_technical_indicators,
 )
 
@@ -145,3 +146,43 @@ def test_calculated_adx_fields_are_bounded_and_do_not_enable_strategy():
     assert result["recommendation"] is None
     assert result["strategy_evaluation_enabled"] is False
     assert result["execution_authorized"] is False
+
+@pytest.mark.parametrize("count,ready", [(19, False), (20, True)])
+def test_bollinger20_warmup_boundary(count, ready):
+    closes = [Decimal(index) for index in range(1, count + 1)]
+    middle, upper, lower = _bollinger_bands(closes)
+    assert (middle is not None) is ready
+    assert (upper is not None) is ready
+    assert (lower is not None) is ready
+
+
+def test_bollinger20_uses_population_deviation_and_symmetric_bands():
+    closes = [Decimal(index) for index in range(1, 21)]
+    middle, upper, lower = _bollinger_bands(closes)
+    expected_middle = Decimal("10.5")
+    expected_deviation = Decimal("33.25").sqrt()
+    assert middle == expected_middle
+    assert upper == expected_middle + Decimal("2") * expected_deviation
+    assert lower == expected_middle - Decimal("2") * expected_deviation
+    assert upper - middle == middle - lower
+
+
+def test_bollinger20_flat_series_has_zero_width_and_is_context_independent():
+    closes = [Decimal("100")] * 20
+    expected = (Decimal("100"), Decimal("100"), Decimal("100"))
+    assert _bollinger_bands(closes) == expected
+    with localcontext() as context:
+        context.prec = 6
+        assert _bollinger_bands(closes) == expected
+
+
+def test_bollinger_fields_are_included_without_enabling_strategy():
+    result = calculate_technical_indicators(_dataset([100 + i for i in range(40)]))
+    indicators = result["indicators"]
+    assert Decimal(indicators["bollinger_middle_20"]) == Decimal("29.5") + Decimal("100")
+    assert Decimal(indicators["bollinger_upper_20_2"]) > Decimal(indicators["bollinger_middle_20"])
+    assert Decimal(indicators["bollinger_lower_20_2"]) < Decimal(indicators["bollinger_middle_20"])
+    assert result["recommendation"] is None
+    assert result["strategy_evaluation_enabled"] is False
+    assert result["execution_authorized"] is False
+
