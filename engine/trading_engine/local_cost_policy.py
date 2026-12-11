@@ -1,0 +1,92 @@
+"""Local versioned PAPER cost-policy drafts for Android.
+
+Draft creation never approves a policy or enables reservations/execution.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+import re
+import sqlite3
+from uuid import uuid4
+
+from trading_engine.android_database import connect_local_database
+from trading_engine.local_store import canonical_decimal
+
+_SYMBOL = re.compile(r"^[A-Z0-9]{5,32}$")
+
+
+class LocalCostPolicyError(ValueError):
+    """A local cost-policy draft is invalid or cannot be persisted."""
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _rate(value: str | Decimal, field: str) -> str:
+    try:
+        parsed = value if isinstance(value, Decimal) else Decimal(value)
+        rendered = canonical_decimal(parsed)
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise LocalCostPolicyError(f"{field} no es una tasa decimal válida.") from exc
+    if not parsed.is_finite() or parsed < 0 or parsed >= 1:
+        raise LocalCostPolicyError(f"{field} debe estar entre 0 inclusive y 1 exclusive.")
+    if parsed.as_tuple().exponent < -10:
+        raise LocalCostPolicyError(f"{field} supera los 10 decimales admitidos.")
+    return rendered
+
+
+class SQLiteCostPolicyStore:
+    """Create immutable, versioned DRAFT policies; approval is a separate action."""
+
+    def __init__(self, database_path: str | Path):
+        self.database_path = str(database_path)
+
+    def create_draft(self, symbol: str, fee_rate: str | Decimal, slippage_buffer_rate: str | Decimal) -> dict:
+        normalized = symbol.strip().upper() if isinstance(symbol, str) else ""
+        if not _SYMBOL.fullmatch(normalized) or not normalized.endswith("USDT"):
+            raise LocalCostPolicyError("Solo se admiten símbolos Spot cotizados en USDT.")
+        fee = _rate(fee_rate, "fee_rate")
+        slippage = _rate(slippage_buffer_rate, "slippage_buffer_rate")
+        connection = connect_local_database(self.database_path, timeout_seconds=15.0)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """SELECT COALESCE(MAX(version), 0) AS version
+                FROM paper_local_cost_policies WHERE symbol=? AND quote_currency='USDT'""",
+                (normalized,),
+            ).fetchone()
+            version = int(row["version"]) + 1
+            policy_id = str(uuid4())
+            connection.execute(
+                """INSERT INTO paper_local_cost_policies
+                (policy_id,symbol,quote_currency,version,fee_rate,slippage_buffer_rate,
+                 status,created_at,approved_at,approved_by,approval_reason)
+                VALUES (?,?, 'USDT', ?, ?, ?, 'DRAFT', ?, NULL, NULL, NULL)""",
+                (policy_id, normalized, version, fee, slippage, _utc_now()),
+            )
+            saved = connection.execute(
+                "SELECT * FROM paper_local_cost_policies WHERE policy_id=?", (policy_id,)
+            ).fetchone()
+            connection.commit()
+            return dict(saved)
+        except Exception:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def latest(self, symbol: str) -> dict | None:
+        connection = connect_local_database(self.database_path, timeout_seconds=15.0)
+        try:
+            row = connection.execute(
+                """SELECT * FROM paper_local_cost_policies
+                WHERE symbol=? AND quote_currency='USDT' ORDER BY version DESC LIMIT 1""",
+                (symbol.strip().upper(),),
+            ).fetchone()
+            return dict(row) if row is not None else None
+        finally:
+            connection.close()
