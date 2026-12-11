@@ -327,8 +327,7 @@ class SQLiteMarketRulesStore:
 
     def approve(
         self, rule_id: str, *, approved_by: str, approval_reason: str,
-        approved_at: str | None = None,
-    ) -> dict:
+        approved_at: str | None = None, now: datetime | None = None,\n    ) -> dict:
         """Explicitly approve a fresh validated latest rule and retire the previous one."""
         actor = approved_by.strip() if isinstance(approved_by, str) else ""
         reason = approval_reason.strip() if isinstance(approval_reason, str) else ""
@@ -353,7 +352,7 @@ class SQLiteMarketRulesStore:
             target = dict(target)
             if target["status"] == "APPROVED":
                 if target["approved_by"] == actor and target["approval_reason"] == reason:
-                    self._validate_snapshot(target)
+                    self._validate_snapshot(target, now=now)
                     connection.commit()
                     return target
                 raise LocalMarketRulesError("La regla ya está aprobada e inmutable.")
@@ -366,7 +365,7 @@ class SQLiteMarketRulesStore:
             ).fetchone()
             if latest is None or latest["rule_id"] != rule_id:
                 raise LocalMarketRulesError("La regla dejó de ser la versión más reciente.")
-            self._validate_snapshot(target)
+            self._validate_snapshot(target, now=now)
             connection.execute(
                 """UPDATE paper_local_market_rules SET status='RETIRED'
                 WHERE symbol=? AND quote_currency='USDT' AND status='APPROVED'""",
