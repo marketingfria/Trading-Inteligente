@@ -52,7 +52,7 @@ def _validate_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
         raise TechnicalAnalysisStoreError("Cantidad de velas fuera del límite.")
     indicators = snapshot.get("indicators")
     required = ("rsi_14", "ema_12", "ema_26", "macd_12_26", "macd_signal_9", "macd_histogram")
-    optional = ("ema_50", "ema_200", "atr_14", "di_plus_14", "di_minus_14", "dx_14", "adx_14")
+    optional = ("ema_50", "ema_200", "atr_14", "di_plus_14", "di_minus_14", "dx_14", "adx_14", "bollinger_middle_20", "bollinger_upper_20_2", "bollinger_lower_20_2")
     if not isinstance(indicators, dict):
         raise TechnicalAnalysisStoreError("Faltan indicadores.")
     values: dict[str, str | None] = {}
@@ -77,6 +77,17 @@ def _validate_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
         values[key] = format(number, "f")
     if Decimal(values["rsi_14"]) < 0 or Decimal(values["rsi_14"]) > 100:
         raise TechnicalAnalysisStoreError("RSI fuera de rango.")
+    bands = (
+        values["bollinger_lower_20_2"],
+        values["bollinger_middle_20"],
+        values["bollinger_upper_20_2"],
+    )
+    if any(value is not None for value in bands):
+        if any(value is None for value in bands):
+            raise TechnicalAnalysisStoreError("Las tres bandas Bollinger deben estar presentes o ausentes.")
+        lower, middle, upper = (Decimal(value) for value in bands)
+        if not (lower <= middle <= upper):
+            raise TechnicalAnalysisStoreError("Las bandas Bollinger deben cumplir inferior <= central <= superior.")
     last_close = snapshot.get("last_close")
     try:
         close = Decimal(last_close)
@@ -122,12 +133,14 @@ class SQLiteTechnicalAnalysisStore:
                     provider, symbol, interval, status, bar_count, last_closed_at,
                     last_close, rsi_14, ema_12, ema_26, macd_12_26,
                     macd_signal_9, macd_histogram, ema_50, ema_200, atr_14,
-                    di_plus_14, di_minus_14, dx_14, adx_14, calculated_at
+                    di_plus_14, di_minus_14, dx_14, adx_14,
+                    bollinger_middle_20, bollinger_upper_20_2, bollinger_lower_20_2, calculated_at
                 ) VALUES (
                     :provider, :symbol, :interval, :status, :bar_count, :last_closed_at,
                     :last_close, :rsi_14, :ema_12, :ema_26, :macd_12_26,
                     :macd_signal_9, :macd_histogram, :ema_50, :ema_200, :atr_14,
-                    :di_plus_14, :di_minus_14, :dx_14, :adx_14, :calculated_at
+                    :di_plus_14, :di_minus_14, :dx_14, :adx_14,
+                    :bollinger_middle_20, :bollinger_upper_20_2, :bollinger_lower_20_2, :calculated_at
                 )
                 ON CONFLICT(provider, symbol, interval) DO UPDATE SET
                     status=excluded.status, bar_count=excluded.bar_count,
@@ -138,6 +151,9 @@ class SQLiteTechnicalAnalysisStore:
                     ema_200=excluded.ema_200, atr_14=excluded.atr_14,
                     di_plus_14=excluded.di_plus_14, di_minus_14=excluded.di_minus_14,
                     dx_14=excluded.dx_14, adx_14=excluded.adx_14,
+                    bollinger_middle_20=excluded.bollinger_middle_20,
+                    bollinger_upper_20_2=excluded.bollinger_upper_20_2,
+                    bollinger_lower_20_2=excluded.bollinger_lower_20_2,
                     calculated_at=excluded.calculated_at
                 WHERE excluded.last_closed_at > market_analysis_latest.last_closed_at""",
                 item,
@@ -166,7 +182,8 @@ class SQLiteTechnicalAnalysisStore:
                 """SELECT provider, symbol, interval, status, bar_count, last_closed_at,
                           last_close, rsi_14, ema_12, ema_26, macd_12_26,
                           macd_signal_9, macd_histogram, ema_50, ema_200, atr_14,
-                          di_plus_14, di_minus_14, dx_14, adx_14, calculated_at
+                          di_plus_14, di_minus_14, dx_14, adx_14,
+                          bollinger_middle_20, bollinger_upper_20_2, bollinger_lower_20_2, calculated_at
                    FROM market_analysis_latest
                    WHERE provider='BINANCE_SPOT' AND symbol=? AND interval=?""",
                 (symbol, interval),
@@ -180,6 +197,7 @@ class SQLiteTechnicalAnalysisStore:
                     "rsi_14", "ema_12", "ema_26", "macd_12_26", "macd_signal_9",
                     "macd_histogram", "ema_50", "ema_200", "atr_14",
                     "di_plus_14", "di_minus_14", "dx_14", "adx_14",
+                    "bollinger_middle_20", "bollinger_upper_20_2", "bollinger_lower_20_2",
                 )
             }
             current_time = now or datetime.now(timezone.utc)
