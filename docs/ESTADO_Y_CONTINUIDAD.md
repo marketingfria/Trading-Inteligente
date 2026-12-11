@@ -1075,3 +1075,15 @@ Al retomar el proyecto:
 - También se valida que el fill coincida con su orden y evento de ejecución, y que una reserva con saldo activo no pertenezca a una orden terminal.
 - Se confirmó que PR #3 sigue abierto, draft, sin fusionar y con la misma rama base.
 - Para el SHA 9074f9cb0db15099d28be022649f58b7ee2aacb6, GitHub no devuelve todavía ejecuciones de workflow ni estados de commit. Por tanto, las pruebas nuevas siguen **pendientes de CI**; el éxito anterior 48605106811 no cubre estos cambios.
+
+
+## 75. Cierre de invariantes de liberación y auditoría de atomicidad futura — 2026-12-11
+
+- Se cerró una brecha del conciliador read-only: una liberación `RELEASED` ahora debe corresponder a un evento terminal y su estado (`FILLED`, `CANCELLED`, `EXPIRED` o `REJECTED`) debe coincidir con el estado final del lifecycle. También se comprueban importe exacto del remanente liberado y ausencia de movimientos posteriores a la liberación.
+- Se añadieron pruebas para rechazar liberación no terminal/inexacta y discrepancia entre el estado terminal del evento y el lifecycle.
+- CI del commit exacto `d6b01727a9fe6a41216ca3c35687c599047d7b67`: ejecución [48684701316](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48684701316), **SUCCESS**. Pasaron instalación, migraciones SQLite/PostgreSQL, Docker Compose, runtime smoke, suite PostgreSQL y validación del paquete completo de backup.
+- La auditoría de atomicidad confirmó que la reserva inicial se crea de forma atómica (cabecera + movimiento RESERVED + proyección ACTIVE), pero no existe una transacción económica integral de fill. Los servicios de cartera, reserva y posición tienen transacciones separadas; la posición actual no deriva de fills ni crea inventario base.
+- Se documentó la frontera obligatoria del futuro coordinador transaccional en `docs/DISENO_LIBRO_ACTIVOS_PAPER.md`, sección 24, commit `d6b01727a9fe6a41216ca3c35687c599047d7b67`: evento, fill, consumo de reserva, liquidación USDT, movimiento de activo base, lifecycle y proyecciones deben confirmar juntos o revertir juntos. Incluye idempotencia, orden de locks PostgreSQL, estrategia de escritura SQLite y pruebas de rollback/concurrencia.
+- PR #3 permanece abierto, draft, sin fusionar; head `d6b01727a9fe6a41216ca3c35687c599047d7b67`, base `feature/shared-python-persistence-runtime`. No modificar base ni fusionar.
+- Límites sin cambios: riesgo `NOT_APPROVED`; evaluación `execution_authorized=false`; no matching/fill applier, consumo parcial de reservas, endpoint de ejecución, ciclo PAPER operativo ni cambios Android/APK. No se conectaron credenciales privadas ni dinero real.
+- Siguiente trabajo recomendado: revisar la propuesta de política de riesgo versionada y su evidencia requerida, manteniendo decisiones pendientes explícitas; después cerrar el contrato de reservas parciales y preparar pruebas de transacción/rollback. No implementar fill applier hasta aprobar la política y todos los contratos contables.
