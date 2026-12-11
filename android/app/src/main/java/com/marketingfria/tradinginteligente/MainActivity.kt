@@ -239,7 +239,9 @@ class MainActivity : Activity() {
         }
         val indicators = data.optJSONObject("indicators") ?: JSONObject()
         technicalValue.text = buildString {
-            append("Estado: ").append(data.optString("status", "UNKNOWN"))
+            val freshness = data.optString("freshness_status", "UNKNOWN")
+            append("Estado del análisis: ").append(freshness)
+            append(" · antigüedad: ").append(data.optLong("age_ms")).append(" ms")
             append("\\nVelas cerradas: ").append(data.optInt("bar_count"))
             append("\\nÚltimo cierre: ").append(data.optString("last_close")).append(" USDT")
             append("\\nRSI(14): ").append(indicators.optString("rsi_14"))
