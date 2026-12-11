@@ -156,7 +156,16 @@ class SQLiteCostPolicyStore:
             ).fetchall()
             if len(rows) > 1:
                 raise LocalCostPolicyError("Hay varias políticas aprobadas para el mismo mercado.")
-            return dict(rows[0]) if rows else None
+            latest = connection.execute(
+                """SELECT policy_id,status FROM paper_local_cost_policies
+                WHERE symbol=? AND quote_currency='USDT' ORDER BY version DESC LIMIT 1""",
+                (symbol.strip().upper(),),
+            ).fetchone()
+            if latest is None or latest["status"] != "APPROVED":
+                return None
+            if not rows or rows[0]["policy_id"] != latest["policy_id"]:
+                raise LocalCostPolicyError("La aprobación no corresponde a la versión más reciente.")
+            return dict(rows[0])
         finally:
             connection.close()
 
