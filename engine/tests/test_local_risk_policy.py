@@ -136,6 +136,16 @@ def test_stale_risk_policy_cannot_be_validated_or_approved_after_newer_draft(tmp
     assert store.latest()["policy_id"] == newer["policy_id"]
 
 
+def test_older_approved_risk_policy_is_not_active_after_newer_draft(tmp_path):
+    store = SQLiteRiskPolicyStore(tmp_path / "paper.sqlite3")
+    first = draft(store)
+    store.validate(first["policy_id"])
+    store.approve(first["policy_id"], approved_by="Local user", approval_reason="Initial review.")
+    newer = draft(store)
+    assert newer["version"] > first["version"]
+    assert store.approved() is None
+
+
 def test_database_does_not_allow_approval_without_validation(tmp_path):
     store = SQLiteRiskPolicyStore(tmp_path / "paper.sqlite3")
     item = draft(store)
