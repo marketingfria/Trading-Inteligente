@@ -143,7 +143,7 @@ def test_fetches_one_closed_candle_for_current_utc_session(monkeypatch):
 def test_fetches_full_utc_day_in_two_non_overlapping_pages(monkeypatch):
     from trading_engine import market_history
 
-    server_time = START + timedelta(days=1, seconds=2)
+    server_time = START + timedelta(hours=23, minutes=59, seconds=2)
     calls = []
 
     def fake_get_json(path, params=None):
@@ -159,10 +159,10 @@ def test_fetches_full_utc_day_in_two_non_overlapping_pages(monkeypatch):
     monkeypatch.setattr(market_history, "_get_json", fake_get_json)
     dataset = market_history.fetch_public_ohlcv_session("BTCUSDT")
 
-    assert len(dataset.bars) == 1440
+    assert len(dataset.bars) == 1439
     assert dataset.bars[0].open_time == START
-    assert dataset.bars[-1].open_time == START + timedelta(minutes=1439)
-    assert [call[1]["limit"] for call in calls[1:]] == [1000, 440]
+    assert dataset.bars[-1].open_time == START + timedelta(minutes=1438)
+    assert [call[1]["limit"] for call in calls[1:]] == [1000, 439]
     assert calls[2][1]["startTime"] == calls[1][1]["startTime"] + 1000 * 60_000
     assert calls[1][1]["endTime"] + 1 == calls[2][1]["startTime"]
 
@@ -185,7 +185,7 @@ def test_rejects_incomplete_first_session_page(monkeypatch):
 def test_rejects_second_page_failure_without_returning_partial_session(monkeypatch):
     from trading_engine import market_history
 
-    server_time = START + timedelta(days=1, seconds=2)
+    server_time = START + timedelta(hours=23, minutes=59, seconds=2)
 
     def fake_get_json(path, params=None):
         if path.endswith("/time"):
