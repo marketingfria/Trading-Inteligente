@@ -1,9 +1,9 @@
-"""Versioned, app-private SQLite foundation for Android PAPER persistence.
+"""Versioned, app-private SQLite schema for Android PAPER persistence.
 
-This module deliberately creates no portfolio, ledger, reservation, order, fill,
-or position tables yet. Those economic tables are gated on the approved schema
-and accounting invariants. It only establishes safe connection defaults,
-transactional schema migrations, and migration-history integrity.
+The migration chain currently contains the local portfolio and append-only cash
+ledger, latest public market data, technical-analysis snapshots, and local PAPER
+order intents/lifecycle. Cash reservations, fills, and positions are not yet
+implemented in this Android store. No migration enables order execution.
 """
 from __future__ import annotations
 
