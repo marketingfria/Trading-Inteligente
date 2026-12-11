@@ -27,6 +27,7 @@ class LocalReadSnapshot:
     captured_at: str
     portfolio: Mapping[str, Any] | None
     market_data: Mapping[str, Any]
+    symbol_data: Mapping[str, Mapping[str, Any]]
     market_rules: tuple[Mapping[str, Any], ...]
     cost_policies: tuple[Mapping[str, Any], ...]
     risk_policies: tuple[Mapping[str, Any], ...]
@@ -189,6 +190,19 @@ def read_local_snapshot(
                     "updated_at": None,
                 },
             }),
+            symbol_data=_freeze({symbol: {
+                "market_data": {
+                    "latest_quote": None,
+                    "feed_health": {
+                        "provider": "BINANCE_SPOT", "symbol": symbol,
+                        "status": "NOT_CONNECTED", "last_success_at": None,
+                        "last_error_at": None, "last_error_code": None,
+                        "consecutive_errors": 0, "updated_at": None,
+                    },
+                },
+                "market_rules": (),
+                "cost_policies": (),
+            }}),
             market_rules=(),
             cost_policies=(),
             risk_policies=(),
@@ -201,15 +215,6 @@ def read_local_snapshot(
         # This first SELECT establishes the WAL read snapshot for every later query.
         connection.execute("SELECT COUNT(*) FROM paper_portfolios").fetchone()
         portfolio = _ledger_snapshot(connection)
-        market_data = _read_market_data(connection, symbol, captured)
-        rules = _dict_rows(connection.execute(
-            """SELECT * FROM paper_local_market_rules
-               WHERE symbol=? AND quote_currency='USDT' ORDER BY version""", (symbol,)
-        ).fetchall())
-        costs = _dict_rows(connection.execute(
-            """SELECT * FROM paper_local_cost_policies
-               WHERE symbol=? AND quote_currency='USDT' ORDER BY version""", (symbol,)
-        ).fetchall())
         risks = _dict_rows(connection.execute(
             "SELECT * FROM paper_local_risk_policies WHERE scope='GLOBAL_PAPER' ORDER BY version"
         ).fetchall())
@@ -222,6 +227,47 @@ def read_local_snapshot(
         for order in orders:
             if order["status"] is None or order["lifecycle_version"] is None:
                 raise LocalSnapshotError("Una orden no tiene proyección de lifecycle.")
+
+        # Every order is evaluated only against evidence for its own market.
+        # The requested dashboard symbol is included even when it has no order.
+        symbols = {symbol}
+        for order in orders:
+            order_symbol = order["symbol"]
+            if (
+                not isinstance(order_symbol, str)
+                or len(order_symbol) < 5
+                or len(order_symbol) > 20
+                or not order_symbol.isascii()
+                or not order_symbol.isalnum()
+                or order_symbol != order_symbol.upper()
+                or not order_symbol.endswith("USDT")
+            ):
+                raise LocalSnapshotError("Una orden contiene un símbolo Spot USDT inválido.")
+            symbols.add(order_symbol)
+
+        symbol_data = {}
+        for market_symbol in sorted(symbols):
+            market_data_for_symbol = _read_market_data(connection, market_symbol, captured)
+            rules_for_symbol = _dict_rows(connection.execute(
+                """SELECT * FROM paper_local_market_rules
+                   WHERE symbol=? AND quote_currency='USDT' ORDER BY version""",
+                (market_symbol,),
+            ).fetchall())
+            costs_for_symbol = _dict_rows(connection.execute(
+                """SELECT * FROM paper_local_cost_policies
+                   WHERE symbol=? AND quote_currency='USDT' ORDER BY version""",
+                (market_symbol,),
+            ).fetchall())
+            symbol_data[market_symbol] = _freeze({
+                "market_data": market_data_for_symbol,
+                "market_rules": rules_for_symbol,
+                "cost_policies": costs_for_symbol,
+            })
+
+        primary = symbol_data[symbol]
+        market_data = primary["market_data"]
+        rules = primary["market_rules"]
+        costs = primary["cost_policies"]
         approved_risks = [row for row in risks if row["status"] == "APPROVED"]
         if len(approved_risks) > 1:
             raise LocalSnapshotError("Hay varias políticas de riesgo globales aprobadas.")
@@ -235,6 +281,7 @@ def read_local_snapshot(
             captured_at=captured_text,
             portfolio=portfolio,
             market_data=market_data,
+            symbol_data=_freeze(symbol_data),
             market_rules=rules,
             cost_policies=costs,
             risk_policies=risks,
