@@ -175,7 +175,7 @@ def test_rejects_incomplete_first_session_page(monkeypatch):
     def fake_get_json(path, params=None):
         if path.endswith("/time"):
             return json.dumps({"serverTime": int(server_time.timestamp() * 1000)}).encode()
-        return json.dumps([_session_row(START), _session_row(START + timedelta(minutes=2))]).encode()
+        return json.dumps([_session_row(START), _session_row(START + timedelta(minutes=1))]).encode()
 
     monkeypatch.setattr(market_history, "_get_json", fake_get_json)
     with pytest.raises(PublicOHLCVError, match="todas las velas esperadas"):
