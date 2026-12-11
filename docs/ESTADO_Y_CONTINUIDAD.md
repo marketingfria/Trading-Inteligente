@@ -1271,3 +1271,20 @@ Esperar el resultado final del workflow Python. Si termina SUCCESS, cerrar esta 
 ### Próximo paso seguro
 
 Auditar límites semánticos contra los controles reales de feed y cartera, inspeccionar los consumidores Android/Python y después diseñar una fachada de lectura/escritura para Android. No conectar todavía esta política a reservas o ejecución. No solicitar ni instalar APK; el usuario ya hizo la instalación autorizada de `.test3`. PR #3 permanece draft, abierto y sin fusionar.
+
+
+## Política de riesgo SQLite — límite de frescura alineado y CI verificada (11 dic 2026)
+
+**Commit funcional:** `623afe1be292805d7ecabe376d546e86e0f80fda` limita `max_quote_age_seconds` a un máximo de 15 segundos, coherente con el feed público.
+**Prueba de regresión:** `06ca395d4bce1b48c5a9819374133281df60428c` verifica que una política con 16 segundos sea rechazada.
+**HEAD validado de este bloque:** `06ca395d4bce1b48c5a9819374133281df60428c`.
+
+CI del commit exacto:
+- Python checks: [run 48785519179 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48785519179).
+- Android prototype checks: [run 48785519193 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48785519193).
+- Python completó migraciones, validación PostgreSQL, configuración/build/smoke tests Docker, pruebas PostgreSQL y validación del bundle completo de backup.
+- Android prototype checks terminó SUCCESS.
+
+La política de riesgo sigue sin estar conectada al dashboard Android ni al evaluador PAPER. Este bloque solo alinea su máximo de frescura con la puerta de datos existente; no crea defaults, no aprueba políticas y no habilita reservas, fills ni ejecución.
+
+**Siguiente trabajo:** integrar primero una vista de solo lectura del estado de política en el dashboard, después de inspeccionar los contratos de la fachada y la UI. La pantalla debe distinguir ausencia de política, borrador pendiente, validada y aprobada; no debe permitir crear ni aprobar límites sin valores y autorización explícita del usuario. Mantener el motor detenido y PAPER-only.
