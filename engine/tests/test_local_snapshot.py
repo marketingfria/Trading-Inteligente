@@ -1,0 +1,139 @@
+from datetime import datetime, timedelta, timezone
+import sqlite3
+
+import pytest
+
+from trading_engine.android_database import connect_local_database
+from trading_engine.local_store import SQLitePaperStore
+from trading_engine.market_data_store import SQLiteMarketDataStore
+from trading_engine.local_order_store import SQLitePaperOrderStore
+from trading_engine.domain_contracts import CreatePaperOrder
+from trading_engine.local_snapshot import LocalSnapshotError, read_local_snapshot
+
+
+def _quote(at=None):
+    source = at or datetime.now(timezone.utc)
+    return {
+        "status": "FRESH", "provider": "BINANCE_SPOT", "symbol": "BTCUSDT",
+        "bid": "65000", "ask": "65001", "last": "65000.5",
+        "source_event_at": source.isoformat(),
+        "received_at": (source + timedelta(milliseconds=10)).isoformat(),
+        "age_ms": 10,
+    }
+
+
+def _database(tmp_path):
+    return tmp_path / "trading-inteligente" / "paper-wallet.sqlite3"
+
+
+def test_snapshot_reads_wallet_market_and_orders_from_one_database(tmp_path):
+    path = _database(tmp_path)
+    SQLitePaperStore(path).create_portfolio("1000", idempotency_key="snapshot-wallet-001")
+    SQLiteMarketDataStore(path).save_quote(_quote())
+    SQLitePaperOrderStore(path).create(CreatePaperOrder(
+        symbol="BTCUSDT", side="LONG", trade_action="BUY", order_type="LIMIT",
+        quantity="0.001", stop_price="60000", limit_price="65000",
+        idempotency_key="snapshot-order-001",
+    ))
+
+    snapshot = read_local_snapshot(path)
+
+    assert snapshot.portfolio["ledger_balance"] == "1000"
+    assert snapshot.market_data["latest_quote"]["last"] == "65000.5"
+    assert snapshot.market_data["feed_health"]["status"] == "FRESH"
+    assert len(snapshot.orders) == 1
+    assert snapshot.orders[0]["status"] == "AWAITING_PRICE"
+    assert snapshot.unavailable_domains == ("cash_reservations", "fills", "asset_inventory")
+
+
+def test_reader_keeps_one_wal_snapshot_when_writer_commits_mid_read(tmp_path, monkeypatch):
+    import trading_engine.local_snapshot as reader
+
+    path = _database(tmp_path)
+    SQLiteMarketDataStore(path).save_quote(_quote())
+    original = reader._read_market_data
+    changed = False
+
+    def write_after_snapshot(connection, symbol, now):
+        nonlocal changed
+        result = original(connection, symbol, now)
+        if not changed:
+            changed = True
+            writer = connect_local_database(path)
+            try:
+                writer.execute("BEGIN IMMEDIATE")
+                writer.execute(
+                    "UPDATE market_quote_latest SET last='66000' WHERE symbol='BTCUSDT'"
+                )
+                writer.commit()
+            finally:
+                writer.close()
+        return result
+
+    monkeypatch.setattr(reader, "_read_market_data", write_after_snapshot)
+    first = reader.read_local_snapshot(path)
+    monkeypatch.setattr(reader, "_read_market_data", original)
+    second = reader.read_local_snapshot(path)
+
+    assert first.market_data["latest_quote"]["last"] == "65000.5"
+    assert second.market_data["latest_quote"]["last"] == "66000"
+
+
+def test_stale_derivation_does_not_write_feed_health(tmp_path):
+    path = _database(tmp_path)
+    SQLiteMarketDataStore(path).save_quote(_quote(datetime.now(timezone.utc) - timedelta(seconds=20)))
+
+    snapshot = read_local_snapshot(path)
+
+    assert snapshot.market_data["latest_quote"]["status"] == "STALE"
+    assert snapshot.market_data["feed_health"]["status"] == "STALE"
+    connection = connect_local_database(path)
+    try:
+        persisted = connection.execute(
+            "SELECT status FROM market_feed_health WHERE symbol='BTCUSDT'"
+        ).fetchone()["status"]
+    finally:
+        connection.close()
+    assert persisted == "FRESH"
+
+
+def test_missing_lifecycle_blocks_entire_snapshot(tmp_path):
+    path = _database(tmp_path)
+    SQLitePaperStore(path).create_portfolio("1000", idempotency_key="snapshot-wallet-002")
+    order = SQLitePaperOrderStore(path).create(CreatePaperOrder(
+        symbol="BTCUSDT", side="LONG", trade_action="BUY", order_type="LIMIT",
+        quantity="0.001", stop_price="60000", limit_price="65000",
+        idempotency_key="snapshot-order-002",
+    ))
+    connection = connect_local_database(path)
+    try:
+        connection.execute("DELETE FROM paper_local_order_lifecycle WHERE order_id=?", (order.order_id,))
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(LocalSnapshotError, match="lifecycle"):
+        read_local_snapshot(path)
+
+
+def test_snapshot_rollback_discards_partial_result(tmp_path, monkeypatch):
+    import trading_engine.local_snapshot as reader
+
+    path = _database(tmp_path)
+    observed = {}
+    original_connect = reader.connect_local_database
+
+    def tracked_connect(*args, **kwargs):
+        connection = original_connect(*args, **kwargs)
+        observed["connection"] = connection
+        return connection
+
+    def fail_after_read(connection, symbol, now):
+        raise LocalSnapshotError("injected read failure")
+
+    monkeypatch.setattr(reader, "connect_local_database", tracked_connect)
+    monkeypatch.setattr(reader, "_read_market_data", fail_after_read)
+    with pytest.raises(LocalSnapshotError, match="injected"):
+        reader.read_local_snapshot(path)
+    with pytest.raises(sqlite3.ProgrammingError):
+        observed["connection"].execute("SELECT 1")
