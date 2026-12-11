@@ -7,6 +7,7 @@ create orders, reservations, fills, or positions.
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from pathlib import Path
 
 from trading_engine.local_store import (
@@ -14,6 +15,8 @@ from trading_engine.local_store import (
     SQLitePaperStore,
 )
 from trading_engine.runtime import TradingEngine
+from trading_engine.domain_contracts import CancelPaperOrder, CreatePaperOrder
+from trading_engine.local_order_store import SQLitePaperOrderStore
 from trading_engine.market_data import fetch_public_ticker_json
 from trading_engine.market_data_store import SQLiteMarketDataStore
 from trading_engine.market_analysis import evaluate_market_data_readiness
@@ -53,6 +56,9 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             "ledger_entries": portfolio.ledger_entries,
         }
 
+    orders = SQLitePaperOrderStore(_store_path(private_data_dir)).list_orders()
+    paper_orders = [_order_dict(order) for order in orders]
+
     return json.dumps(
         {
             "mode": engine.mode.value,
@@ -65,6 +71,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             "analysis_status": analysis["status"],
             "analysis": analysis,
             "technical_analysis": latest_technical_analysis,
+            "paper_orders": paper_orders,
             "message": "El motor permanece detenido; esta versión no ejecuta operaciones.",
         },
         separators=(",", ":"),
@@ -89,6 +96,67 @@ def create_paper_wallet(private_data_dir: str, initial_balance: str) -> str:
         separators=(",", ":"),
         sort_keys=True,
     )
+
+
+
+def _order_dict(order) -> dict[str, object]:
+    return {
+        "order_id": order.order_id,
+        "symbol": order.symbol,
+        "side": order.side,
+        "trade_action": order.trade_action,
+        "order_type": order.order_type,
+        "quantity": str(order.quantity),
+        "stop_price": str(order.stop_price),
+        "limit_price": str(order.limit_price) if order.limit_price is not None else None,
+        "status": order.status,
+        "version": order.version,
+        "created_at": order.created_at,
+        "decision": order.decision,
+        "execution_authorized": False,
+    }
+
+
+def create_paper_order(
+    private_data_dir: str,
+    symbol: str,
+    order_type: str,
+    quantity: str,
+    stop_price: str,
+    idempotency_key: str,
+    limit_price: str | None = None,
+) -> str:
+    """Persist a BUY/LONG PAPER intent; this never reserves cash or executes."""
+    request = CreatePaperOrder(
+        symbol=symbol,
+        side="LONG",
+        trade_action="BUY",
+        order_type=order_type,
+        quantity=Decimal(quantity),
+        stop_price=Decimal(stop_price),
+        limit_price=Decimal(limit_price) if limit_price is not None else None,
+        idempotency_key=idempotency_key,
+    )
+    order = SQLitePaperOrderStore(_store_path(private_data_dir)).create(request)
+    return json.dumps(_order_dict(order), separators=(",", ":"), sort_keys=True)
+
+
+def list_paper_orders(private_data_dir: str) -> str:
+    orders = SQLitePaperOrderStore(_store_path(private_data_dir)).list_orders()
+    return json.dumps(
+        [_order_dict(order) for order in orders],
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+
+def cancel_paper_order(private_data_dir: str, order_id: str, idempotency_key: str) -> str:
+    """Cancel only an AWAITING_PRICE intent; lifecycle and audit event are atomic."""
+    order = SQLitePaperOrderStore(_store_path(private_data_dir)).cancel(
+        order_id, CancelPaperOrder(idempotency_key=idempotency_key)
+    )
+    return json.dumps(_order_dict(order), separators=(",", ":"), sort_keys=True)
+
 
 
 def fetch_and_store_market_ticker(private_data_dir: str, symbol: str = "BTCUSDT") -> str:
