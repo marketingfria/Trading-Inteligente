@@ -115,6 +115,13 @@ class SQLiteCostPolicyStore:
                 raise LocalCostPolicyError("La política ya está aprobada e inmutable.")
             if target["status"] != "DRAFT":
                 raise LocalCostPolicyError("Solo se puede aprobar una política DRAFT.")
+            latest = connection.execute(
+                """SELECT policy_id FROM paper_local_cost_policies
+                WHERE symbol=? AND quote_currency='USDT' ORDER BY version DESC LIMIT 1""",
+                (target["symbol"],),
+            ).fetchone()
+            if latest is None or latest["policy_id"] != policy_id:
+                raise LocalCostPolicyError("La política dejó de ser la versión más reciente del mercado.")
             connection.execute(
                 """UPDATE paper_local_cost_policies
                 SET status='RETIRED'
