@@ -875,3 +875,69 @@ Se inspeccionaron los 14 servicios de `backend/app/services` y los componentes p
 
 **Siguiente trabajo permitido:** revisar y cerrar conjuntamente el contrato de transiciones de lifecycle y movimientos parciales ya descrito en la sección 21; después implementar pruebas/servicios de transición de forma aislada. No cambiar aún el filtro de cartera ni añadir writers económicos.
 
+
+
+
+## 23. Auditoría de implementabilidad del contrato de reservas parciales — 2026-12-10
+
+**Alcance:** revisión documental del contrato 21 contra la migración 0022, modelos ORM, `PaperOrderService.cancel()`, `PortfolioService._active_reserved_cash()`, `PaperReconciliationService` y pruebas de reservas. No se modificaron servicios, modelos, migraciones ni comportamiento económico.
+
+### 23.1 Lo que la estructura ya garantiza
+
+- `paper_cash_reservation_movements` admite `RESERVED`, `CONSUMED`, `RELEASED` y `LEGACY_CLOSED`; todos los importes son positivos y cada reserva tiene secuencia única.
+- Existe exactamente un `RESERVED` por reserva, como índice único parcial.
+- Un fill solo puede tener un movimiento `CONSUMED`, como índice único parcial por `fill_id`.
+- Una misma reserva no puede registrar dos movimientos `RELEASED` para el mismo `execution_event_id`.
+- Las FK compuestas exigen que la reserva, fill y evento referenciados pertenezcan a la misma orden; los movimientos son append-only en SQLite y PostgreSQL.
+- La migración 0022 backfillea las reservas históricas cerradas con `LEGACY_CLOSED`, sin inventar fills, liquidaciones ni liberaciones económicas.
+
+Estas restricciones prueban identidad y unicidad básicas, pero no prueban por sí solas que los importes acumulados, el evento exacto, el estado de la cabecera y la proyección sean coherentes.
+
+### 23.2 Diferencia entre capacidad de esquema y comportamiento implementado
+
+- La base permite insertar movimientos `CONSUMED`, pero ningún servicio actual consume una reserva por fill.
+- `PaperOrderService.cancel()` sigue aceptando únicamente la reserva original intacta: exige un único movimiento `RESERVED`, remanente igual al importe original y lifecycle `AWAITING_PRICE`. No admite historial parcial.
+- `PortfolioService._active_reserved_cash()` admite por ahora únicamente lifecycle `AWAITING_PRICE` y movimientos `RESERVED/CONSUMED/RELEASED`; rechaza `LEGACY_CLOSED` dentro de una reserva activa. No debe ampliarse hasta que exista el writer parcial.
+- `PaperReconciliationService` reconstruye el remanente e identifica referencias de consumo/liberación, pero su comprobación actual de un consumo solo exige que fill y evento existan y pertenezcan a la misma orden. No exige que `movement.execution_event_id == fill.execution_event_id`.
+- El conciliador comprueba que la cabecera `reservation.status` sea ACTIVE cuando hay remanente y no ACTIVE cuando no lo hay, pero no demuestra todavía la correspondencia exacta entre `RELEASED` y `CONSUMED` cuando el remanente llega a cero. La proyección `ACTIVE/RESOLVED` tampoco sustituye esa comprobación semántica.
+
+### 23.3 Invariantes adicionales obligatorios antes de un writer parcial
+
+1. **Evento exacto del fill:** para cada `CONSUMED`, exigir fill existente de la misma orden y `movement.execution_event_id == fill.execution_event_id`; el evento debe ser el evento de ejecución que originó ese fill, no otro evento de la orden.
+2. **Importe exacto:** `CONSUMED.amount == fill.quote_quantity + fill.fee_amount`, con quote y fee en USDT, y con la identidad de orden/reserva/cartera coincidente. No redondear ni aceptar tolerancias.
+3. **Cardinalidad:** cada fill liquidado tiene exactamente un consumo de la reserva de su orden; ningún fill de otra cartera/orden puede consumirla.
+4. **Cierre semántico:** si `remaining > 0`, cabecera y proyección deben permanecer ACTIVE. Si `remaining == 0`, la cabecera debe ser RELEASED cuando hubo liberación terminal de remanente, o CONSUMED cuando el consumo agotó exactamente la reserva sin liberación. La proyección debe ser RESOLVED en ambos casos. Los casos históricos `LEGACY_CLOSED` se interpretan con reglas de backfill separadas y nunca como fill.
+5. **Liberación terminal:** cada RELEASED debe referenciar el evento terminal de la misma orden, ocurrir como máximo una vez por ese evento y ser exactamente igual al remanente reconstruido inmediatamente antes de liberar. No se acepta liberación parcial no terminal en esta primera versión.
+6. **Secuencia y aritmética:** secuencia contigua desde 1; un solo RESERVED inicial; todos los movimientos en la misma moneda; `0 <= consumed + released <= reserved`; no se permiten movimientos posteriores a la resolución terminal.
+7. **Proyección versionada:** el writer debe bloquear lifecycle, reserva, estado y movimientos en el orden global definido en 21.6, comprobar la versión esperada y aumentar la versión de la proyección una sola vez por transacción confirmada. La versión no reemplaza la reconstrucción desde movimientos.
+8. **Idempotencia:** repetición exacta devuelve el resultado previo; misma clave con payload, fill o evento distinto produce conflicto sin añadir movimientos.
+
+### 23.4 Plan de pruebas que falta
+
+Antes de permitir OPEN/PARTIALLY_FILLED en cartera o cancelación parcial, añadir pruebas SQLite y PostgreSQL para:
+
+- Un fill parcial con evento exacto, consumo exacto y remanente correcto.
+- Un segundo fill parcial y consumo acumulado sin sobregiro.
+- Un consumo cuyo evento pertenece a la misma orden pero no coincide con `fill.execution_event_id` (debe ser inconsistente).
+- Fill duplicado, fill sin consumo, consumo sin fill y consumo de fill de otra orden.
+- Coste del fill superior al remanente; debe bloquearse sin cambios.
+- Cancelación después de uno o varios fills: liberar únicamente el remanente y preservar fills/ledger/activo.
+- Fill final que agota exactamente la reserva versus fill final con allowance sobrante.
+- Estado de cabecera RELEASED/CONSUMED incorrecto aunque remaining sea cero.
+- Fallos inyectados tras cada escritura, con rollback completo.
+- Carreras entre fill y cancelación, y dos fills concurrentes para la misma orden.
+- Conciliador posterior a cada escenario válido e inválido.
+
+### 23.5 Decisión y siguiente secuencia
+
+**No implementar todavía el consumo parcial.** El esquema tiene primitives suficientes para diseñarlo, pero faltan invariantes semánticos en la conciliación y no existe un writer económico que pueda probarse de extremo a extremo.
+
+Secuencia recomendada:
+
+1. Reforzar primero el contrato y el conciliador read-only para exigir la relación exacta fill-evento y el estado terminal correcto de la cabecera.
+2. Añadir fixtures de fills y movimientos coherentes/incoherentes en SQLite y PostgreSQL sin habilitar writers.
+3. Diseñar el servicio transaccional de consumo de reserva como parte del futuro fill applier, no como una operación independiente que pueda dejar ledger e inventario desincronizados.
+4. Implementar cancelación parcial y transiciones lifecycle dentro del mismo contrato transaccional, después de que los tests demuestren atomicidad y concurrencia.
+5. Solo entonces ampliar la lectura de efectivo reservado a OPEN/PARTIALLY_FILLED.
+
+No se habilitan fills, matching, expiración, política de riesgo aprobada ni ejecución PAPER. Android y APK no se modifican. PR #3 permanece abierto, draft y sin fusionar.
