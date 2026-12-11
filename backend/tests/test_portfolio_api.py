@@ -772,9 +772,9 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
         session.flush()
         if consumed_event_id_override is not None:
             session.add(PaperExecutionEventModel(
-                id=ids["other_event"], order_id=ids["order"], event_type="PARTIALLY_FILLED",
+                id=consumed_event_id_override, order_id=ids["order"], event_type="PARTIALLY_FILLED",
                 from_status="OPEN", to_status="PARTIALLY_FILLED",
-                idempotency_key=f"test-fill-event-other-{ids['other_event']}",
+                idempotency_key=f"test-fill-event-other-{consumed_event_id_override}",
                 payload={"test_fixture": True, "alternate_event": True}, created_at=now,
             ))
             session.flush()
