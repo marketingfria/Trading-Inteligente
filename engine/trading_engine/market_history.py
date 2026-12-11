@@ -147,6 +147,94 @@ def parse_binance_spot_klines(
         raise PublicOHLCVError("El conjunto OHLCV no superó la validación temporal.") from exc
 
 
+
+def fetch_public_ohlcv_session(symbol: str = "BTCUSDT") -> ValidatedDataset:
+    """Fetch and validate every closed 1-minute candle in the current UTC session.
+
+    The server clock is sampled once. Each page must contain exactly the number
+    of expected candles; no partial session is returned if any page is missing,
+    duplicated, delayed, or invalid.
+    """
+    if not isinstance(symbol, str) or not symbol.isascii() or not symbol.isalnum() or symbol != symbol.upper() or not 5 <= len(symbol) <= 20:
+        raise PublicOHLCVError("Símbolo Binance Spot no válido.")
+
+    try:
+        time_payload = json.loads(_get_json("/api/v3/time").decode("utf-8"))
+        server_ms = time_payload.get("serverTime") if isinstance(time_payload, dict) else None
+        captured_at = _timestamp_ms(server_ms, "serverTime")
+        interval_ms = _INTERVAL_MS["1m"]
+        session_end_ms = (server_ms // interval_ms) * interval_ms
+        session_end = _timestamp_ms(session_end_ms, "session_end")
+        session_start = session_end.replace(hour=0, minute=0, second=0, microsecond=0)
+        if session_end <= session_start:
+            raise PublicOHLCVError("La sesión UTC todavía no contiene velas cerradas.")
+
+        expected_total = (session_end_ms - int(session_start.timestamp() * 1000)) // interval_ms
+        if expected_total <= 0 or expected_total > 1440:
+            raise PublicOHLCVError("La cantidad esperada de velas de sesión no es válida.")
+
+        bars: list[OHLCVBar] = []
+        cursor = session_start
+        page_count = 0
+        while cursor < session_end:
+            remaining = int((session_end - cursor).total_seconds() * 1000) // interval_ms
+            requested_count = min(1000, remaining)
+            page_end = cursor + timedelta(minutes=requested_count)
+            params = build_binance_klines_params(
+                symbol=symbol,
+                interval="1m",
+                cursor=cursor,
+                requested_end=page_end,
+                limit=requested_count,
+            )
+            payload = _get_json("/api/v3/klines", params)
+            page = parse_binance_spot_klines(
+                payload,
+                symbol=symbol,
+                interval="1m",
+                requested_start=cursor,
+                requested_end=page_end,
+                captured_at=captured_at,
+            )
+            if len(page.bars) != requested_count:
+                raise PublicOHLCVError("Una página no contiene todas las velas esperadas de la sesión.")
+            expected_open = cursor
+            for bar in page.bars:
+                if bar.open_time != expected_open:
+                    raise PublicOHLCVError("La sesión contiene velas ausentes, duplicadas o fuera de orden.")
+                expected_open += timedelta(minutes=1)
+            if expected_open != page_end:
+                raise PublicOHLCVError("La página no cubre por completo su rango solicitado.")
+            bars.extend(page.bars)
+            page_count += 1
+            if page_count > 2:
+                raise PublicOHLCVError("La sesión excede el máximo seguro de páginas.")
+            next_cursor = (
+                page.bars[-1].open_time + timedelta(minutes=1)
+                if page.bars else None
+            )
+            if next_cursor is None or next_cursor <= cursor:
+                raise PublicOHLCVError("La paginación no avanzó.")
+            cursor = next_cursor
+
+        if cursor != session_end or len(bars) != expected_total:
+            raise PublicOHLCVError("La sesión UTC está incompleta.")
+        try:
+            return validate_ohlcv_dataset(
+                bars,
+                requested_start=session_start,
+                requested_end=session_end,
+                captured_at=captured_at,
+                allow_gaps=False,
+            )
+        except Exception as exc:
+            raise PublicOHLCVError("La sesión completa no superó la validación temporal.") from exc
+    except PublicOHLCVError:
+        raise
+    except Exception as exc:
+        raise PublicOHLCVError("No se pudo adquirir y validar la sesión OHLCV UTC completa.") from exc
+
+
 def fetch_public_ohlcv(
     symbol: str = "BTCUSDT",
     interval: str = "1m",
