@@ -5,7 +5,7 @@ It does not price, size, authorize, reserve, match, mutate orders, or create fil
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 _ORDER_STATUSES = frozenset({
@@ -61,11 +61,11 @@ class PaperEvaluationResult:
 
     status: str
     blockers: tuple[str, ...]
-    informational_only: bool = True
-    execution_authorized: bool = False
-    reservation_created: bool = False
-    fill_created: bool = False
-    order_mutated: bool = False
+    informational_only: bool = field(default=True, init=False)
+    execution_authorized: bool = field(default=False, init=False)
+    reservation_created: bool = field(default=False, init=False)
+    fill_created: bool = field(default=False, init=False)
+    order_mutated: bool = field(default=False, init=False)
 
 
 def evaluate_paper_readiness(facts: PaperEvaluationFacts) -> PaperEvaluationResult:
