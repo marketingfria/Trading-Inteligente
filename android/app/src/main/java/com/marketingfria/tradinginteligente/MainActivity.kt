@@ -33,6 +33,8 @@ class MainActivity : Activity() {
     private lateinit var marketButton: Button
     private lateinit var marketRulesButton: Button
     private lateinit var costPolicyButton: Button
+    private lateinit var costPolicyApprovalButton: Button
+    private var latestCostPolicyId: String? = null
     private lateinit var technicalButton: Button
     private lateinit var orderButton: Button
     private lateinit var cancelOrderButton: Button
@@ -88,6 +90,13 @@ class MainActivity : Activity() {
             setOnClickListener { showCostPolicyDialog() }
         }
         content.addView(costPolicyButton)
+
+        costPolicyApprovalButton = Button(this).apply {
+            text = "Revisar y aprobar política de costes"
+            visibility = View.GONE
+            setOnClickListener { showCostPolicyApprovalDialog() }
+        }
+        content.addView(costPolicyApprovalButton)
 
         technicalButton = Button(this).apply {
             text = "Analizar mercado (100 velas cerradas)"
@@ -381,9 +390,14 @@ class MainActivity : Activity() {
 
     private fun renderCostPolicy(policy: JSONObject?) {
         if (policy == null) {
+            latestCostPolicyId = null
+            costPolicyApprovalButton.visibility = View.GONE
             costPolicyValue.text = "Sin política. Introduce tus porcentajes reales para crear un borrador."
             return
         }
+        latestCostPolicyId = policy.optString("policy_id").takeIf { it.isNotBlank() }
+        costPolicyApprovalButton.visibility =
+            if (policy.optString("status") == "DRAFT" && latestCostPolicyId != null) View.VISIBLE else View.GONE
         val feePercent = runCatching { BigDecimal(policy.optString("fee_rate")).multiply(BigDecimal("100")).stripTrailingZeros().toPlainString() }.getOrDefault("—")
         val slippagePercent = runCatching { BigDecimal(policy.optString("slippage_buffer_rate")).multiply(BigDecimal("100")).stripTrailingZeros().toPlainString() }.getOrDefault("—")
         costPolicyValue.text = buildString {
@@ -393,6 +407,86 @@ class MainActivity : Activity() {
             append("\nDeslizamiento: ").append(slippagePercent).append("%")
             append("\nCreada: ").append(policy.optString("created_at"))
             append("\nAún no aprobada: no autoriza reservas ni ejecución.")
+        }
+    }
+
+    private fun showCostPolicyApprovalDialog() {
+        val policyId = latestCostPolicyId
+        if (policyId == null) {
+            Toast.makeText(this, "No hay un borrador para aprobar", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val actor = EditText(this).apply {
+            hint = "Responsable de la aprobación"
+            setSingleLine(true)
+        }
+        val reason = EditText(this).apply {
+            hint = "Motivo: cómo verificaste comisión y margen"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Esta acción registra una aprobación local e inmutable para PAPER. Comprueba antes que la comisión coincide con tu tarifa actual de Binance y que el margen de deslizamiento es una decisión consciente. No activa reservas ni operaciones."
+                textSize = 14f
+            })
+            addView(actor)
+            addView(reason)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Confirmar aprobación de costes")
+            .setView(container)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Aprobar política", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val approvedBy = actor.text.toString().trim()
+                val approvalReason = reason.text.toString().trim()
+                if (approvedBy.isBlank() || approvalReason.isBlank()) {
+                    Toast.makeText(this, "Responsable y motivo son obligatorios", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                approveCostPolicy(policyId, approvedBy, approvalReason)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun approveCostPolicy(policyId: String, approvedBy: String, reason: String) {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "approve_paper_cost_policy",
+                        filesDir.absolutePath,
+                        policyId,
+                        approvedBy,
+                        reason
+                    ).toString()
+                )
+                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "APPROVED") {
+                        Toast.makeText(this, "No se aprobó la política", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { error ->
+                    messageValue.text = error.message ?: "No se pudo aprobar la política."
+                    Toast.makeText(this, "Aprobación no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
         }
     }
 
