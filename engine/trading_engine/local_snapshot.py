@@ -169,7 +169,33 @@ def read_local_snapshot(
         raise ValueError("La hora del snapshot debe incluir zona horaria.")
     captured = captured.astimezone(timezone.utc)
     captured_text = captured.isoformat(timespec="microseconds").replace("+00:00", "Z")
-    connection = connect_local_database_readonly(database_path, timeout_seconds=timeout_seconds)
+    database_file = Path(database_path).expanduser()
+    if not database_file.is_file():
+        # A first launch has no persisted state yet. Represent that absence
+        # without creating a database, running migrations, or inventing values.
+        return LocalReadSnapshot(
+            captured_at=captured_text,
+            portfolio=None,
+            market_data=_freeze({
+                "latest_quote": None,
+                "feed_health": {
+                    "provider": "BINANCE_SPOT",
+                    "symbol": symbol,
+                    "status": "NOT_CONNECTED",
+                    "last_success_at": None,
+                    "last_error_at": None,
+                    "last_error_code": None,
+                    "consecutive_errors": 0,
+                    "updated_at": None,
+                },
+            }),
+            market_rules=(),
+            cost_policies=(),
+            risk_policies=(),
+            orders=(),
+            technical_analysis=(),
+        )
+    connection = connect_local_database_readonly(database_file, timeout_seconds=timeout_seconds)
     try:
         connection.execute("BEGIN")
         # This first SELECT establishes the WAL read snapshot for every later query.
