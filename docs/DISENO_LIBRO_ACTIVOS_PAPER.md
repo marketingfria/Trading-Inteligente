@@ -702,7 +702,7 @@ No introducir llamadas de red, espera de feed ni cálculos externos mientras se 
 
 ### 21.7 Cartera y efectivo disponible
 
-El lector de efectivo reservado debe incluir órdenes no terminales con lifecycle AWAITING_PRICE, OPEN o PARTIALLY_FILLED y reserva ACTIVE. Debe derivar remaining desde movimientos y comparar la proyección; no sumar el importe original de la reserva después de fills parciales. Orden y lifecycle deben coincidir. Cualquier estado desconocido, reserva activa en orden terminal, proyección divergente, movimiento huérfano o saldo reservado superior al efectivo contable produce bloqueo fail-closed, no un saldo disponible optimista.
+El lector de efectivo reservado debe incluir órdenes no terminales con lifecycle AWAITING_PRICE, OPEN o PARTIALLY_FILLED y reserva ACTIVE. Debe derivar remaining desde movimientos y comparar la proyección; no sumar el importe original de la reserva después de fills parciales. La relación de identidad entre orden, cartera, lifecycle y reserva debe ser válida; no se exige igualdad entre lifecycle.status y el campo legacy paper_orders.status, que permanece limitado a AWAITING_PRICE/CANCELLED y no es autoridad de estado. Cualquier estado desconocido, reserva activa en orden terminal, proyección divergente, movimiento huérfano o saldo reservado superior al efectivo contable produce bloqueo fail-closed, no un saldo disponible optimista.
 
 `available_cash = reconciled_ledger_cash - sum(active_remaining)`. Este cálculo solo es efectivo disponible; no es equity Spot total ni PnL. La aceptación de PAPER_BUY_SETTLEMENT por los lectores de cartera existentes sigue siendo una fase separada y requiere validar el vínculo fill↔ledger↔asset movement↔reservation.
 
@@ -710,7 +710,7 @@ El lector de efectivo reservado debe incluir órdenes no terminales con lifecycl
 
 Antes de escribir servicios parciales:
 
-1. Migrar el CHECK de `paper_orders.status` para reflejar el conjunto de estados y validar igualdad con lifecycle; preservar datos legacy y downgrade seguro.
+1. Mantener el CHECK legacy de `paper_orders.status` limitado a `AWAITING_PRICE/CANCELLED`; no reconstruir la tabla ni crear una migración 0029 para ampliar ese CHECK. `paper_order_lifecycle.status` es la única fuente de verdad para los siete estados de negocio. Los lectores y writers deben usar lifecycle; el campo legacy solo conserva compatibilidad con los flujos actuales.
 2. Confirmar que triggers de append-only y constraints de movimientos admiten los eventos y referencias aquí definidos; no debilitar protecciones existentes.
 3. Añadir, si la auditoría de migración lo exige, constraints/índices para secuencia, evento terminal único y coherencia de estados; no duplicar restricciones que ya existen.
 4. Mantener compatibilidad SQLite/PostgreSQL y downgrade bloqueado si existen datos económicos nuevos que se perderían.
@@ -736,7 +736,7 @@ Antes de escribir servicios parciales:
 - Tratamiento futuro de cambios de regla/coste después de reservar; la reserva actual congela versiones y allowances, no debe actualizarse silenciosamente.
 - Política de redondeo de cantidad/quote/fee en el borde de precisión; se conserva exactitud Decimal y se rechazan valores fuera de escala, sin redondeo implícito.
 
-**Decisión:** este contrato es la base propuesta para la siguiente fase de implementación, pero no aprueba parámetros de riesgo ni ejecución. El orden de trabajo permanece: cerrar política de riesgo versionada y contabilidad/equity; implementar primero migraciones pasivas; ampliar y probar conciliación; revisar/aprobar política; solo después implementar fill applier y writers parciales bajo barreras fail-closed. PAPER seguirá sin ejecución autónoma hasta que esas fases tengan aprobación y pruebas independientes.
+**Decisión:** este contrato es la base propuesta para la siguiente fase, pero no aprueba parámetros de riesgo ni ejecución. La secuencia correcta es: cerrar conjuntamente los contratos de identidad del fill, ledger quote, libro de activos, fees, reservas parciales y equity; implementar después el esquema pasivo y sus restricciones sin writers económicos; construir y validar la conciliación read-only; comprobar que el cálculo de equity es completo y fiable; definir parámetros de riesgo sin asumir los límites informativos actuales; implementar una política versionada con aprobación humana; y, tras una revisión independiente, implementar el fill applier transaccional detrás de una barrera fail-closed. SELL seguirá deshabilitado hasta que el inventario y su bloqueo concurrente estén validados. La adaptación a Android viene después de validar el flujo PAPER en backend. PAPER seguirá sin ejecución autónoma hasta que cada fase tenga aprobación y pruebas independientes.
 
 
 ## 22. Auditoría del contrato de estados y migración pasiva — 2026-12-10
