@@ -308,3 +308,14 @@ def test_replay_store_restricts_database_file_permissions_on_posix(tmp_path):
     assert database.exists()
     if os.name == "posix":
         assert stat.S_IMODE(database.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("invalid_digest", ["g" * 64, "A" * 64, "f" * 63])
+def test_sqlite_replay_store_rejects_malformed_dataset_digest(tmp_path, invalid_digest):
+    from trading_engine.replay_protection import ReplayStoreError, SQLiteReplayProtectionStore
+
+    authenticated, _ = _authenticated_plan()
+    store = SQLiteReplayProtectionStore(tmp_path / "invalid-digest.sqlite3")
+
+    with pytest.raises(ReplayStoreError, match="SHA-256 hexadecimal"):
+        store.claim(authenticated.source_manifest, dataset_sha256=invalid_digest)
