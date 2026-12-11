@@ -15,6 +15,9 @@ def test_dashboard_does_not_invent_wallet_balance(tmp_path):
     assert result["wallet"]["status"] == "NOT_INITIALIZED"
     assert result["wallet"]["balance"] is None
     assert result["market_data_status"] == "NOT_CONNECTED"
+    assert result["analysis_status"] == "BLOCKED"
+    assert result["analysis"]["recommendation"] is None
+    assert result["analysis"]["execution_authorized"] is False
 
 
 def test_user_can_create_and_reopen_local_paper_wallet(tmp_path):
@@ -55,6 +58,9 @@ def test_dashboard_reads_persisted_market_quote_and_health(tmp_path):
     result = json.loads(dashboard_snapshot(str(tmp_path)))
     assert result["market_data_status"] == "FRESH"
     assert result["market_data"]["latest_quote"]["last"] == "10.15"
+    assert result["analysis_status"] == "DATA_READY"
+    assert result["analysis"]["can_evaluate_strategy"] is False
+    assert result["analysis"]["recommendation"] is None
 
 
 def test_android_market_fetch_persists_quote_and_records_failure(tmp_path, monkeypatch):
