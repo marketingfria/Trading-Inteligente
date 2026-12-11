@@ -243,6 +243,7 @@ def test_android_facade_creates_cost_policy_draft_without_approval(tmp_path):
     assert dashboard["cost_policy"]["policy_id"] == response["policy"]["policy_id"]
 
 def test_android_facade_approves_cost_policy_only_with_explicit_audit_fields(tmp_path):
+    import trading_engine.android_app as android_app
     draft_response = json.loads(android_app.create_paper_cost_policy_draft(
         str(tmp_path), "BTCUSDT", "0.001", "0.002"
     ))
