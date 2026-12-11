@@ -455,6 +455,15 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             "ALTER TABLE market_analysis_latest ADD COLUMN adx_14 TEXT",
         ),
     ),
+    SQLiteMigration(
+        version=11,
+        name="persist_bollinger20_bands",
+        statements=(
+            "ALTER TABLE market_analysis_latest ADD COLUMN bollinger_middle_20 TEXT",
+            "ALTER TABLE market_analysis_latest ADD COLUMN bollinger_upper_20_2 TEXT",
+            "ALTER TABLE market_analysis_latest ADD COLUMN bollinger_lower_20_2 TEXT",
+        ),
+    ),
 )
 
  
