@@ -26,6 +26,7 @@ from trading_engine.technical_indicators import calculate_technical_indicators
 from trading_engine.technical_analysis_store import SQLiteTechnicalAnalysisStore
 from trading_engine.market_rules import SQLiteMarketRulesStore, fetch_public_spot_market_rule
 from trading_engine.local_cost_policy import SQLiteCostPolicyStore
+from trading_engine.local_risk_policy import SQLiteRiskPolicyStore
 
 
 def _store_path(private_data_dir: str) -> Path:
@@ -43,6 +44,12 @@ def dashboard_snapshot(private_data_dir: str) -> str:
     latest_technical_analysis = technical_store.snapshot("BTCUSDT", "1m")
     market_rules = SQLiteMarketRulesStore(_store_path(private_data_dir)).latest("BTCUSDT")
     cost_policy = SQLiteCostPolicyStore(_store_path(private_data_dir)).latest("BTCUSDT")
+    risk_store = SQLiteRiskPolicyStore(_store_path(private_data_dir))
+    risk_policy = {
+        "latest": risk_store.latest(),
+        "approved": risk_store.approved(),
+        "execution_authorized": False,
+    }
     wallet: dict[str, object]
     try:
         portfolio = store.snapshot()
@@ -78,6 +85,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             "technical_analysis": latest_technical_analysis,
             "market_rules": market_rules,
             "cost_policy": cost_policy,
+            "risk_policy": risk_policy,
             "paper_orders": paper_orders,
             "message": "El motor permanece detenido; esta versión no ejecuta operaciones.",
         },
