@@ -120,3 +120,40 @@ def test_reopened_quote_becomes_stale_after_freshness_window(tmp_path):
     assert snapshot["latest_quote"]["status"] == "STALE"
     assert snapshot["latest_quote"]["age_ms"] >= 20000
     assert snapshot["feed_health"]["status"] == "STALE"
+
+
+
+def test_duplicate_and_out_of_order_quotes_do_not_recover_a_failed_feed(tmp_path):
+    store = SQLiteMarketDataStore(tmp_path / "market.sqlite3")
+    now = datetime.now(timezone.utc)
+    assert store.save_quote(_quote(now)) == "SAVED"
+    store.record_failure("BTCUSDT", "TimeoutError")
+
+    assert store.save_quote(_quote(now)) == "DUPLICATE"
+    assert store.save_quote(_quote(now - timedelta(seconds=1))) == "OUT_OF_ORDER"
+
+    snapshot = store.snapshot("BTCUSDT")
+    assert snapshot["latest_quote"]["last"] == "65000.125"
+    assert snapshot["feed_health"]["status"] == "ERROR"
+    assert snapshot["feed_health"]["consecutive_errors"] == 1
+
+
+def test_newer_valid_quote_recovers_feed_after_failure_and_restores_readiness(tmp_path):
+    from trading_engine.market_analysis import evaluate_market_data_readiness
+
+    store = SQLiteMarketDataStore(tmp_path / "market.sqlite3")
+    now = datetime.now(timezone.utc)
+    assert store.save_quote(_quote(now)) == "SAVED"
+    store.record_failure("BTCUSDT", "TimeoutError")
+
+    failed_snapshot = store.snapshot("BTCUSDT")
+    assert evaluate_market_data_readiness(failed_snapshot)["status"] == "BLOCKED"
+
+    newer = _quote(now + timedelta(seconds=1), last="65001.25")
+    assert store.save_quote(newer) == "SAVED"
+
+    recovered_snapshot = store.snapshot("BTCUSDT")
+    assert recovered_snapshot["latest_quote"]["last"] == "65001.25"
+    assert recovered_snapshot["feed_health"]["status"] == "FRESH"
+    assert recovered_snapshot["feed_health"]["consecutive_errors"] == 0
+    assert evaluate_market_data_readiness(recovered_snapshot)["status"] == "DATA_READY"
