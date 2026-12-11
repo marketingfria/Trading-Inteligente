@@ -1792,3 +1792,36 @@ Ambos workflows finalizaron correctamente. Esto valida la prueba Python y la com
 ### Siguiente paso
 
 Auditar el cálculo e integración de ADX14 antes de implementarlo: revisar la metodología de suavizado Wilder y calentamiento, la interfaz de indicadores, los límites OHLCV, la persistencia SQLite y la presentación Android. Después definir un incremento aislado con migración aditiva v10 y pruebas de bordes y series conocidas. No mezclar todavía Bollinger, VWAP, estrategias, señales ni backtesting.
+
+
+## Implementación ADX14 y migración SQLite v10 — CI pendiente (11 dic 2026)
+
+**Rama:** `feature/platform-neutral-domain-contracts`  
+**Último commit de código:** `2e407facf84538281a323002fde8e436a749692d`.  
+**Prueba adicional de migración v9→v10:** `c9b84a71799ef515abf140b674c452abdc6f0e9d`.  
+**Diseño:** `docs/DISENO_ANALISIS_TECNICO_Y_ESTRATEGIAS.md`, actualización `2d026dd055c13a80111b1cc07769ce2ff03907ec`.
+
+### Cambios incorporados
+
+- `technical_indicators.py`: ADX Wilder 14, +DI, −DI y DX, con aritmética Decimal. Los movimientos direccionales se seleccionan de forma exclusiva; los empates producen cero. La inicialización usa 14 observaciones direccionales y ADX se inicializa con la media de 14 DX: primera lectura ADX en 28 velas cerradas. Si DI+ + DI− es cero, DX queda en cero.
+- `android_database.py`: migración aditiva v10 con cuatro columnas nullable: `di_plus_14`, `di_minus_14`, `dx_14`, `adx_14`. No se reescribieron migraciones previas.
+- `technical_analysis_store.py`: valida las cuatro métricas como finitas y dentro de 0–100; inserta, actualiza y lee los campos.
+- `local_snapshot.py`: reutiliza la lectura técnica ya coordinada; la prueba confirma que los campos nuevos atraviesan SQLite→snapshot sin pérdida.
+- `MainActivity.kt`: presenta DI+, DI−, DX y ADX. Los campos NULL de análisis históricos migrados se muestran como «Sin calcular; vuelve a analizar», para no confundirlos con un calentamiento activo.
+- Pruebas: límites 27/28 velas, tendencias ascendentes/descendentes, mercado plano, validación de rango, persistencia, snapshot coordinado, migración v8→v10 y conservación explícita de EMA50/EMA200/ATR14 en migración v9→v10.
+
+### CI del commit final de código
+
+Pendiente de terminar al registrar esta entrada:
+- Python checks: [run 48827322783](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48827322783) — IN_PROGRESS.
+- Android prototype checks: [run 48827322774](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48827322774) — IN_PROGRESS.
+
+No declarar el incremento validado hasta comprobar ambos workflows del commit exacto. Los runs previos de commits intermedios no sustituyen esta validación final.
+
+### Límites y siguiente paso
+
+- No se activa clasificación de régimen, filtro de estrategia, señal de compra/venta, reserva, fill ni ejecución.
+- PAPER continúa informativo; `strategy_evaluation_enabled=False` y `execution_authorized=False`.
+- No instalar otra APK; no tocar `.test2` ni sus datos.
+- PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
+- Siguiente paso: verificar Python y Android CI del commit `2e407fac`; corregir solo fallos demostrados. Si ambos pasan, registrar el resultado definitivo y continuar con el siguiente indicador independiente, sin mezclar Bollinger, VWAP o estrategias.
