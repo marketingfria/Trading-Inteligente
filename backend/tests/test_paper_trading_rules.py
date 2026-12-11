@@ -147,6 +147,7 @@ def test_rule_draft_is_not_approved_and_versions_are_incremented(isolated_databa
         {"max_quantity": Decimal("0.0001")},
         {"min_notional": Decimal("0")},
         {"tick_size": Decimal("NaN")},
+        {"tick_size": Decimal("10000000000000000")},
         {"step_size": Decimal("Infinity")},
         {"provider": ""},
         {"source_reference": ""},

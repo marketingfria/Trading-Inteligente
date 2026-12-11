@@ -136,8 +136,15 @@ class PaperTradingRuleApprovalService:
             raise TradingRuleInputError("PRICE_FILTER requiere min_price/max_price capturados y coherentes; cero indica límite desactivado.")
         if any(not isinstance(value, Decimal) or not value.is_finite() for value in numeric_values):
             raise TradingRuleInputError("Todos los filtros deben ser Decimal finitos.")
-        if any(value.as_tuple().exponent < -8 for value in numeric_values):
-            raise TradingRuleInputError("Los filtros superan la precisión decimal soportada (8 decimales).")
+        if any(
+            value.as_tuple().exponent < -8
+            or len(value.as_tuple().digits) > 24
+            or max(0, len(value.as_tuple().digits) + value.as_tuple().exponent) > 16
+            for value in numeric_values
+        ):
+            raise TradingRuleInputError(
+                "Los filtros superan la precisión Numeric(24,8) soportada."
+            )
         if (
             tick_size <= 0 or min_price < 0 or max_price < 0 or (max_price > 0 and min_price > max_price) or step_size <= 0 or min_quantity <= 0
             or max_quantity < min_quantity or min_notional <= 0

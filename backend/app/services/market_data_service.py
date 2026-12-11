@@ -171,8 +171,12 @@ class MarketDataService:
             raise InvalidMarketQuoteError(f"Precio {field} inválido.") from exc
         if not number.is_finite() or number <= 0:
             raise InvalidMarketQuoteError(f"Precio {field} debe ser positivo y finito.")
-        if number.as_tuple().exponent < -8:
-            raise InvalidMarketQuoteError(f"Precio {field} supera 8 decimales.")
+        parts = number.as_tuple()
+        integer_digits = max(0, len(parts.digits) + parts.exponent)
+        if parts.exponent < -8 or len(parts.digits) > 24 or integer_digits > 16:
+            raise InvalidMarketQuoteError(
+                f"Precio {field} supera la precisión Numeric(24,8) soportada."
+            )
         return number
 
     @staticmethod

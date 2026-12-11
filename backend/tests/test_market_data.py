@@ -53,7 +53,7 @@ def test_ingests_and_reads_fresh_binance_quote_with_decimal_precision(market_ser
     assert loaded.source_event_at == now
 
 
-@pytest.mark.parametrize("bad_price", ["0", "-1", "NaN", "Infinity", "1.123456789", "not-a-price"])
+@pytest.mark.parametrize("bad_price", ["0", "-1", "NaN", "Infinity", "1.123456789", "10000000000000000", "not-a-price"])
 def test_rejects_invalid_prices(market_service, bad_price):
     now = datetime.now(timezone.utc)
     with pytest.raises(InvalidMarketQuoteError):
