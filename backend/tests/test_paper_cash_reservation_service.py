@@ -1189,3 +1189,26 @@ def test_reservation_rejects_cancelled_lifecycle_even_if_legacy_status_is_active
                 PaperCashReservationModel.order_id == str(order_id)
             )
         ) == 0
+
+
+def test_reservation_fails_closed_when_lifecycle_is_missing(reservation_context):
+    _, order_id, _, _, _ = reservation_context
+    with reservation_context.session_factory.begin() as session:
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == str(order_id)
+            )
+        )
+        session.delete(lifecycle)
+
+    with pytest.raises(CashReservationOrderStateError):
+        PaperCashReservationService(
+            reservation_context.session_factory
+        ).reserve(order_id, idempotency_key="reserve-missing-lifecycle-01")
+
+    with reservation_context.session_factory() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationModel).where(
+                PaperCashReservationModel.order_id == str(order_id)
+            )
+        ) == 0
