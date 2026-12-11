@@ -359,3 +359,32 @@ def test_dashboard_exposes_latest_and_approved_risk_policy_read_only(tmp_path):
     assert approved["risk_policy"]["execution_authorized"] is False
     assert approved["engine_status"] == "STOPPED"
     assert approved["live_trading_enabled"] is False
+
+
+
+def test_dashboard_uses_coherent_snapshot_and_preserves_all_symbol_orders(tmp_path):
+    from trading_engine.domain_contracts import CreatePaperOrder
+    from trading_engine.local_order_store import SQLitePaperOrderStore
+
+    database = tmp_path / "trading-inteligente" / "paper-wallet.sqlite3"
+    create_paper_wallet(str(tmp_path), "250")
+    SQLitePaperOrderStore(database).create(CreatePaperOrder(
+        symbol="ETHUSDT",
+        side="LONG",
+        trade_action="BUY",
+        order_type="LIMIT",
+        quantity=Decimal("0.01"),
+        stop_price=Decimal("2000"),
+        limit_price=Decimal("2100"),
+        idempotency_key="dashboard-eth-order-001",
+    ))
+
+    result = json.loads(dashboard_snapshot(str(tmp_path)))
+
+    assert result["wallet"]["balance"] == "250"
+    assert len(result["paper_orders"]) == 1
+    assert result["paper_orders"][0]["symbol"] == "ETHUSDT"
+    assert result["paper_orders"][0]["status"] == "AWAITING_PRICE"
+    assert result["paper_orders"][0]["decision"] == "READ"
+    assert result["paper_orders"][0]["execution_authorized"] is False
+    assert result["risk_policy"]["execution_authorized"] is False
