@@ -119,3 +119,12 @@ def test_unknown_order_state_and_wrong_input_type_are_rejected():
 
     with pytest.raises(TypeError, match="PaperEvaluationFacts"):
         evaluate_paper_readiness({"order_status": "AWAITING_PRICE"})
+
+
+def test_result_cannot_be_constructed_with_execution_authority():
+    with pytest.raises(TypeError):
+        PaperEvaluationResult(
+            status="READY",
+            blockers=(),
+            execution_authorized=True,
+        )
