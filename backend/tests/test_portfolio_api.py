@@ -720,7 +720,7 @@ def test_paper_reconciliation_reader_detects_reservation_projection_mismatch():
 
 
 
-def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_amount=Decimal("0.01"), consumed_amount=Decimal("101"), include_consumed_movement=True):
+def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_amount=Decimal("0.01"), consumed_amount=Decimal("101"), include_consumed_movement=True, consumed_event_id_override=None, reservation_status="CONSUMED"):
     now = datetime.now(timezone.utc)
     ids = {key: str(uuid4()) for key in (
         "order", "rule", "event", "fill", "reservation",
@@ -770,6 +770,14 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
             ),
         ])
         session.flush()
+        if consumed_event_id_override is not None:
+            session.add(PaperExecutionEventModel(
+                id=ids["other_event"], order_id=ids["order"], event_type="PARTIALLY_FILLED",
+                from_status="OPEN", to_status="PARTIALLY_FILLED",
+                idempotency_key=f"test-fill-event-other-{ids['other_event']}",
+                payload={"test_fixture": True, "alternate_event": True}, created_at=now,
+            ))
+            session.flush()
         session.add(PaperFillModel(
             id=ids["fill"], order_id=ids["order"], execution_event_id=ids["event"],
             symbol="BTCUSDT", side="LONG", trade_action="BUY",
@@ -791,7 +799,7 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
             min_quantity=Decimal("0.00001"), max_quantity=Decimal("100"),
             min_notional=Decimal("1"), min_price=Decimal("0.01"),
             max_price=Decimal("1000000"), amount=Decimal("101"),
-            currency="USDT", status="CONSUMED",
+            currency="USDT", status=reservation_status,
             idempotency_key=f"test-reservation-{ids['reservation']}",
             created_at=now, resolved_at=now,
         ))
@@ -825,7 +833,7 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
                 id=ids["consumed_movement"], reservation_id=ids["reservation"],
                 order_id=ids["order"], movement_sequence=2,
                 movement_type="CONSUMED", amount=consumed_amount, currency="USDT",
-                fill_id=ids["fill"], execution_event_id=ids["event"],
+                fill_id=ids["fill"], execution_event_id=consumed_event_id_override or ids["event"],
                 idempotency_key=f"test-consumed-{ids['consumed_movement']}",
                 reason="Test-only fill settlement.", created_at=now,
             )] if include_consumed_movement else []),
@@ -851,6 +859,27 @@ def test_paper_reconciliation_reader_accepts_fully_linked_buy_fill():
     assert report.reservations_checked == 1
     assert report.reservation_movements_checked == 2
     assert report.issues == ()
+
+
+def test_paper_reconciliation_reader_rejects_consumption_linked_to_different_order_event():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    ids = {key: str(uuid4()) for key in ("alternate_event",)}
+    _create_fully_reconciled_buy_fill(consumed_event_id_override=ids["alternate_event"])
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+
+    assert report.status == "INCONSISTENT"
+    assert "RESERVATION_CONSUMPTION_EVENT_MISMATCH" in {issue.code for issue in report.issues}
+
+
+def test_paper_reconciliation_reader_rejects_wrong_reservation_terminal_status():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_fully_reconciled_buy_fill(reservation_status="RELEASED")
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+
+    assert report.status == "INCONSISTENT"
+    assert "RESERVATION_STATUS_MISMATCH" in {issue.code for issue in report.issues}
 
 
 
