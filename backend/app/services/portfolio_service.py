@@ -176,19 +176,9 @@ class PortfolioService:
 
         running_balance = Decimal("0")
         for entry in entries:
-            if entry.currency != portfolio.currency:
+            if not self._valid_ledger_entry(entry, portfolio):
                 raise PortfolioLedgerInvariantError(
-                    "El libro contiene una moneda incompatible."
-                )
-            if entry.entry_type in {"INITIAL_DEPOSIT", "DEPOSIT"}:
-                valid_sign = entry.amount > 0
-            elif entry.entry_type == "WITHDRAWAL":
-                valid_sign = entry.amount < 0
-            else:
-                valid_sign = False
-            if not valid_sign:
-                raise PortfolioLedgerInvariantError(
-                    "El libro contiene un asiento de tipo o signo inválido."
+                    "El libro contiene un asiento de tipo, signo, moneda o referencias inválidas."
                 )
             running_balance += entry.amount
             if running_balance < 0:
@@ -208,6 +198,24 @@ class PortfolioService:
             raise PortfolioLedgerInvariantError(
                 "El saldo contable y las reservas activas no concuerdan."
             )
+
+    @staticmethod
+    def _valid_ledger_entry(entry: LedgerEntryModel, portfolio: PortfolioModel) -> bool:
+        if entry.currency != portfolio.currency:
+            return False
+        if entry.entry_type in {"INITIAL_DEPOSIT", "DEPOSIT"}:
+            return entry.amount > 0 and entry.order_id is None and entry.fill_id is None
+        if entry.entry_type == "WITHDRAWAL":
+            return entry.amount < 0 and entry.order_id is None and entry.fill_id is None
+        if entry.entry_type == "PAPER_BUY_SETTLEMENT":
+            return (
+                portfolio.currency == "USDT"
+                and entry.currency == "USDT"
+                and entry.amount < 0
+                and entry.order_id is not None
+                and entry.fill_id is not None
+            )
+        return False
 
     def _active_reserved_cash(
         self, session: Session, portfolio: PortfolioModel
@@ -439,13 +447,7 @@ class PortfolioService:
                             description=f"El movimiento {entry.id} tiene una moneda distinta a la cartera.",
                         )
                     )
-                if entry.entry_type in {"INITIAL_DEPOSIT", "DEPOSIT"}:
-                    valid_sign = entry.amount > 0
-                elif entry.entry_type == "WITHDRAWAL":
-                    valid_sign = entry.amount < 0
-                else:
-                    valid_sign = False
-                if not valid_sign:
+                if not self._valid_ledger_entry(entry, portfolio):
                     issues.append(
                         ReconciliationIssue(
                             code="INVALID_ENTRY",

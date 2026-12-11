@@ -1046,3 +1046,28 @@ def test_paper_reconciliation_reader_detects_missing_buy_fill_asset_movement():
 
     assert report.status == "INCONSISTENT"
     assert "FILL_ASSET_CARDINALITY" in {issue.code for issue in report.issues}
+
+
+def test_portfolio_reconciliation_accepts_linked_paper_buy_settlement():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_fully_reconciled_buy_fill()
+
+    response = client.get("/api/v1/portfolio/reconciliation")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "CONSISTENT"
+    assert response.json()["issues"] == []
+
+
+def test_deposit_after_paper_buy_settlement_remains_available():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_fully_reconciled_buy_fill()
+
+    response = client.post(
+        "/api/v1/portfolio/deposits",
+        json={"amount": "50", "idempotency_key": "deposit-after-paper-buy-settlement"},
+    )
+
+    assert response.status_code == 200
+    assert Decimal(response.json()["ledger_balance"]) == Decimal("949")
+    assert Decimal(response.json()["available_balance"]) == Decimal("949")
