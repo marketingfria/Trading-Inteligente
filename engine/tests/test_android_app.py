@@ -389,3 +389,102 @@ def test_dashboard_uses_coherent_snapshot_and_preserves_all_symbol_orders(tmp_pa
     assert result["paper_orders"][0]["decision"] == "READ"
     assert result["paper_orders"][0]["execution_authorized"] is False
     assert result["risk_policy"]["execution_authorized"] is False
+
+
+
+def test_dashboard_evaluates_each_order_against_its_own_symbol_and_stays_blocked(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    import json as json_module
+    from trading_engine.domain_contracts import CreatePaperOrder
+    from trading_engine.local_order_store import SQLitePaperOrderStore
+    from trading_engine.market_data_store import SQLiteMarketDataStore
+    from trading_engine.local_cost_policy import SQLiteCostPolicyStore
+    from trading_engine.market_rules import SQLiteMarketRulesStore, parse_binance_spot_market_rule
+    from trading_engine.local_risk_policy import SQLiteRiskPolicyStore
+
+    database = tmp_path / "trading-inteligente" / "paper-wallet.sqlite3"
+    create_paper_wallet(str(tmp_path), "500")
+    orders = SQLitePaperOrderStore(database)
+    for symbol, suffix in (("BTCUSDT", "btc"), ("ETHUSDT", "eth")):
+        orders.create(CreatePaperOrder(
+            symbol=symbol, side="LONG", trade_action="BUY", order_type="LIMIT",
+            quantity=Decimal("0.01"), stop_price=Decimal("10"),
+            limit_price=Decimal("11"), idempotency_key=f"evaluation-{suffix}-order",
+        ))
+
+    now = datetime.now(timezone.utc)
+    timestamp = now.isoformat()
+    SQLiteMarketDataStore(database).save_quote({
+        "status": "FRESH", "provider": "BINANCE_SPOT", "symbol": "BTCUSDT",
+        "bid": "10.1", "ask": "10.2", "last": "10.15",
+        "source_event_at": timestamp, "received_at": timestamp, "age_ms": 0,
+    })
+
+    risk = SQLiteRiskPolicyStore(database)
+    risk_draft = risk.create_draft(
+        max_risk_per_trade_percent="0.5", max_open_exposure_percent="10",
+        max_daily_loss_percent="2", max_open_orders=3, max_quote_age_seconds=15,
+        max_spread_bps="25", allowed_symbols=["BTCUSDT", "ETHUSDT"],
+        allowed_order_types=["LIMIT"],
+    )
+    risk.validate(risk_draft["policy_id"])
+    risk.approve(
+        risk_draft["policy_id"], approved_by="Local user",
+        approval_reason="Explicit PAPER test approval.",
+    )
+
+    costs = SQLiteCostPolicyStore(database)
+    cost_draft = costs.create_draft("BTCUSDT", "0.001", "0.002")
+    costs.approve(
+        cost_draft["policy_id"], approved_by="Local user",
+        approval_reason="Explicit BTC cost test approval.",
+    )
+
+    payload = {"symbols": [{
+        "symbol": "BTCUSDT", "status": "TRADING", "baseAsset": "BTC",
+        "quoteAsset": "USDT", "isSpotTradingAllowed": True,
+        "filters": [
+            {"filterType": "PRICE_FILTER", "minPrice": "0.01", "maxPrice": "0", "tickSize": "0.01"},
+            {"filterType": "LOT_SIZE", "minQty": "0.00001", "maxQty": "9000", "stepSize": "0.00001"},
+            {"filterType": "MIN_NOTIONAL", "minNotional": "5"},
+        ],
+    }]}
+    rule = parse_binance_spot_market_rule(
+        json_module.dumps(payload).encode(), "BTCUSDT", captured_at=timestamp
+    )
+    rules = SQLiteMarketRulesStore(database)
+    saved_rule = rules.save(rule)
+    rules.validate(saved_rule["rule_id"], now=now)
+    rules.approve(
+        saved_rule["rule_id"], approved_by="Local user",
+        approval_reason="Explicit BTC rules test approval.", now=now,
+    )
+
+    result = json.loads(dashboard_snapshot(str(tmp_path)))
+    evaluations = {item["symbol"]: item for item in result["paper_evaluations"]}
+
+    assert evaluations["BTCUSDT"]["status"] == "BLOCKED_ACCOUNTING"
+    assert evaluations["BTCUSDT"]["blockers"] == ["BLOCKED_ACCOUNTING"]
+    assert evaluations["BTCUSDT"]["evidence"]["feed_ready"] is True
+    assert evaluations["BTCUSDT"]["evidence"]["quote_fresh"] is True
+    assert evaluations["BTCUSDT"]["evidence"]["cost_policy_approved"] is True
+    assert evaluations["BTCUSDT"]["evidence"]["market_rules_approved"] is True
+
+    assert evaluations["ETHUSDT"]["status"] == "WAITING_FOR_FEED"
+    assert evaluations["ETHUSDT"]["blockers"] == [
+        "WAITING_FOR_FEED", "WAITING_FOR_PRICE", "BLOCKED_COST_POLICY",
+        "BLOCKED_MARKET_RULES", "BLOCKED_ACCOUNTING",
+    ]
+    assert evaluations["ETHUSDT"]["evidence"]["feed_ready"] is False
+    assert evaluations["ETHUSDT"]["evidence"]["quote_fresh"] is False
+    assert evaluations["ETHUSDT"]["evidence"]["cost_policy_approved"] is False
+    assert evaluations["ETHUSDT"]["evidence"]["market_rules_approved"] is False
+
+    for item in result["paper_evaluations"]:
+        assert item["informational_only"] is True
+        assert item["execution_authorized"] is False
+        assert item["reservation_created"] is False
+        assert item["fill_created"] is False
+        assert item["order_mutated"] is False
+    assert result["engine_status"] == "STOPPED"
+    assert result["live_trading_enabled"] is False
