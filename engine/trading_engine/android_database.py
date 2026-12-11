@@ -152,6 +152,47 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             BEGIN SELECT RAISE(ABORT, 'latest technical analysis cannot be deleted'); END""",
         ),
     ),
+    SQLiteMigration(
+        version=5,
+        name="persist_local_paper_order_intents_and_lifecycle",
+        statements=(
+            """CREATE TABLE paper_local_orders (
+                order_id TEXT PRIMARY KEY NOT NULL,
+                portfolio_id TEXT NOT NULL REFERENCES paper_portfolios(portfolio_id),
+                symbol TEXT NOT NULL CHECK (length(symbol) BETWEEN 5 AND 20),
+                side TEXT NOT NULL CHECK (side = 'LONG'),
+                trade_action TEXT NOT NULL CHECK (trade_action = 'BUY'),
+                order_type TEXT NOT NULL CHECK (order_type IN ('MARKET', 'LIMIT')),
+                quantity TEXT NOT NULL CHECK (length(quantity) BETWEEN 1 AND 32),
+                stop_price TEXT NOT NULL CHECK (length(stop_price) BETWEEN 1 AND 32),
+                limit_price TEXT CHECK (limit_price IS NULL OR length(limit_price) BETWEEN 1 AND 32),
+                idempotency_key TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL
+            )""",
+            """CREATE TABLE paper_local_order_lifecycle (
+                order_id TEXT PRIMARY KEY NOT NULL REFERENCES paper_local_orders(order_id),
+                status TEXT NOT NULL CHECK (status IN ('AWAITING_PRICE', 'CANCELLED')),
+                version INTEGER NOT NULL CHECK (version >= 1),
+                updated_at TEXT NOT NULL
+            )""",
+            """CREATE TABLE paper_local_order_events (
+                event_id TEXT PRIMARY KEY NOT NULL,
+                order_id TEXT NOT NULL REFERENCES paper_local_orders(order_id),
+                action TEXT NOT NULL CHECK (action IN ('CREATED', 'CANCELLED')),
+                idempotency_key TEXT NOT NULL UNIQUE,
+                payload TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )""",
+            """CREATE INDEX paper_local_orders_portfolio_created
+            ON paper_local_orders(portfolio_id, created_at)""",
+            """CREATE TRIGGER paper_local_order_events_no_update
+            BEFORE UPDATE ON paper_local_order_events
+            BEGIN SELECT RAISE(ABORT, 'paper order events are append-only'); END""",
+            """CREATE TRIGGER paper_local_order_events_no_delete
+            BEFORE DELETE ON paper_local_order_events
+            BEGIN SELECT RAISE(ABORT, 'paper order events are append-only'); END""",
+        ),
+    ),
 )
 
  
