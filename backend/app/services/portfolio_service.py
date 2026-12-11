@@ -234,12 +234,18 @@ class PortfolioService:
 
         reserved_cash = Decimal("0")
         for reservation, order, policy, trading_rule in rows:
+            lifecycle = session.scalar(
+                select(PaperOrderLifecycleModel).where(
+                    PaperOrderLifecycleModel.order_id == order.id
+                )
+            )
             if (
                 reservation.currency != portfolio.currency
                 or order.portfolio_id != portfolio.id
                 or order.side != "LONG"
                 or order.order_type != "LIMIT"
-                or order.status != "AWAITING_PRICE"
+                or lifecycle is None
+                or lifecycle.status != "AWAITING_PRICE"
                 or policy is None
                 or policy.version != reservation.cost_policy_version
                 or policy.symbol != order.symbol
@@ -269,11 +275,6 @@ class PortfolioService:
                     "Existe una reserva activa incompatible con la cartera o su orden; "
                     "se bloquea el cálculo de efectivo disponible."
                 )
-            lifecycle = session.scalar(
-                select(PaperOrderLifecycleModel).where(
-                    PaperOrderLifecycleModel.order_id == order.id
-                )
-            )
             reservation_state = session.scalar(
                 select(PaperCashReservationStateModel).where(
                     PaperCashReservationStateModel.reservation_id == reservation.id
@@ -507,11 +508,17 @@ class PortfolioService:
                             description=f"La reserva {reservation.id} usa una moneda distinta a la cartera.",
                         )
                     )
+                lifecycle = session.scalar(
+                    select(PaperOrderLifecycleModel).where(
+                        PaperOrderLifecycleModel.order_id == order.id
+                    )
+                )
                 if (
                     order.portfolio_id != portfolio.id
                     or order.side != "LONG"
                     or order.order_type != "LIMIT"
-                    or order.status != "AWAITING_PRICE"
+                    or lifecycle is None
+                    or lifecycle.status != "AWAITING_PRICE"
                 ):
                     issues.append(
                         ReconciliationIssue(
