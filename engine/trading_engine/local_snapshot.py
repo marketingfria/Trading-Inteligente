@@ -12,7 +12,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from trading_engine.android_database import connect_local_database
+from trading_engine.android_database import connect_local_database_readonly
 from trading_engine.local_store import canonical_decimal
 
 
@@ -137,7 +137,7 @@ def read_local_snapshot(
         raise ValueError("La hora del snapshot debe incluir zona horaria.")
     captured = captured.astimezone(timezone.utc)
     captured_text = captured.isoformat(timespec="microseconds").replace("+00:00", "Z")
-    connection = connect_local_database(database_path, timeout_seconds=timeout_seconds)
+    connection = connect_local_database_readonly(database_path, timeout_seconds=timeout_seconds)
     try:
         connection.execute("BEGIN")
         # This first SELECT establishes the WAL read snapshot for every later query.
