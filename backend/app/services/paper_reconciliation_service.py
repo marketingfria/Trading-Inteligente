@@ -243,6 +243,11 @@ class PaperReconciliationService:
                                 and len(rows) == 2
                                 and row.amount == reservation.amount
                                 and reservation.status in {"RELEASED", "CONSUMED"}
+                                and row.idempotency_key == f"migration-0022-closed-{reservation.id}"
+                                and row.reason == (
+                                    f"Backfill 0022: cabecera histórica {reservation.status}; "
+                                    "no se infiere liquidación ni liberación económica."
+                                )
                                 and consumed_total == 0
                                 and released_total == 0
                             )
