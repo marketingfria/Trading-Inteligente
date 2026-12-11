@@ -86,7 +86,7 @@ def test_database_schema_is_version_six_and_analysis_is_durable(tmp_path):
     SQLiteTechnicalAnalysisStore(path).save(_analysis())
     import sqlite3
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
         ).fetchone()[0] == 6
