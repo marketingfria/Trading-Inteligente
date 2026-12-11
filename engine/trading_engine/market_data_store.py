@@ -62,11 +62,15 @@ def _validate_quote(quote: dict[str, Any]) -> dict[str, Any]:
         raise MarketDataStoreError("La antigüedad de la cotización no es válida.")
     source_at = _normalize_timestamp(quote.get("source_event_at"), "source_event_at")
     received_at = _normalize_timestamp(quote.get("received_at"), "received_at")
-    if datetime.fromisoformat(source_at.replace("Z", "+00:00")) > datetime.fromisoformat(received_at.replace("Z", "+00:00")):
-        # The parser already applies the allowed clock skew. Keep the original
-        # event but never persist a negative age or claim it is newer than receipt.
-        if age_ms != 0:
-            raise MarketDataStoreError("La cotización tiene una cronología incoherente.")
+    source_dt = datetime.fromisoformat(source_at.replace("Z", "+00:00"))
+    received_dt = datetime.fromisoformat(received_at.replace("Z", "+00:00"))
+    source_delta_ms = int((received_dt - source_dt).total_seconds() * 1000)
+    if source_delta_ms < -3000:
+        raise MarketDataStoreError("La cotización tiene una fecha futura fuera del margen permitido.")
+    if source_delta_ms > 15000:
+        raise MarketDataStoreError("La cotización está obsoleta y no puede guardarse.")
+    if max(0, source_delta_ms) != age_ms:
+        raise MarketDataStoreError("La antigüedad declarada no coincide con los timestamps.")
     return {
         "provider": provider,
         "symbol": symbol,
