@@ -47,6 +47,9 @@ def test_calculates_indicators_from_closed_contiguous_bars_without_signal():
     assert Decimal(result["indicators"]["rsi_14"]) == Decimal("100")
     assert result["indicators"]["ema_12"]
     assert result["indicators"]["ema_26"]
+    assert result["indicators"]["ema_50"] is None
+    assert result["indicators"]["ema_200"] is None
+    assert Decimal(result["indicators"]["atr_14"]) == Decimal("2")
     assert result["indicators"]["macd_12_26"]
     assert result["recommendation"] is None
     assert result["strategy_evaluation_enabled"] is False
@@ -87,3 +90,22 @@ def test_rejects_gapped_history_even_if_dataset_object_is_constructed():
     )
     with pytest.raises(TechnicalIndicatorError, match="continuo"):
         calculate_technical_indicators(ValidatedDataset(bars=tuple(bars), manifest=dataset.manifest))
+
+
+
+@pytest.mark.parametrize("count,ema50_ready,ema200_ready", [
+    (199, True, False),
+    (200, True, True),
+    (500, True, True),
+])
+def test_ema50_ema200_warmup_boundaries_and_atr_are_deterministic(
+    count, ema50_ready, ema200_ready
+):
+    result = calculate_technical_indicators(_dataset([100 + i for i in range(count)]))
+    indicators = result["indicators"]
+    assert (indicators["ema_50"] is not None) is ema50_ready
+    assert (indicators["ema_200"] is not None) is ema200_ready
+    assert Decimal(indicators["atr_14"]) == Decimal("2")
+    assert result["recommendation"] is None
+    assert result["strategy_evaluation_enabled"] is False
+    assert result["execution_authorized"] is False
