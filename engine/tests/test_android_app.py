@@ -264,3 +264,57 @@ def test_android_facade_approves_cost_policy_only_with_explicit_audit_fields(tmp
     dashboard = json.loads(android_app.dashboard_snapshot(str(tmp_path)))
     assert dashboard["cost_policy"]["status"] == "APPROVED"
     assert dashboard["cost_policy"]["policy_id"] == policy_id
+
+def test_android_facade_validates_and_audits_market_rule_approval(tmp_path, monkeypatch):
+    import json as json_module
+    from datetime import datetime, timezone
+    import trading_engine.android_app as android_app
+    from trading_engine.market_rules import parse_binance_spot_market_rule
+
+    payload = {
+        "symbols": [{
+            "symbol": "BTCUSDT", "status": "TRADING", "baseAsset": "BTC",
+            "quoteAsset": "USDT", "isSpotTradingAllowed": True,
+            "filters": [
+                {"filterType": "PRICE_FILTER", "minPrice": "0.01", "maxPrice": "0", "tickSize": "0.01"},
+                {"filterType": "LOT_SIZE", "minQty": "0.00001", "maxQty": "9000", "stepSize": "0.00001"},
+                {"filterType": "MIN_NOTIONAL", "minNotional": "5"},
+            ],
+        }]
+    }
+    captured_at = datetime.now(timezone.utc).isoformat()
+    monkeypatch.setattr(
+        android_app, "fetch_public_spot_market_rule",
+        lambda symbol: parse_binance_spot_market_rule(
+            json_module.dumps(payload).encode(), symbol, captured_at=captured_at
+        ),
+    )
+
+    captured = json.loads(android_app.fetch_and_store_public_market_rules(str(tmp_path)))
+    rule_id = captured["rule"]["rule_id"]
+    assert captured["rule"]["validation_status"] == "PENDING"
+
+    validated = json.loads(android_app.validate_paper_market_rules(str(tmp_path), rule_id))
+    assert validated["status"] == "VALIDATED"
+    assert validated["rule"]["validation_status"] == "VALIDATED"
+    assert validated["rule"]["status"] == "DRAFT"
+    assert validated["execution_authorized"] is False
+
+    rejected = json.loads(android_app.approve_paper_market_rules(str(tmp_path), rule_id, "", ""))
+    assert rejected["status"] == "ERROR"
+    assert rejected["execution_authorized"] is False
+
+    approved = json.loads(android_app.approve_paper_market_rules(
+        str(tmp_path), rule_id, "Local user",
+        "Reviewed the current BTCUSDT Spot filters for PAPER simulation."
+    ))
+    assert approved["status"] == "APPROVED"
+    assert approved["rule"]["approved_by"] == "Local user"
+    assert approved["rule"]["approval_reason"] == (
+        "Reviewed the current BTCUSDT Spot filters for PAPER simulation."
+    )
+    assert approved["execution_authorized"] is False
+    dashboard = json.loads(android_app.dashboard_snapshot(str(tmp_path)))
+    assert dashboard["market_rules"]["rule_id"] == rule_id
+    assert dashboard["market_rules"]["status"] == "APPROVED"
+
