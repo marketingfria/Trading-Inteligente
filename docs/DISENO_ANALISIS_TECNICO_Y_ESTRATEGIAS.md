@@ -10,9 +10,9 @@ Ya implementado:
 - Adquisición pública y de solo lectura de velas Binance Spot OHLCV.
 - Validación estricta de esquema, precios/volumen, velas cerradas, tiempos, continuidad y ausencia de huecos.
 - Persistencia local del último análisis por proveedor, símbolo e intervalo.
-- Cálculo determinista con Decimal de RSI Wilder 14, EMA 12/26/50/200, MACD 12/26/9 e histograma, y ATR Wilder 14.
+- Cálculo determinista con Decimal de RSI Wilder 14, EMA 12/26/50/200, MACD 12/26/9 e histograma, ATR Wilder 14 y ADX Wilder 14 con DI+/DI− y DX.
 - EMA50/EMA200 usan semilla SMA y solo producen valor al completar su periodo; antes se persisten como NULL y Android los muestra como «Calentando».
-- ATR14 usa True Range y suavizado Wilder; requiere 15 cierres para formar sus 14 rangos iniciales.
+- ATR14 usa True Range y suavizado Wilder; requiere 15 cierres para formar sus 14 rangos iniciales.\n- ADX14 usa movimientos direccionales exclusivos (+DM/−DM), True Range, sumas suavizadas Wilder, DI+/DI−, DX y una semilla ADX como SMA de 14 valores DX; el primer ADX aparece con 28 velas cerradas.
 - El resultado no incluye recomendación y mantiene strategy_evaluation_enabled=False y execution_authorized=False.
 
 Todavía no implementado:
@@ -39,7 +39,7 @@ Todavía no implementado:
 
 - EMA 50 y EMA 200: misma definición EMA ya utilizada, semilla SMA inicial. La salida permanece null hasta completar el periodo.
 - ATR 14: True Range por vela = máximo de (high-low), abs(high-cierre anterior), abs(low-cierre anterior); Wilder smoothing con inicialización SMA de 14 TR.
-- ADX 14: calcular +DM/-DM, True Range, suavizados Wilder, +DI/-DI, DX y ADX; documentar semilla y calentamiento completo. No publicar ADX antes de disponer de suficientes observaciones para estabilizar la cadena de suavizados.
+- ADX 14: +DM = upMove cuando upMove supera downMove y es positivo; −DM = downMove cuando supera upMove y es positivo; si hay empate o ninguno es positivo, ambos valen cero. El TR y los tres movimientos se suman en las primeras 14 observaciones direccionales y después se suavizan con Wilder: suma previa − suma previa/14 + valor actual. DI+/DI− = 100 × DM suavizado / TR suavizado. DX = 100 × abs(DI+ − DI−)/(DI+ + DI−); si el denominador es cero, DX=0. ADX inicial = SMA de los primeros 14 DX y luego Wilder smoothing. DI+/DI−/DX aparecen tras 15 velas; el primer ADX tras 28. No usar umbrales de ADX para operar: en esta fase solo se presentan métricas descriptivas.
 - El mínimo de velas debe derivarse del mayor calentamiento real, no fijarse arbitrariamente en 34. Para EMA 200, 200 velas son el mínimo matemático para producir un primer valor; la estabilidad requiere más historial. Propuesta inicial de adquisición: hasta 500 velas permitidas por el proveedor, con un umbral de calentamiento más exigente documentado y probado antes de activar la salida.
 
 ### Fase B — Contexto de precio y volumen
@@ -138,3 +138,18 @@ En la rama `feature/platform-neutral-domain-contracts` se incorporó el primer i
 - Se añadieron pruebas de límites 199/200/500 velas, ATR en serie determinista, persistencia de los tres campos, migración aditiva v8→v9 conservando datos y preparación de base en el arranque.
 
 Este incremento no añade ADX, Bollinger, VWAP, clasificación de régimen, estrategias ni backtesting. Tampoco crea señales, órdenes, reservas, fills, posiciones o autorización de ejecución. La validación CI del commit final debe completarse antes de considerar consolidado este bloque.
+
+
+## 10. Segunda ampliación implementada: ADX14 y migración SQLite v10
+
+En la rama `feature/platform-neutral-domain-contracts` se incorporó ADX14 como indicador descriptivo:
+
+- `technical_indicators.py` calcula +DM y −DM con la regla de máximo movimiento direccional exclusivo; los empates producen ambos movimientos en cero.
+- True Range y movimientos direccionales se suavizan con sumas Wilder. DI+/DI− se expresan en escala 0–100; DX usa la diferencia absoluta relativa y devuelve cero si la suma de DI es cero. ADX se inicializa con la media simple de los primeros 14 DX y después usa suavizado Wilder.
+- DI+/DI−/DX pueden calcularse desde 15 velas; ADX14 aparece por primera vez con 28 velas cerradas. El pipeline principal sigue exigiendo 34 velas por el calentamiento de MACD, así que los análisis nuevos admitidos ya superan el calentamiento inicial de ADX.
+- La migración SQLite v10 añade columnas nullable `di_plus_14`, `di_minus_14`, `dx_14` y `adx_14`; no modifica las migraciones anteriores. Los análisis históricos v9 conservan todos sus campos y reciben NULL en los cuatro campos nuevos hasta un nuevo análisis.
+- El almacén valida que las cuatro métricas sean finitas y estén entre 0 y 100. El snapshot coordinado las recupera desde la misma transacción read-only.
+- Android muestra DI+, DI−, DX y ADX. Un valor NULL se presenta como «Calentando»; ADX informa explícitamente el umbral inicial de 28 velas.
+- Se añadieron pruebas para el límite exacto 27/28 velas, tendencias ascendentes y descendentes, mercado plano, validación de rango, persistencia, snapshot coordinado y migración v8→v10.
+
+Este incremento no clasifica todavía el régimen, no usa ADX como filtro de estrategia y no genera señales de compra/venta. No se han añadido Bollinger, VWAP, estrategias, backtesting ni autorización de ejecución. La CI del commit final debe completarse antes de considerar consolidado este bloque.
