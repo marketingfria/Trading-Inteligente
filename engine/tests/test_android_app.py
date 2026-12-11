@@ -191,3 +191,36 @@ def test_android_facade_rejects_order_before_wallet_exists(tmp_path):
             str(tmp_path), "BTCUSDT", "LIMIT", "0.001", "60000",
             "android-paper-order-no-wallet", "65000",
         )
+
+
+def test_android_facade_captures_public_market_rules_as_pending(tmp_path, monkeypatch):
+    import trading_engine.android_app as android_app
+    from trading_engine.market_rules import parse_binance_spot_market_rule
+    import json as json_module
+
+    payload = {
+        "symbols": [{
+            "symbol": "BTCUSDT", "status": "TRADING", "baseAsset": "BTC",
+            "quoteAsset": "USDT", "isSpotTradingAllowed": True,
+            "filters": [
+                {"filterType": "PRICE_FILTER", "minPrice": "0.01", "maxPrice": "0", "tickSize": "0.01"},
+                {"filterType": "LOT_SIZE", "minQty": "0.00001", "maxQty": "9000", "stepSize": "0.00001"},
+                {"filterType": "MIN_NOTIONAL", "minNotional": "5"},
+            ],
+        }]
+    }
+    monkeypatch.setattr(
+        android_app, "fetch_public_spot_market_rule",
+        lambda symbol: parse_binance_spot_market_rule(
+            json_module.dumps(payload).encode(), symbol,
+            captured_at="2026-12-11T00:00:00Z",
+        ),
+    )
+    response = json.loads(android_app.fetch_and_store_public_market_rules(str(tmp_path)))
+    dashboard = json.loads(android_app.dashboard_snapshot(str(tmp_path)))
+    assert response["status"] == "SAVED"
+    assert response["rule"]["status"] == "DRAFT"
+    assert response["rule"]["validation_status"] == "PENDING"
+    assert response["execution_authorized"] is False
+    assert dashboard["market_rules"]["symbol"] == "BTCUSDT"
+    assert dashboard["market_rules"]["approved_at"] is None
