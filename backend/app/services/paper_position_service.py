@@ -77,7 +77,7 @@ class PaperPositionService:
                 if prior_audit is not None:
                     raise PositionIdempotencyConflictError
 
-                equity_value = session.scalar(select(func.coalesce(
+                ledger_cash_value = session.scalar(select(func.coalesce(
                     func.sum(LedgerEntryModel.amount), 0
                 )).where(LedgerEntryModel.portfolio_id == portfolio.id))
                 exposure_value = session.scalar(select(func.coalesce(
@@ -86,7 +86,7 @@ class PaperPositionService:
                     PaperPositionModel.portfolio_id == portfolio.id,
                     PaperPositionModel.status == "OPEN",
                 ))
-                equity = Decimal(str(equity_value or 0))
+                ledger_cash = Decimal(str(ledger_cash_value or 0))
                 exposure = Decimal(str(exposure_value or 0))
                 risk_request = RiskCheck(
                     side=request.side, entry_price=request.entry_price,
@@ -96,7 +96,7 @@ class PaperPositionService:
                     round_trip_slippage_bps=request.round_trip_slippage_bps,
                 )
                 risk = calculate_position_size(
-                    risk_request, equity=equity, existing_exposure=exposure
+                    risk_request, ledger_cash=ledger_cash, existing_exposure=exposure
                 )
                 if request.quantity > risk.suggested_quantity:
                     raise PositionRiskRejectedError(risk.suggested_quantity)
@@ -117,8 +117,10 @@ class PaperPositionService:
                     idempotency_key=request.idempotency_key,
                     payload={
                         "request": self._open_request_snapshot(request),
-                        "equity_used": str(equity),
+                        "ledger_cash_used": str(ledger_cash),
+                        "valuation_basis": "LEDGER_CASH_ONLY",
                         "existing_exposure": str(exposure),
+                        "exposure_basis": "RECORDED_POSITION_NOTIONAL",
                         "suggested_quantity": str(risk.suggested_quantity),
                         "estimated_total_loss": str(
                             request.quantity * (risk.risk_per_unit + risk.estimated_cost_per_unit)
