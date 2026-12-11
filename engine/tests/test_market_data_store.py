@@ -103,3 +103,13 @@ def test_default_health_is_not_connected(tmp_path):
     snapshot = SQLiteMarketDataStore(tmp_path / "market.sqlite3").snapshot("BTCUSDT")
     assert snapshot["latest_quote"] is None
     assert snapshot["feed_health"]["status"] == "NOT_CONNECTED"
+
+
+def test_reopened_quote_becomes_stale_after_freshness_window(tmp_path):
+    store = SQLiteMarketDataStore(tmp_path / "market.sqlite3")
+    old = datetime.now(timezone.utc) - timedelta(seconds=20)
+    store.save_quote(_quote(old))
+    snapshot = store.snapshot("BTCUSDT")
+    assert snapshot["latest_quote"]["status"] == "STALE"
+    assert snapshot["latest_quote"]["age_ms"] >= 20000
+    assert snapshot["feed_health"]["status"] == "STALE"
