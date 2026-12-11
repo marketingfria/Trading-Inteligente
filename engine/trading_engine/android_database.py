@@ -1,9 +1,9 @@
 """Versioned, app-private SQLite schema for Android PAPER persistence.
 
 The migration chain currently contains the local portfolio and append-only cash
-ledger, latest public market data, technical-analysis snapshots, and local PAPER
-order intents/lifecycle. Cash reservations, fills, and positions are not yet
-implemented in this Android store. No migration enables order execution.
+ledger, latest public market data, technical-analysis snapshots, local PAPER order
+intents/lifecycle, and versioned market rules/cost policies. Cash reservations,
+fills, and positions are not yet implemented in this Android store. No migration enables order execution.
 """
 from __future__ import annotations
 
@@ -192,7 +192,7 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             BEFORE DELETE ON paper_local_order_events
             BEGIN SELECT RAISE(ABORT, 'paper order events are append-only'); END""",
         ),
-    ),,
+    ),
     SQLiteMigration(
         version=6,
         name="persist_versioned_market_rules_and_cost_policies",
