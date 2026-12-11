@@ -16,12 +16,12 @@ def test_connect_creates_versioned_private_store_and_enables_safe_pragmas(tmp_pa
 
     connection = connect_local_database(path)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 5
+        ).fetchone()[0] == 6
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='paper_store_metadata'"
         ).fetchone() is not None
@@ -36,10 +36,10 @@ def test_reopening_database_does_not_repeat_migrations(tmp_path):
 
     second = connect_local_database(path)
     try:
-        assert second.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert second.execute("PRAGMA user_version").fetchone()[0] == 6
         assert second.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 5
+        ).fetchone()[0] == 6
     finally:
         second.close()
 
@@ -84,7 +84,7 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     connection = connect_local_database(tmp_path / "rollback.sqlite3")
     migration_set = MIGRATIONS + (
         SQLiteMigration(
-            version=6,
+            version=7,
             name="failing_test_migration",
             statements=(
                 "CREATE TABLE should_rollback (id INTEGER PRIMARY KEY)",
@@ -95,10 +95,10 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     try:
         with pytest.raises(LocalDatabaseError, match="instrucciones SQL|No se pudo migrar"):
             migrate_database(connection, migrations=migration_set)
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 5
+        ).fetchone()[0] == 6
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='should_rollback'"
         ).fetchone() is None
@@ -122,7 +122,100 @@ def test_migration_set_must_be_contiguous(tmp_path):
 def test_memory_database_is_supported_for_unit_tests():
     connection = connect_local_database(":memory:")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_schema_v6_persists_versioned_cost_policies_and_market_rules(tmp_path):
+    connection = connect_local_database(tmp_path / "paper.sqlite3")
+    try:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
+        tables = {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        assert "paper_local_cost_policies" in tables
+        assert "paper_local_market_rules" in tables
+        assert connection.execute(
+            "SELECT COUNT(*) FROM paper_schema_migrations WHERE version=6"
+        ).fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_local_cost_policy_requires_approval_metadata_and_is_versioned(tmp_path):
+    connection = connect_local_database(tmp_path / "paper.sqlite3")
+    try:
+        values = (
+            "policy-1", "BTCUSDT", "USDT", 1, "0.001", "0.002",
+            "DRAFT", "2026-12-11T00:00:00Z", None, None, None,
+        )
+        connection.execute(
+            """INSERT INTO paper_local_cost_policies
+            (policy_id, symbol, quote_currency, version, fee_rate,
+             slippage_buffer_rate, status, created_at, approved_at, approved_by,
+             approval_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            values,
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """UPDATE paper_local_cost_policies
+                SET fee_rate='0.5' WHERE policy_id='policy-1'"""
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """UPDATE paper_local_cost_policies SET status='APPROVED'
+                WHERE policy_id='policy-1'"""
+            )
+        connection.execute(
+            """UPDATE paper_local_cost_policies
+            SET status='APPROVED', approved_at='2026-12-11T00:01:00Z',
+                approved_by='operator', approval_reason='Explicit approval'
+            WHERE policy_id='policy-1'"""
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """INSERT INTO paper_local_cost_policies
+                (policy_id, symbol, quote_currency, version, fee_rate,
+                 slippage_buffer_rate, status, created_at, approved_at,
+                 approved_by, approval_reason)
+                VALUES ('policy-2', 'BTCUSDT', 'USDT', 2, '0.002', '0.003',
+                'APPROVED', '2026-12-11T00:02:00Z', '2026-12-11T00:03:00Z',
+                'operator', 'Second approval')"""
+            )
+    finally:
+        connection.close()
+
+
+def test_local_market_rule_requires_validation_before_approval(tmp_path):
+    connection = connect_local_database(tmp_path / "paper.sqlite3")
+    try:
+        connection.execute(
+            """INSERT INTO paper_local_market_rules
+            (rule_id, symbol, quote_currency, base_asset, version, provider,
+             source_reference, captured_at, tick_size, min_price, max_price,
+             step_size, min_quantity, max_quantity, min_notional,
+             percent_price_multiplier_up, percent_price_multiplier_down,
+             percent_price_avg_price_mins, validation_status, status, created_at,
+             approved_at, approved_by, approval_reason)
+            VALUES ('rule-1', 'BTCUSDT', 'USDT', 'BTC', 1, 'BINANCE_SPOT',
+             'exchangeInfo:BTCUSDT', '2026-12-11T00:00:00Z', '0.01', '0.01',
+             '0', '0.00001', '0.00001', '9000', '5', NULL, NULL, NULL,
+             'PENDING', 'DRAFT', '2026-12-11T00:00:00Z', NULL, NULL, NULL)"""
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                """UPDATE paper_local_market_rules
+                SET status='APPROVED', approved_at='2026-12-11T00:01:00Z',
+                    approved_by='operator', approval_reason='Approved'
+                WHERE rule_id='rule-1'"""
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "UPDATE paper_local_market_rules SET tick_size='0.1' WHERE rule_id='rule-1'"
+            )
     finally:
         connection.close()
