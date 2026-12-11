@@ -217,7 +217,12 @@ class PaperReconciliationService:
                     remaining = Decimal("0")
                     consumed_total = Decimal("0")
                     released_total = Decimal("0")
+                    release_seen = False
+                    terminal_statuses = {"FILLED", "CANCELLED", "EXPIRED", "REJECTED"}
                     for row in rows:
+                        if release_seen:
+                            self._issue(issues, "RESERVATION_MOVEMENT_AFTER_RELEASE", row.id,
+                                        "No puede haber movimientos después de la liberación terminal.")
                         if row.order_id != reservation.order_id or row.currency != reservation.currency:
                             self._issue(issues, "RESERVATION_MOVEMENT_IDENTITY", row.id,
                                         "El movimiento cambia la orden o moneda de la reserva.")
@@ -253,11 +258,20 @@ class PaperReconciliationService:
                                         self._issue(issues, "RESERVATION_CONSUMPTION_AMOUNT", row.id,
                                                     "El importe consumido no coincide con nominal más comisión del fill.")
                             elif row.movement_type == "RELEASED":
+                                remaining_before_release = remaining + row.amount if row.amount <= remaining else remaining
                                 released_total += row.amount
+                                release_seen = True
+                                if row.amount != remaining_before_release or remaining_before_release <= 0:
+                                    self._issue(issues, "RESERVATION_RELEASE_AMOUNT_MISMATCH", row.id,
+                                                "La liberación debe ser exactamente igual al remanente disponible.")
                                 event = session.get(PaperExecutionEventModel, row.execution_event_id)
                                 if event is None or event.order_id != row.order_id:
                                     self._issue(issues, "RESERVATION_RELEASE_REFERENCE", row.id,
                                                 "La liberación no referencia un evento de la misma orden.")
+                                else:
+                                    if event.to_status not in terminal_statuses:
+                                        self._issue(issues, "RESERVATION_RELEASE_NOT_TERMINAL", row.id,
+                                                    "El evento de liberación no lleva la orden a un estado terminal.")
                     state = session.scalar(select(PaperCashReservationStateModel).where(
                         PaperCashReservationStateModel.reservation_id == reservation.id))
                     lifecycle = session.scalar(select(PaperOrderLifecycleModel).where(
