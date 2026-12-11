@@ -218,6 +218,7 @@ class PaperReconciliationService:
                     consumed_total = Decimal("0")
                     released_total = Decimal("0")
                     release_seen = False
+                    release_terminal_status: str | None = None
                     terminal_statuses = {"FILLED", "CANCELLED", "EXPIRED", "REJECTED"}
                     for row in rows:
                         remaining_before_movement = remaining
@@ -272,6 +273,8 @@ class PaperReconciliationService:
                                     if event.to_status not in terminal_statuses:
                                         self._issue(issues, "RESERVATION_RELEASE_NOT_TERMINAL", row.id,
                                                     "El evento de liberación no lleva la orden a un estado terminal.")
+                                    else:
+                                        release_terminal_status = event.to_status
                     state = session.scalar(select(PaperCashReservationStateModel).where(
                         PaperCashReservationStateModel.reservation_id == reservation.id))
                     lifecycle = session.scalar(select(PaperOrderLifecycleModel).where(
@@ -287,6 +290,10 @@ class PaperReconciliationService:
                     }:
                         self._issue(issues, "ACTIVE_RESERVATION_TERMINAL_ORDER", reservation.id,
                                     "Una orden terminal conserva efectivo reservado.")
+                    if (release_terminal_status is not None and lifecycle is not None
+                            and lifecycle.status != release_terminal_status):
+                        self._issue(issues, "RESERVATION_RELEASE_LIFECYCLE_MISMATCH", reservation.id,
+                                    "El estado terminal del evento de liberación no coincide con el ciclo de vida actual.")
                     if remaining > 0:
                         active_reserved_reconstructed += remaining
                     expected_status = "ACTIVE" if remaining > 0 else "RESOLVED"
