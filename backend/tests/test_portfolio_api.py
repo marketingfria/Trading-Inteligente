@@ -720,12 +720,12 @@ def test_paper_reconciliation_reader_detects_reservation_projection_mismatch():
 
 
 
-def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_amount=Decimal("0.01"), consumed_amount=Decimal("101"), include_consumed_movement=True, consumed_event_id_override=None, reservation_status="CONSUMED", add_nonterminal_release=False):
+def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_amount=Decimal("0.01"), consumed_amount=Decimal("101"), include_consumed_movement=True, consumed_event_id_override=None, reservation_status="CONSUMED", add_nonterminal_release=False, add_terminal_release=False, lifecycle_status_override=None):
     now = datetime.now(timezone.utc)
     ids = {key: str(uuid4()) for key in (
         "order", "rule", "event", "fill", "reservation",
         "asset_movement", "ledger", "reserved_movement", "consumed_movement",
-        "state", "policy",
+        "state", "policy", "release_event",
     )}
     with SessionLocal.begin() as session:
         portfolio = session.query(PortfolioModel).one()
@@ -759,7 +759,7 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
         session.flush()
         session.add_all([
             PaperOrderLifecycleModel(
-                id=str(uuid4()), order_id=ids["order"], status="PARTIALLY_FILLED",
+                id=str(uuid4()), order_id=ids["order"], status=lifecycle_status_override or "PARTIALLY_FILLED",
                 version=2, updated_at=now,
             ),
             PaperExecutionEventModel(
@@ -770,6 +770,14 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
             ),
         ])
         session.flush()
+        if add_terminal_release:
+            session.add(PaperExecutionEventModel(
+                id=ids["release_event"], order_id=ids["order"], event_type="CANCELLED",
+                from_status="PARTIALLY_FILLED", to_status="CANCELLED",
+                idempotency_key=f"test-release-event-{ids['release_event']}",
+                payload={"test_fixture": True, "terminal_release": True}, created_at=now,
+            ))
+            session.flush()
         if consumed_event_id_override is not None:
             session.add(PaperExecutionEventModel(
                 id=consumed_event_id_override, order_id=ids["order"], event_type="PARTIALLY_FILLED",
@@ -843,6 +851,15 @@ def _create_fully_reconciled_buy_fill(*, ledger_amount=Decimal("-101"), asset_am
                 version=2, updated_at=now,
             ),
         ])
+        if add_terminal_release:
+            session.add(PaperCashReservationMovementModel(
+                id=str(uuid4()), reservation_id=ids["reservation"],
+                order_id=ids["order"], movement_sequence=3,
+                movement_type="RELEASED", amount=Decimal("1"), currency="USDT",
+                fill_id=None, execution_event_id=ids["release_event"],
+                idempotency_key=f"test-terminal-release-{uuid4()}",
+                reason="Test-only terminal release.", created_at=now,
+            ))
         if add_nonterminal_release:
             session.add(PaperCashReservationMovementModel(
                 id=str(uuid4()), reservation_id=ids["reservation"],
@@ -907,6 +924,21 @@ def test_paper_reconciliation_reader_rejects_nonterminal_or_inexact_release():
 
 
 
+
+
+def test_paper_reconciliation_reader_rejects_release_lifecycle_status_mismatch():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_fully_reconciled_buy_fill(
+        consumed_amount=Decimal("100"),
+        reservation_status="RELEASED",
+        add_terminal_release=True,
+        lifecycle_status_override="EXPIRED",
+    )
+
+    report = PaperReconciliationService(SessionLocal).reconcile()
+
+    assert report.status == "INCONSISTENT"
+    assert "RESERVATION_RELEASE_LIFECYCLE_MISMATCH" in {issue.code for issue in report.issues}
 
 
 def test_paper_reconciliation_reader_detects_incorrect_buy_fill_reservation_consumption_amount():
