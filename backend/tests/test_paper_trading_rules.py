@@ -25,6 +25,7 @@ from app.services.paper_trading_rule_validator import (
     TradingRuleQuantityStepError,
     TradingRuleMinimumNotionalError,
     TradingRulePercentPriceNotIntegratedError,
+    TradingRuleValidationError,
     PaperTradingRuleValidator,
 )
 
@@ -454,3 +455,35 @@ def test_validator_fails_closed_for_legacy_rule_without_price_filter_bounds(isol
     )
     with pytest.raises(TradingRulePriceBoundsError):
         PaperTradingRuleValidator().validate(_order(legacy_snapshot.symbol), legacy_snapshot)
+
+
+def test_validator_rejects_sell_even_when_rule_is_approved(isolated_database):
+    rule = _draft(session_factory=isolated_database.session_factory)
+    approved = PaperTradingRuleApprovalService(isolated_database.session_factory).approve(
+        rule.id, approved_by="operator", approval_reason="Fixture only"
+    )
+    order = _order(approved.symbol)
+    order.trade_action = "SELL"
+
+    with pytest.raises(TradingRuleValidationError):
+        PaperTradingRuleValidator().validate(order, approved)
+
+
+def test_rule_draft_rejects_naive_capture_timestamp(isolated_database):
+    with pytest.raises(TradingRuleInputError, match="zona horaria"):
+        _draft(
+            session_factory=isolated_database.session_factory,
+            captured_at=datetime(2026, 12, 11, 12, 0, 0),
+        )
+
+
+def test_rule_approval_rejects_naive_approval_timestamp(isolated_database):
+    service = PaperTradingRuleApprovalService(isolated_database.session_factory)
+    draft = _draft(service)
+    with pytest.raises(TradingRuleInputError, match="zona horaria"):
+        service.approve(
+            draft.id,
+            approved_by="operator",
+            approval_reason="Fixture only",
+            now=datetime(2026, 12, 11, 12, 0, 0),
+        )
