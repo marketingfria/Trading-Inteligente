@@ -445,6 +445,16 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             "ALTER TABLE market_analysis_latest ADD COLUMN atr_14 TEXT",
         ),
     ),
+    SQLiteMigration(
+        version=10,
+        name="persist_adx14_directional_indicators",
+        statements=(
+            "ALTER TABLE market_analysis_latest ADD COLUMN di_plus_14 TEXT",
+            "ALTER TABLE market_analysis_latest ADD COLUMN di_minus_14 TEXT",
+            "ALTER TABLE market_analysis_latest ADD COLUMN dx_14 TEXT",
+            "ALTER TABLE market_analysis_latest ADD COLUMN adx_14 TEXT",
+        ),
+    ),
 )
 
  
