@@ -248,17 +248,38 @@ class MainActivity : Activity() {
         worker.execute {
             val result = runCatching {
                 val module = Python.getInstance().getModule("trading_engine.android_app")
-                JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 result.onSuccess { renderDashboard(it) }
                     .onFailure { error ->
-                        showDashboardUnavailable(error)
+                        handleDashboardSnapshotFailure(error)
+                        if (error !is DashboardSnapshotUnavailableException) {
+                            messageValue.text = error.message ?: "No se pudo actualizar el panel."
+                        }
                         Toast.makeText(this, "Estado local no disponible; no se usarán datos anteriores", Toast.LENGTH_LONG).show()
                     }
                 setBusy(false)
             }
+        }
+    }
+
+
+    private class DashboardSnapshotUnavailableException(cause: Exception) :
+        RuntimeException(cause.message ?: "No se pudo validar el snapshot local.", cause)
+
+    private fun readDashboardSnapshot(read: () -> JSONObject): JSONObject {
+        return try {
+            read()
+        } catch (error: Exception) {
+            throw DashboardSnapshotUnavailableException(error)
+        }
+    }
+
+    private fun handleDashboardSnapshotFailure(error: Throwable) {
+        if (error is DashboardSnapshotUnavailableException) {
+            showDashboardUnavailable(error.cause ?: error)
         }
     }
 
@@ -314,7 +335,7 @@ class MainActivity : Activity() {
             val result = runCatching {
                 val module = Python.getInstance().getModule("trading_engine.android_app")
                 val response = JSONObject(module.callAttr("fetch_and_store_market_ticker", filesDir.absolutePath, "BTCUSDT").toString())
-                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
                 Pair(response, dashboard)
             }
             runOnUiThread {
@@ -326,8 +347,11 @@ class MainActivity : Activity() {
                         Toast.makeText(this, "No hay una cotización nueva válida", Toast.LENGTH_SHORT).show()
                     }
                 }.onFailure { error ->
-                    marketValue.text = "No se pudo consultar el mercado"
-                    messageValue.text = error.message ?: "No se pudo consultar el mercado."
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        marketValue.text = "No se pudo consultar el mercado"
+                        messageValue.text = error.message ?: "No se pudo consultar el mercado."
+                    }
                     Toast.makeText(this, "Consulta de mercado no disponible", Toast.LENGTH_SHORT).show()
                 }
                 setBusy(false)
@@ -348,9 +372,9 @@ class MainActivity : Activity() {
                         "BTCUSDT"
                     ).toString()
                 )
-                val dashboard = JSONObject(
-                    module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()
-                )
+                val dashboard = readDashboardSnapshot {
+                    JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                }
                 Pair(response, dashboard)
             }
             runOnUiThread {
@@ -362,8 +386,11 @@ class MainActivity : Activity() {
                         Toast.makeText(this, "No se actualizaron las reglas; se conserva la última versión", Toast.LENGTH_LONG).show()
                     }
                 }.onFailure { error ->
-                    marketRulesValue.text = "No se pudieron consultar las reglas. Se conserva el último registro."
-                    messageValue.text = error.message ?: "Consulta de reglas no disponible."
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        marketRulesValue.text = "No se pudieron consultar las reglas."
+                        messageValue.text = error.message ?: "Consulta de reglas no disponible."
+                    }
                     Toast.makeText(this, "Reglas de mercado no disponibles", Toast.LENGTH_SHORT).show()
                 }
                 setBusy(false)
@@ -422,7 +449,7 @@ class MainActivity : Activity() {
                 val response = JSONObject(
                     module.callAttr("validate_paper_market_rules", filesDir.absolutePath, ruleId).toString()
                 )
-                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
                 Pair(response, dashboard)
             }
             runOnUiThread {
@@ -434,7 +461,10 @@ class MainActivity : Activity() {
                         Toast.makeText(this, "Las reglas no superaron la validación", Toast.LENGTH_LONG).show()
                     }
                 }.onFailure { error ->
-                    messageValue.text = error.message ?: "No se pudieron validar las reglas."
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudieron validar las reglas."
+                    }
                     Toast.makeText(this, "Validación no disponible", Toast.LENGTH_SHORT).show()
                 }
                 setBusy(false)
@@ -502,7 +532,7 @@ class MainActivity : Activity() {
                         reason
                     ).toString()
                 )
-                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
                 Pair(response, dashboard)
             }
             runOnUiThread {
@@ -514,7 +544,10 @@ class MainActivity : Activity() {
                         Toast.makeText(this, "No se aprobaron las reglas", Toast.LENGTH_LONG).show()
                     }
                 }.onFailure { error ->
-                    messageValue.text = error.message ?: "No se pudieron aprobar las reglas."
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudieron aprobar las reglas."
+                    }
                     Toast.makeText(this, "Aprobación no disponible", Toast.LENGTH_SHORT).show()
                 }
                 setBusy(false)
@@ -589,7 +622,7 @@ class MainActivity : Activity() {
                         slippageRate
                     ).toString()
                 )
-                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
                 Pair(response, dashboard)
             }
             runOnUiThread {
@@ -601,7 +634,10 @@ class MainActivity : Activity() {
                         Toast.makeText(this, "No se guardó el borrador", Toast.LENGTH_LONG).show()
                     }
                 }.onFailure { error ->
-                    messageValue.text = error.message ?: "No se pudo guardar la política de costes."
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudo guardar la política de costes."
+                    }
                     Toast.makeText(this, "Política no disponible", Toast.LENGTH_SHORT).show()
                 }
                 setBusy(false)
@@ -721,7 +757,7 @@ class MainActivity : Activity() {
                         reason
                     ).toString()
                 )
-                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
                 Pair(response, dashboard)
             }
             runOnUiThread {
@@ -733,7 +769,10 @@ class MainActivity : Activity() {
                         Toast.makeText(this, "No se aprobó la política", Toast.LENGTH_LONG).show()
                     }
                 }.onFailure { error ->
-                    messageValue.text = error.message ?: "No se pudo aprobar la política."
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudo aprobar la política."
+                    }
                     Toast.makeText(this, "Aprobación no disponible", Toast.LENGTH_SHORT).show()
                 }
                 setBusy(false)
@@ -756,9 +795,9 @@ class MainActivity : Activity() {
                         100
                     ).toString()
                 )
-                val dashboard = JSONObject(
-                    module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()
-                )
+                val dashboard = readDashboardSnapshot {
+                    JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                }
                 Pair(response, dashboard)
             }
             runOnUiThread {
@@ -770,7 +809,10 @@ class MainActivity : Activity() {
                         Toast.makeText(this, "No se pudo actualizar el análisis", Toast.LENGTH_SHORT).show()
                     }
                 }.onFailure { error ->
-                    messageValue.text = error.message ?: "No se pudo analizar el mercado."
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudo analizar el mercado."
+                    }
                     Toast.makeText(this, "Análisis no disponible", Toast.LENGTH_SHORT).show()
                 }
                 setBusy(false)
@@ -862,7 +904,7 @@ class MainActivity : Activity() {
             val result = runCatching {
                 val module = Python.getInstance().getModule("trading_engine.android_app")
                 module.callAttr("create_paper_wallet", filesDir.absolutePath, amount)
-                JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -870,6 +912,10 @@ class MainActivity : Activity() {
                     renderDashboard(it)
                     Toast.makeText(this, "Cartera PAPER creada", Toast.LENGTH_SHORT).show()
                 }.onFailure {
+                    handleDashboardSnapshotFailure(it)
+                    if (it !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = it.message ?: "No se pudo crear la cartera."
+                    }
                     Toast.makeText(this, "No se pudo crear: ${it.message ?: "importe no válido"}", Toast.LENGTH_LONG).show()
                 }
                 setBusy(false)
@@ -958,7 +1004,7 @@ class MainActivity : Activity() {
                         limit
                     ).toString()
                 )
-                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
                 Pair(response, dashboard)
             }
             runOnUiThread {
@@ -967,7 +1013,10 @@ class MainActivity : Activity() {
                     renderDashboard(dashboard)
                     messageValue.text = "Intención PAPER guardada: ${response.optString("status")}. No se ejecutó."
                 }.onFailure { error ->
-                    messageValue.text = "No se pudo guardar la orden: ${error.message ?: error.javaClass.simpleName}"
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = "No se pudo guardar la orden: ${error.message ?: error.javaClass.simpleName}"
+                    }
                 }
                 setBusy(false)
             }
@@ -979,7 +1028,7 @@ class MainActivity : Activity() {
         worker.execute {
             val result = runCatching {
                 val module = Python.getInstance().getModule("trading_engine.android_app")
-                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
                 val orders = dashboard.optJSONArray("paper_orders") ?: org.json.JSONArray()
                 var pendingId: String? = null
                 for (index in 0 until orders.length()) {
@@ -998,7 +1047,7 @@ class MainActivity : Activity() {
                         "android-order-cancel-${UUID.randomUUID()}"
                     ).toString()
                 )
-                val refreshed = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                val refreshed = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
                 Pair(response, refreshed)
             }
             runOnUiThread {
@@ -1007,7 +1056,10 @@ class MainActivity : Activity() {
                     renderDashboard(dashboard)
                     messageValue.text = "Orden cancelada: ${response.optString("status")}."
                 }.onFailure { error ->
-                    messageValue.text = error.message ?: "No se pudo cancelar la orden."
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudo cancelar la orden."
+                    }
                 }
                 setBusy(false)
             }
