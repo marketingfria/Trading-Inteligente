@@ -241,3 +241,25 @@ def test_android_facade_creates_cost_policy_draft_without_approval(tmp_path):
     assert response["policy"]["approved_by"] is None
     assert response["execution_authorized"] is False
     assert dashboard["cost_policy"]["policy_id"] == response["policy"]["policy_id"]
+
+def test_android_facade_approves_cost_policy_only_with_explicit_audit_fields(tmp_path):
+    draft_response = json.loads(android_app.create_paper_cost_policy_draft(
+        str(tmp_path), "BTCUSDT", "0.001", "0.002"
+    ))
+    policy_id = draft_response["policy"]["policy_id"]
+    rejected = json.loads(android_app.approve_paper_cost_policy(
+        str(tmp_path), policy_id, "", ""
+    ))
+    assert rejected["status"] == "ERROR"
+    assert rejected["execution_authorized"] is False
+
+    approved = json.loads(android_app.approve_paper_cost_policy(
+        str(tmp_path), policy_id, "Local user", "Verified current fee tier and selected simulation buffer."
+    ))
+    assert approved["status"] == "APPROVED"
+    assert approved["policy"]["approved_by"] == "Local user"
+    assert approved["policy"]["approval_reason"] == "Verified current fee tier and selected simulation buffer."
+    assert approved["execution_authorized"] is False
+    dashboard = json.loads(android_app.dashboard_snapshot(str(tmp_path)))
+    assert dashboard["cost_policy"]["status"] == "APPROVED"
+    assert dashboard["cost_policy"]["policy_id"] == policy_id
