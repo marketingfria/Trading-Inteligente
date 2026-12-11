@@ -11,12 +11,16 @@ from app.db.base import Base
 from app.db.models import (
     LedgerEntryModel,
     PaperOrderEvaluationModel,
+    PaperOrderLifecycleModel,
     PaperOrderModel,
     PaperPositionModel,
     PortfolioModel,
 )
 from app.services.market_data_service import MarketDataService
-from app.services.paper_order_evaluation_service import PaperOrderEvaluationService
+from app.services.paper_order_evaluation_service import (
+    EvaluationOrderLifecycleMissingError,
+    PaperOrderEvaluationService,
+)
 
 
 def test_evaluation_service_requires_explicit_session_factory():
@@ -51,6 +55,10 @@ def evaluation_context():
             limit_price=None, stop_price=Decimal("64000"),
             status="AWAITING_PRICE", idempotency_key="order-key-0001",
             created_at=now,
+        ))
+        session.add(PaperOrderLifecycleModel(
+            id=str(uuid4()), order_id=order_id, status="AWAITING_PRICE",
+            version=1, updated_at=now,
         ))
     market = MarketDataService(factory)
     service = PaperOrderEvaluationService(market, factory)
@@ -327,13 +335,42 @@ def test_changed_order_snapshot_creates_distinct_evaluation(evaluation_context):
 def test_cancelled_order_is_recorded_without_market_evaluation(evaluation_context):
     engine, factory, market, service, order_id, now = evaluation_context
     with factory.begin() as session:
-        session.get(PaperOrderModel, order_id).status = "CANCELLED"
+        session.get(PaperOrderLifecycleModel, order_id).status = "CANCELLED"
+        session.get(PaperOrderModel, order_id).status = "AWAITING_PRICE"
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
     )
     assert result["decision"] == "CANCELLED"
     assert result["execution_authorized"] is False
 
+
+
+def test_evaluation_ignores_legacy_cancelled_status_when_lifecycle_is_active(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    with factory.begin() as session:
+        session.get(PaperOrderModel, order_id).status = "CANCELLED"
+        session.get(PaperOrderLifecycleModel, order_id).status = "AWAITING_PRICE"
+    result = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
+    )
+    assert result["decision"] != "CANCELLED"
+
+
+def test_evaluation_fails_closed_when_lifecycle_is_missing(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    with factory.begin() as session:
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == order_id
+            )
+        )
+        session.delete(lifecycle)
+    with pytest.raises(EvaluationOrderLifecycleMissingError):
+        service.evaluate(
+            order_id, feed_enabled=True, feed_active=True, connected=True,
+            last_message_at_by_symbol={"BTCUSDT": now}, now=now,
+        )
 
 def _add_approved_percent_price_rule(factory, now, *, up="1.1", down="0.9", interval=0):
     from app.db.models import PaperTradingRuleModel
