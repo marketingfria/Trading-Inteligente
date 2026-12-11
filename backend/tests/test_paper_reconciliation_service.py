@@ -171,3 +171,20 @@ def test_reconciliation_rejects_open_order_with_fill(reconciliation_context):
 
     assert report.status == "INCONSISTENT"
     assert "ORDER_FILL_PROGRESS_MISMATCH" in issue_codes(report)
+
+
+def test_reconciliation_rejects_fill_event_target_status_mismatch(reconciliation_context):
+    factory, portfolio_id, now = reconciliation_context
+    order_id = add_order(factory, portfolio_id, now, status="FILLED", quantity="1")
+    add_fill(factory, order_id, now, sequence=1, quantity="1", event_status="FILLED")
+    with factory.begin() as session:
+        event_row = session.scalar(
+            select(PaperExecutionEventModel).where(PaperExecutionEventModel.order_id == order_id)
+        )
+        event_row.to_status = "PARTIALLY_FILLED"
+
+    report = PaperReconciliationService(factory).reconcile(portfolio_id)
+
+    assert report.status == "INCONSISTENT"
+    assert "FILL_EXECUTION_EVENT_MISMATCH" in issue_codes(report)
+    assert "ORDER_FINAL_EVENT_LIFECYCLE_MISMATCH" in issue_codes(report)

@@ -173,6 +173,15 @@ class PaperReconciliationService:
                             issues, "ORDER_FILL_PROGRESS_MISMATCH", order.id,
                             f"El lifecycle no concuerda con la cantidad acumulada de fills: {exc}",
                         )
+                    if order_fills and lifecycle.status in {"PARTIALLY_FILLED", "FILLED"}:
+                        final_event = session.get(
+                            PaperExecutionEventModel, order_fills[-1].execution_event_id
+                        )
+                        if final_event is None or final_event.to_status != lifecycle.status:
+                            self._issue(
+                                issues, "ORDER_FINAL_EVENT_LIFECYCLE_MISMATCH", order.id,
+                                "El evento del último fill no coincide con el estado final del lifecycle.",
+                            )
                 asset_by_fill: dict[str, list[PaperAssetMovementModel]] = {}
                 for movement in movements:
                     asset_by_fill.setdefault(movement.fill_id, []).append(movement)
@@ -215,7 +224,8 @@ class PaperReconciliationService:
                         self._issue(issues, "FILL_ORDER_IDENTITY_MISMATCH", fill.id,
                                     "La orden no coincide con la identidad congelada en el fill.")
                     if (execution_event is None or execution_event.order_id != fill.order_id
-                            or execution_event.event_type not in {"PARTIALLY_FILLED", "FILLED"}):
+                            or execution_event.event_type not in {"PARTIALLY_FILLED", "FILLED"}
+                            or execution_event.to_status != execution_event.event_type):
                         self._issue(issues, "FILL_EXECUTION_EVENT_MISMATCH", fill.id,
                                     "El evento de ejecución no corresponde a la orden y estado del fill.")
                     postings = ledger_by_fill.get(fill.id, [])
