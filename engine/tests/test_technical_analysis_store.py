@@ -89,7 +89,7 @@ def test_database_schema_is_version_five_and_analysis_is_durable(tmp_path):
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 4
+        ).fetchone()[0] == 5
         assert connection.execute(
             "SELECT COUNT(*) FROM market_analysis_latest"
         ).fetchone()[0] == 1
