@@ -354,7 +354,7 @@ def fetch_and_analyze_market_history(
     private_data_dir: str,
     symbol: str = "BTCUSDT",
     interval: str = "1m",
-    limit: int = 100,
+    limit: int = 500,
 ) -> str:
     """Fetch closed public candles, calculate indicators, and persist the latest snapshot."""
     store = SQLiteTechnicalAnalysisStore(_store_path(private_data_dir))
