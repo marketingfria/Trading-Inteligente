@@ -1087,3 +1087,13 @@ Al retomar el proyecto:
 - PR #3 permanece abierto, draft, sin fusionar; head `d6b01727a9fe6a41216ca3c35687c599047d7b67`, base `feature/shared-python-persistence-runtime`. No modificar base ni fusionar.
 - Límites sin cambios: riesgo `NOT_APPROVED`; evaluación `execution_authorized=false`; no matching/fill applier, consumo parcial de reservas, endpoint de ejecución, ciclo PAPER operativo ni cambios Android/APK. No se conectaron credenciales privadas ni dinero real.
 - Siguiente trabajo recomendado: revisar la propuesta de política de riesgo versionada y su evidencia requerida, manteniendo decisiones pendientes explícitas; después cerrar el contrato de reservas parciales y preparar pruebas de transacción/rollback. No implementar fill applier hasta aprobar la política y todos los contratos contables.
+
+
+## 76. Actualización del contrato de riesgo tras migración 0028 — 2026-12-11
+
+- Se detectó que la auditoría histórica de `docs/CONTRATO_POLITICA_RIESGO_PAPER.md` todavía afirmaba que no existía `paper_asset_movements`, aunque la migración 0028 ya había creado ese libro. Se corrigió la conclusión para distinguir esquema pasivo existente de writer económico todavía inexistente.
+- Se añadió la sección 11 al contrato de riesgo para registrar el estado actual: libro append-only e identidad congelada implementados; conciliador read-only implementado y reforzado; todavía no hay política de riesgo persistente/versionada, aprobación autenticada, consumo parcial de reservas ni fill applier transaccional.
+- La corrección no cambia parámetros, fórmula de riesgo, límites ni autorizaciones. No se aprueba 1 %, 10 % ni otro valor. Se mantienen `risk_policy=NOT_APPROVED` y `execution_authorized=false`.
+- Commit de corrección del contrato: `d25b67e421d6409120502fd95ff18e77c2d50bf6`. La CI específica de este SHA debe verificarse antes de dar por validado el último cambio documental.
+- PR #3 permanece abierto, draft, sin fusionar y con base `feature/shared-python-persistence-runtime`.
+- Próxima tarea: cerrar el contrato de reservas parciales y transiciones OPEN/PARTIALLY_FILLED sin ampliar todavía el writer ni la ejecución. Después, definir pruebas transaccionales y revisar valoración/equity antes de implementar la política de riesgo.
