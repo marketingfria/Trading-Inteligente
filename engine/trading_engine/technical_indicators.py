@@ -1,0 +1,107 @@
+"""Deterministic Decimal technical indicators for validated OHLCV datasets.
+
+Indicators are descriptive market measurements only. This module does not
+produce buy/sell signals, approve risk, create orders, or authorize execution.
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Iterable
+
+from .ohlcv import OHLCVBar, ValidatedDataset, validate_ohlcv_dataset
+
+
+class TechnicalIndicatorError(ValueError):
+    """OHLCV history is insufficient or inconsistent for indicator calculation."""
+
+
+def _ema(values: list[Decimal], period: int) -> list[Decimal | None]:
+    if len(values) < period:
+        return [None] * len(values)
+    result: list[Decimal | None] = [None] * (period - 1)
+    previous = sum(values[:period], Decimal("0")) / Decimal(period)
+    result.append(previous)
+    alpha = Decimal("2") / Decimal(period + 1)
+    for value in values[period:]:
+        previous = (value * alpha) + (previous * (Decimal("1") - alpha))
+        result.append(previous)
+    return result
+
+
+def _rsi_wilder(values: list[Decimal], period: int = 14) -> Decimal:
+    changes = [values[index] - values[index - 1] for index in range(1, len(values))]
+    gains = [max(change, Decimal("0")) for change in changes]
+    losses = [max(-change, Decimal("0")) for change in changes]
+    average_gain = sum(gains[:period], Decimal("0")) / Decimal(period)
+    average_loss = sum(losses[:period], Decimal("0")) / Decimal(period)
+    for index in range(period, len(gains)):
+        average_gain = (average_gain * Decimal(period - 1) + gains[index]) / Decimal(period)
+        average_loss = (average_loss * Decimal(period - 1) + losses[index]) / Decimal(period)
+    if average_gain == 0 and average_loss == 0:
+        return Decimal("50")
+    if average_loss == 0:
+        return Decimal("100")
+    relative_strength = average_gain / average_loss
+    return Decimal("100") - (Decimal("100") / (Decimal("1") + relative_strength))
+
+
+def _decimal_text(value: Decimal) -> str:
+    if value == 0:
+        return "0"
+    return format(value.normalize(), "f")
+
+
+def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, object]:
+    """Calculate RSI(14), EMA(12/26), MACD(12,26,9) on closed candles."""
+    if not isinstance(dataset, ValidatedDataset) or not dataset.bars:
+        raise TechnicalIndicatorError("Se requiere un dataset OHLCV validado.")
+    if len(dataset.bars) < 34:
+        raise TechnicalIndicatorError("Se requieren al menos 34 velas cerradas para el calentamiento de indicadores.")
+
+    manifest = dataset.manifest
+    try:
+        validated = validate_ohlcv_dataset(
+            dataset.bars,
+            requested_start=manifest.requested_start,
+            requested_end=manifest.requested_end,
+            captured_at=manifest.captured_at,
+            allow_gaps=False,
+        )
+    except Exception as exc:
+        raise TechnicalIndicatorError("El historial OHLCV no es continuo o válido.") from exc
+
+    bars = validated.bars
+    closes = [bar.close for bar in bars]
+    ema12 = _ema(closes, 12)
+    ema26 = _ema(closes, 26)
+    macd_values = [
+        ema12[index] - ema26[index]
+        for index in range(len(closes))
+        if ema12[index] is not None and ema26[index] is not None
+    ]
+    signal_values = _ema(macd_values, 9)
+    macd_last = macd_values[-1]
+    signal_last = signal_values[-1]
+    if signal_last is None:
+        raise TechnicalIndicatorError("El MACD todavía no completó su periodo de calentamiento.")
+
+    return {
+        "status": "READY",
+        "symbol": manifest.symbol,
+        "interval": manifest.interval,
+        "bar_count": len(bars),
+        "last_closed_at": bars[-1].close_time.isoformat(),
+        "last_close": _decimal_text(closes[-1]),
+        "indicators": {
+            "rsi_14": _decimal_text(_rsi_wilder(closes)),
+            "ema_12": _decimal_text(ema12[-1]),  # type: ignore[arg-type]
+            "ema_26": _decimal_text(ema26[-1]),  # type: ignore[arg-type]
+            "macd_12_26": _decimal_text(macd_last),
+            "macd_signal_9": _decimal_text(signal_last),
+            "macd_histogram": _decimal_text(macd_last - signal_last),
+        },
+        "recommendation": None,
+        "strategy_evaluation_enabled": False,
+        "execution_authorized": False,
+        "message": "Indicadores calculados sobre velas cerradas; no constituyen una señal de compra o venta.",
+    }
