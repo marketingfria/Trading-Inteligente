@@ -424,7 +424,7 @@ def test_dashboard_evaluates_each_order_against_its_own_symbol_and_stays_blocked
     risk_draft = risk.create_draft(
         max_risk_per_trade_percent="0.5", max_open_exposure_percent="10",
         max_daily_loss_percent="2", max_open_orders=3, max_quote_age_seconds=15,
-        max_spread_bps="25", allowed_symbols=["BTCUSDT", "ETHUSDT"],
+        max_spread_bps="25", allowed_symbols=["BTCUSDT"],
         allowed_order_types=["LIMIT"],
     )
     risk.validate(risk_draft["policy_id"])
@@ -472,11 +472,12 @@ def test_dashboard_evaluates_each_order_against_its_own_symbol_and_stays_blocked
 
     assert evaluations["ETHUSDT"]["status"] == "WAITING_FOR_FEED"
     assert evaluations["ETHUSDT"]["blockers"] == [
-        "WAITING_FOR_FEED", "WAITING_FOR_PRICE", "BLOCKED_COST_POLICY",
-        "BLOCKED_MARKET_RULES", "BLOCKED_ACCOUNTING",
+        "WAITING_FOR_FEED", "WAITING_FOR_PRICE", "BLOCKED_RISK_POLICY",
+        "BLOCKED_COST_POLICY", "BLOCKED_MARKET_RULES", "BLOCKED_ACCOUNTING",
     ]
     assert evaluations["ETHUSDT"]["evidence"]["feed_ready"] is False
     assert evaluations["ETHUSDT"]["evidence"]["quote_fresh"] is False
+    assert evaluations["ETHUSDT"]["evidence"]["risk_policy_approved"] is False
     assert evaluations["ETHUSDT"]["evidence"]["cost_policy_approved"] is False
     assert evaluations["ETHUSDT"]["evidence"]["market_rules_approved"] is False
 
