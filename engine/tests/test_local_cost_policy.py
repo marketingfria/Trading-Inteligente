@@ -87,6 +87,16 @@ def test_cost_policy_approval_is_explicit_audited_and_retires_previous_version(t
         connection.close()
 
 
+def test_stale_cost_policy_cannot_be_approved_after_newer_draft(tmp_path):
+    store = SQLiteCostPolicyStore(tmp_path / "paper.sqlite3")
+    older = store.create_draft("BTCUSDT", "0.001", "0.002")
+    newer = store.create_draft("BTCUSDT", "0.0012", "0.0025")
+    with pytest.raises(LocalCostPolicyError, match="más reciente"):
+        store.approve(older["policy_id"], approved_by="Local user", approval_reason="Stale review.")
+    assert store.approved("BTCUSDT") is None
+    assert store.latest("BTCUSDT")["policy_id"] == newer["policy_id"]
+
+
 def test_cost_policy_approval_cannot_be_reused_with_different_audit_reason(tmp_path):
     store = SQLiteCostPolicyStore(tmp_path / "paper.sqlite3")
     draft = store.create_draft("BTCUSDT", "0.001", "0.002")
