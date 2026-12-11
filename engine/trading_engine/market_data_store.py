@@ -179,18 +179,37 @@ class SQLiteMarketDataStore:
                 "SELECT * FROM market_feed_health WHERE provider=? AND symbol=?",
                 (_PROVIDER, symbol),
             ).fetchone()
+            quote_data = dict(quote) if quote is not None else None
+            health_data = dict(health) if health is not None else {
+                "provider": _PROVIDER,
+                "symbol": symbol,
+                "status": "NOT_CONNECTED",
+                "last_success_at": None,
+                "last_error_at": None,
+                "last_error_code": None,
+                "consecutive_errors": 0,
+                "updated_at": None,
+            }
+            if quote_data is not None:
+                source_at = datetime.fromisoformat(
+                    quote_data["source_event_at"].replace("Z", "+00:00")
+                )
+                age_ms = max(0, int((datetime.now(timezone.utc) - source_at).total_seconds() * 1000))
+                quote_data["age_ms"] = age_ms
+                quote_data["status"] = "STALE" if age_ms > 15000 else "FRESH"
+                if quote_data["status"] == "STALE" and health_data["status"] == "FRESH":
+                    now = _utc_now()
+                    connection.execute(
+                        "UPDATE market_feed_health SET status='STALE', updated_at=? "
+                        "WHERE provider=? AND symbol=? AND status='FRESH'",
+                        (now, _PROVIDER, symbol),
+                    )
+                    connection.commit()
+                    health_data["status"] = "STALE"
+                    health_data["updated_at"] = now
             return {
-                "latest_quote": dict(quote) if quote is not None else None,
-                "feed_health": dict(health) if health is not None else {
-                    "provider": _PROVIDER,
-                    "symbol": symbol,
-                    "status": "NOT_CONNECTED",
-                    "last_success_at": None,
-                    "last_error_at": None,
-                    "last_error_code": None,
-                    "consecutive_errors": 0,
-                    "updated_at": None,
-                },
+                "latest_quote": quote_data,
+                "feed_health": health_data,
             }
         finally:
             connection.close()
