@@ -189,3 +189,62 @@ def test_readonly_connection_rejects_database_with_pending_migration(tmp_path):
         connection.close()
     with pytest.raises(LocalDatabaseError, match="necesita migración"):
         connect_local_database_readonly(path)
+
+
+
+def test_snapshot_is_deeply_immutable(tmp_path):
+    path = _database(tmp_path)
+    SQLitePaperStore(path).create_portfolio("1000", idempotency_key="snapshot-immutable-001")
+    SQLiteMarketDataStore(path).save_quote(_quote())
+    snapshot = read_local_snapshot(path)
+
+    with pytest.raises(TypeError):
+        snapshot.market_data["latest_quote"]["last"] = "1"
+    with pytest.raises(TypeError):
+        snapshot.portfolio["ledger_balance"] = "0"
+
+
+@pytest.mark.parametrize(
+    "received_offset_ms",
+    [-4000, 20000],
+)
+def test_snapshot_rejects_incoherent_quote_source_and_receive_timestamps(
+    tmp_path, received_offset_ms
+):
+    path = _database(tmp_path)
+    quote = _quote()
+    SQLiteMarketDataStore(path).save_quote(quote)
+    connection = connect_local_database(path)
+    try:
+        received = datetime.fromisoformat(quote["source_event_at"]) + timedelta(
+            milliseconds=received_offset_ms
+        )
+        connection.execute(
+            "UPDATE market_quote_latest SET received_at=? WHERE symbol='BTCUSDT'",
+            (received.isoformat(),),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(LocalSnapshotError, match="cotización persistida es inválida"):
+        read_local_snapshot(path)
+
+
+def test_snapshot_rejects_quote_received_in_future(tmp_path):
+    path = _database(tmp_path)
+    quote = _quote()
+    SQLiteMarketDataStore(path).save_quote(quote)
+    connection = connect_local_database(path)
+    try:
+        future = datetime.now(timezone.utc) + timedelta(seconds=10)
+        connection.execute(
+            "UPDATE market_quote_latest SET received_at=? WHERE symbol='BTCUSDT'",
+            (future.isoformat(),),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(LocalSnapshotError, match="cotización persistida es inválida"):
+        read_local_snapshot(path)
