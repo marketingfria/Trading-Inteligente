@@ -167,13 +167,25 @@ class PaperCashReservationService:
                 raise CashReservationTradingRuleNotApprovedError(
                     "Existe más de una regla de mercado APPROVED para el símbolo."
                 )
+            pre_lifecycle = pre_session.scalar(
+                select(PaperOrderLifecycleModel).where(
+                    PaperOrderLifecycleModel.order_id == pre_order.id
+                )
+            )
+            if pre_lifecycle is None:
+                raise CashReservationOrderStateError(
+                    "La orden no tiene una proyección de lifecycle verificable."
+                )
             pre_rule = (
                 PaperTradingRuleApprovalService._snapshot(pre_rule_rows[0])
                 if pre_rule_rows else None
             )
             order_snapshot = (
                 pre_order.symbol, pre_order.side, pre_order.order_type,
-                pre_order.quantity, pre_order.limit_price, pre_order.status,
+                pre_order.quantity, pre_order.limit_price,
+            )
+            lifecycle_snapshot = (
+                pre_lifecycle.id, pre_lifecycle.status, pre_lifecycle.version,
             )
 
         percent_price_evidence = None
@@ -259,9 +271,21 @@ class PaperCashReservationService:
                 if existing_for_order is not None:
                     raise CashReservationAlreadyExistsError
 
-                if order.status != "AWAITING_PRICE":
+                lifecycle = session.scalar(
+                    select(PaperOrderLifecycleModel)
+                    .where(PaperOrderLifecycleModel.order_id == order.id)
+                    .with_for_update()
+                )
+                if lifecycle is None or lifecycle.status != "AWAITING_PRICE":
                     raise CashReservationOrderStateError(
-                        "Solo se reservan órdenes pendientes de precio."
+                        "Solo se reservan órdenes AWAITING_PRICE según su lifecycle."
+                    )
+                current_lifecycle_snapshot = (
+                    lifecycle.id, lifecycle.status, lifecycle.version,
+                )
+                if current_lifecycle_snapshot != lifecycle_snapshot:
+                    raise CashReservationOrderStateError(
+                        "El lifecycle cambió durante la consulta; vuelve a intentarlo."
                     )
 
                 estimate = self._estimate_service.estimate_in_session(
@@ -287,7 +311,7 @@ class PaperCashReservationService:
                 rule = rule_rows[0]
                 current_order_snapshot = (
                     order.symbol, order.side, order.order_type,
-                    order.quantity, order.limit_price, order.status,
+                    order.quantity, order.limit_price,
                 )
                 if current_order_snapshot != order_snapshot:
                     raise CashReservationPercentPriceError(
@@ -379,15 +403,6 @@ class PaperCashReservationService:
                 session.add(reservation)
                 session.flush()
 
-                lifecycle = session.scalar(
-                    select(PaperOrderLifecycleModel)
-                    .where(PaperOrderLifecycleModel.order_id == order.id)
-                    .with_for_update()
-                )
-                if lifecycle is None or lifecycle.status != "AWAITING_PRICE":
-                    raise CashReservationOrderStateError(
-                        "La proyección de ciclo de vida falta o no coincide; no se registra la reserva."
-                    )
                 existing_state = session.scalar(
                     select(PaperCashReservationStateModel)
                     .where(PaperCashReservationStateModel.reservation_id == reservation.id)
