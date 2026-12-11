@@ -149,7 +149,7 @@ En la rama `feature/platform-neutral-domain-contracts` se incorporó ADX14 como 
 - DI+/DI−/DX pueden calcularse desde 15 velas; ADX14 aparece por primera vez con 28 velas cerradas. El pipeline principal sigue exigiendo 34 velas por el calentamiento de MACD, así que los análisis nuevos admitidos ya superan el calentamiento inicial de ADX.
 - La migración SQLite v10 añade columnas nullable `di_plus_14`, `di_minus_14`, `dx_14` y `adx_14`; no modifica las migraciones anteriores. Los análisis históricos v9 conservan todos sus campos y reciben NULL en los cuatro campos nuevos hasta un nuevo análisis.
 - El almacén valida que las cuatro métricas sean finitas y estén entre 0 y 100. El snapshot coordinado las recupera desde la misma transacción read-only.
-- Android muestra DI+, DI−, DX y ADX. Un valor NULL se presenta como «Calentando»; ADX informa explícitamente el umbral inicial de 28 velas.
+- Android muestra DI+, DI−, DX y ADX. Los campos nuevos quedan NULL en análisis históricos migrados desde v9; la UI los identifica como «Sin calcular; vuelve a analizar» para no confundir ausencia histórica con calentamiento real. ADX informa explícitamente el umbral inicial de 28 velas.
 - Se añadieron pruebas para el límite exacto 27/28 velas, tendencias ascendentes y descendentes, mercado plano, validación de rango, persistencia, snapshot coordinado y migración v8→v10.
 
 Este incremento no clasifica todavía el régimen, no usa ADX como filtro de estrategia y no genera señales de compra/venta. No se han añadido Bollinger, VWAP, estrategias, backtesting ni autorización de ejecución. La CI del commit final debe completarse antes de considerar consolidado este bloque.
