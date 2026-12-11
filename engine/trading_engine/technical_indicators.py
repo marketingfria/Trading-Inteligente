@@ -5,7 +5,7 @@ produce buy/sell signals, approve risk, create orders, or authorize execution.
 """
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Iterable
 
 from .ohlcv import OHLCVBar, ValidatedDataset, validate_ohlcv_dataset
@@ -142,6 +142,30 @@ def _adx_wilder(
 
     return plus_di, minus_di, dx, adx
 
+
+def _bollinger_bands(
+    closes: list[Decimal],
+    period: int = 20,
+    multiplier: Decimal = Decimal("2"),
+) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
+    """Return SMA, upper and lower Bollinger bands using population deviation."""
+    if len(closes) < period:
+        return None, None, None
+    if period < 2 or multiplier < 0:
+        raise TechnicalIndicatorError("Parámetros Bollinger no válidos.")
+    window = closes[-period:]
+    with localcontext() as context:
+        context.prec = 28
+        mean = sum(window, Decimal("0")) / Decimal(period)
+        variance = sum(
+            ((value - mean) * (value - mean) for value in window),
+            Decimal("0"),
+        ) / Decimal(period)
+        deviation = variance.sqrt()
+        width = multiplier * deviation
+        return mean, mean + width, mean - width
+
+
 def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, object]:
     """Calculate RSI, EMA, MACD, ATR and Wilder ADX(14) from closed candles."""
     if not isinstance(dataset, ValidatedDataset) or not dataset.bars:
@@ -168,6 +192,7 @@ def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, objec
     ema50 = _ema(closes, 50)
     ema200 = _ema(closes, 200)
     di_plus, di_minus, dx, adx = _adx_wilder(bars)
+    bollinger_middle, bollinger_upper, bollinger_lower = _bollinger_bands(closes)
     macd_values = [
         ema12[index] - ema26[index]
         for index in range(len(closes))
@@ -197,6 +222,9 @@ def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, objec
             "di_minus_14": _decimal_text(di_minus) if di_minus is not None else None,
             "dx_14": _decimal_text(dx) if dx is not None else None,
             "adx_14": _decimal_text(adx) if adx is not None else None,
+            "bollinger_middle_20": _decimal_text(bollinger_middle) if bollinger_middle is not None else None,
+            "bollinger_upper_20_2": _decimal_text(bollinger_upper) if bollinger_upper is not None else None,
+            "bollinger_lower_20_2": _decimal_text(bollinger_lower) if bollinger_lower is not None else None,
             "macd_12_26": _decimal_text(macd_last),
             "macd_signal_9": _decimal_text(signal_last),
             "macd_histogram": _decimal_text(macd_last - signal_last),
