@@ -66,7 +66,7 @@ def test_portfolio_and_ledger_survive_store_recreation(tmp_path):
     reopened = SQLitePaperStore(path)
 
     assert reopened.snapshot().ledger_balance == Decimal("1025.5")
-    assert reopened.snapshot().ledger_entries == 2
+    assert reopened.snapshot().ledger_entries == 3
 
 
 def test_create_portfolio_is_idempotent_for_same_initial_balance(tmp_path):
@@ -212,7 +212,7 @@ def test_local_store_uses_shared_versioned_migration_history(tmp_path):
         versions = connection.execute(
             "SELECT version FROM paper_schema_migrations ORDER BY version"
         ).fetchall()
-        assert versions == [(1,), (2,)]
+        assert versions == [(1,), (2,), (3,)]
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
