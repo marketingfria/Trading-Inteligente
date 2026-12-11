@@ -163,13 +163,13 @@ class MainActivity : Activity() {
         worker.execute {
             val result = runCatching {
                 val module = Python.getInstance().getModule("trading_engine.android_app")
-                JSONObject(module.callAttr("fetch_and_store_market_ticker", filesDir.absolutePath, "BTCUSDT").toString())
+                val response = JSONObject(module.callAttr("fetch_and_store_market_ticker", filesDir.absolutePath, "BTCUSDT").toString())
+                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                Pair(response, dashboard)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                result.onSuccess { response ->
-                    val module = Python.getInstance().getModule("trading_engine.android_app")
-                    val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                result.onSuccess { (response, dashboard) ->
                     renderDashboard(dashboard)
                     messageValue.text = response.optString("message")
                     if (response.optString("status") == "ERROR") {
