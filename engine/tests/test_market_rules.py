@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from datetime import datetime, timezone
 
 import pytest
 
@@ -113,3 +114,75 @@ def test_store_rejects_attempt_to_save_approved_or_incomplete_rule(tmp_path):
     incomplete = dict(rule, percent_price_multiplier_up="2")
     with pytest.raises(LocalMarketRulesError):
         store.save(incomplete)
+
+
+
+def test_rule_validation_requires_fresh_latest_snapshot_and_approval_is_audited(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLiteMarketRulesStore(path)
+    captured = "2026-12-11T00:00:00Z"
+    rule = store.save(parse_binance_spot_market_rule(_payload(), "BTCUSDT", captured_at=captured))
+    now = datetime(2026, 12, 11, 0, 10, tzinfo=timezone.utc)
+
+    validated = store.validate(rule["rule_id"], now=now)
+    assert validated["validation_status"] == "VALIDATED"
+    assert validated["status"] == "DRAFT"
+
+    approved = store.approve(
+        rule["rule_id"], approved_by="Operador local",
+        approval_reason="Filtros públicos comprobados; comisión y margen se revisan por separado.",
+        now=now,
+    )
+    assert approved["status"] == "APPROVED"
+    assert approved["validation_status"] == "VALIDATED"
+    assert approved["approved_by"] == "Operador local"
+    assert approved["approved_at"] is not None
+    assert store.approve(
+        rule["rule_id"], approved_by="Operador local",
+        approval_reason="Filtros públicos comprobados; comisión y margen se revisan por separado.",
+        now=now,
+    )["rule_id"] == rule["rule_id"]
+
+
+def test_rule_validation_rejects_stale_snapshot_and_old_version(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLiteMarketRulesStore(path)
+    first = store.save(parse_binance_spot_market_rule(
+        _payload(), "BTCUSDT", captured_at="2026-12-10T00:00:00Z"
+    ))
+    now = datetime(2026, 12, 11, 0, 10, tzinfo=timezone.utc)
+    with pytest.raises(LocalMarketRulesError, match="15 minutos"):
+        store.validate(first["rule_id"], now=now)
+
+    second = store.save(parse_binance_spot_market_rule(
+        _payload(), "BTCUSDT", captured_at="2026-12-11T00:05:00Z"
+    ))
+    with pytest.raises(LocalMarketRulesError, match="más reciente"):
+        store.validate(first["rule_id"], now=now)
+    assert store.validate(second["rule_id"], now=now)["validation_status"] == "VALIDATED"
+
+
+def test_rule_cannot_be_approved_without_validation_or_changed_after_approval(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLiteMarketRulesStore(path)
+    rule = store.save(parse_binance_spot_market_rule(
+        _payload(), "BTCUSDT", captured_at="2026-12-11T00:00:00Z"
+    ))
+    now = datetime(2026, 12, 11, 0, 5, tzinfo=timezone.utc)
+    with pytest.raises(LocalMarketRulesError, match="validada"):
+        store.approve(rule["rule_id"], approved_by="Operador", approval_reason="Motivo", now=now)
+    validated = store.validate(rule["rule_id"], now=now)
+    approved = store.approve(
+        validated["rule_id"], approved_by="Operador",
+        approval_reason="Verificación de filtros", now=now,
+    )
+    connection = sqlite3.connect(path)
+    try:
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "UPDATE paper_local_market_rules SET approval_reason='cambiado' WHERE rule_id=?",
+                (rule["rule_id"],),
+            )
+    finally:
+        connection.close()
+    assert approved["status"] == "APPROVED"
