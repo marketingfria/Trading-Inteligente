@@ -1233,3 +1233,41 @@ Para el commit exacto `9e91516a7a2b99d5ac3754d181ebfdcc31e78633`:
 ### Próximo paso
 
 Esperar el resultado final del workflow Python. Si termina SUCCESS, cerrar esta auditoría y continuar con la validación semántica de la política de riesgo SQLite v8. Si falla, inspeccionar logs y corregir solo la causa demostrada.
+
+
+## Política de riesgo local SQLite — implementación inicial (11 dic 2026)
+
+**HEAD verificado:** `f7dfd57b59968210bccbcf46ece19d12be3ff2eb`.
+**Commits funcionales:** `6a891ce43be62f1676a5e165dcc3d845438cab1c` (almacén) y `f7dfd57b59968210bccbcf46ece19d12be3ff2eb` (pruebas).
+**CI Python:** [run 48780803440 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48780803440). Job `tests` completado sin fallos.
+
+### Implementación
+
+- Nuevo módulo `engine/trading_engine/local_risk_policy.py`, clase `SQLiteRiskPolicyStore`.
+- Crea borradores versionados en `paper_local_risk_policies`, scope `GLOBAL_PAPER`, estado inicial `DRAFT/PENDING`.
+- Valida decimales finitos, rango técnico 0–100 para porcentajes, 0–10.000 bps para spread y hasta 10 decimales.
+- Exige enteros positivos para máximo de órdenes y antigüedad de cotización.
+- Normaliza y valida lista no vacía de símbolos Spot USDT y tipos MARKET/LIMIT, rechazando duplicados.
+- Validación semántica y transición a `VALIDATED` separada de la creación.
+- Aprobación requiere actor, motivo y fecha con zona horaria. La sustitución de una versión APPROVED retira la anterior en la misma transacción.
+- Versiones aprobadas no permiten cambios de contenido; las pruebas también verifican que la base impide aprobación directa sin validar.
+
+### Alcance y cautelas
+
+- Los rangos numéricos son límites técnicos de validación del formato, no recomendaciones de riesgo ni parámetros elegidos por el usuario.
+- No se crean valores por defecto, no se aprueba ninguna política automáticamente y no se habilitan órdenes, reservas, fills ni ejecución.
+- El módulo todavía no está conectado al dashboard Android ni al evaluador PAPER.
+- El campo `max_quote_age_seconds` solo exige entero positivo en esta primera implementación; antes de integrarlo debe contrastarse con el límite de frescura global del feed (actualmente 15 segundos) para impedir que una política amplíe una puerta de seguridad más estricta.
+- La validación SQLite se hace desde el almacén; el trigger de esquema protege la transición de estados, pero no sustituye la validación semántica si otro código escribe SQL directamente. Mantener el almacén como única interfaz de escritura y añadir controles DB si aparece otra ruta de escritura.
+
+### Pruebas añadidas
+
+- Versionado, persistencia, estado inicial no aprobado.
+- Rechazo de NaN/Infinity, negativos, valores fuera de rango, precisión excesiva, enteros inválidos, símbolos/tipos inválidos y duplicados.
+- Validación separada, aprobación auditada e idempotencia.
+- Retiro atómico de la versión anterior e inmutabilidad.
+- Rechazo en SQLite de aprobación directa sin validar.
+
+### Próximo paso seguro
+
+Auditar límites semánticos contra los controles reales de feed y cartera, inspeccionar los consumidores Android/Python y después diseñar una fachada de lectura/escritura para Android. No conectar todavía esta política a reservas o ejecución. No solicitar ni instalar APK; el usuario ya hizo la instalación autorizada de `.test3`. PR #3 permanece draft, abierto y sin fusionar.
