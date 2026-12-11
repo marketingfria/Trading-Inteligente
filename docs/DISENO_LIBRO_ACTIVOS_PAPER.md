@@ -855,3 +855,23 @@ Las pruebas actuales también construyen y verifican ambos campos, lo cual es co
 6. Solo entonces implementar writers para OPEN/PARTIALLY_FILLED/FILLED/EXPIRED/REJECTED según las barreras de riesgo y contabilidad ya documentadas.
 
 No se realizó cambio de código en esta auditoría. El campo status y la respuesta API siguen limitados a los dos estados actuales; no se habilitan estados nuevos.
+
+### 22.8 Cierre de migración de lectores de lifecycle y validación CI (2026-12-10)
+
+La migración de lectores identificados en 22.7 quedó implementada en commits independientes y se validó de forma integrada:
+
+- `PaperOrderService`: idempotencia, cancelación y respuesta API consultan `PaperOrderLifecycleModel`. El único write restante sobre `PaperOrderModel.status` es conservar `CANCELLED` en la cancelación actual para respetar el CHECK legacy; no se usa como lectura de estado de negocio.
+- `PaperOrderEvaluationService`: usa lifecycle para estado, snapshot/versionado y rechazo fail-closed.
+- `PaperCashReservationService.reserve`: valida lifecycle en preflight y vuelve a comprobarlo con lock dentro de la transacción. No depende del estado legacy.
+- `PortfolioService` y `PaperCashEstimateService`: consultan lifecycle. La cartera continúa aceptando reservas solo para `AWAITING_PRICE`; no se amplía a `OPEN/PARTIALLY_FILLED` hasta implementar consumo parcial.
+- `PaperTradingRuleValidator`: se mantiene como validador puro de identidad/reglas/valores de mercado y ya no interpreta el estado de la orden. El servicio de reserva comprueba lifecycle antes de invocarlo; no se elimina ninguna barrera de estado del flujo de reserva.
+- `PaperReconciliationService`: mantiene lifecycle como autoridad y utiliza la orden para identidad y relaciones, no para inferir su estado.
+
+Se inspeccionaron los 14 servicios de `backend/app/services` y los componentes principales de API/modelos/esquemas en el head actual. No se encontraron lecturas productivas restantes de `PaperOrderModel.status` para decidir estado de negocio. Las asignaciones de compatibilidad y las pruebas que fuerzan divergencias legacy/lifecycle son intencionales.
+
+**Validación integrada:** CI #48679893848, commit exacto `77f5f8e349cda8e37c6a5f1cb296cd6d8264dff2`, terminó `SUCCESS`. Pasaron los 13 pasos, incluidas las pruebas PostgreSQL, migraciones SQLite/PostgreSQL, smoke Docker y validación de backup.
+
+**Resultado:** se cierra la migración de lectores de estado legacy. No se amplían los estados persistidos de `paper_orders`; no se habilitan `OPEN/PARTIALLY_FILLED`, consumo parcial, expiración, fills, política de riesgo aprobada ni ejecución PAPER. PR #3 permanece abierto, draft y sin fusionar.
+
+**Siguiente trabajo permitido:** revisar y cerrar conjuntamente el contrato de transiciones de lifecycle y movimientos parciales ya descrito en la sección 21; después implementar pruebas/servicios de transición de forma aislada. No cambiar aún el filtro de cartera ni añadir writers económicos.
+
