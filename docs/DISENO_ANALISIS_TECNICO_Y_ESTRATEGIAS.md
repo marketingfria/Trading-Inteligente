@@ -108,3 +108,16 @@ Mientras esta fase sea informativa:
 8. Implementar backtesting y validación fuera de muestra antes de exponer resultados en la app.
 
 Cada incremento debe pasar pruebas Python, migraciones y compilación Android. No instalar otra APK sin autorización expresa.
+
+
+## 8. Auditoría de límites y puntos de integración existentes
+
+La inspección del código confirma:
+- fetch_public_ohlcv acepta entre 34 y 500 velas; el parser de respuesta admite hasta 1000.
+- calculate_technical_indicators exige actualmente 34 velas por el calentamiento de MACD, sin EMA 200.
+- La tabla SQLite market_analysis_latest admite bar_count entre 34 y 500, pero solo tiene columnas para RSI 14, EMA 12/26 y MACD.
+- SQLite local está en migración v8. La ampliación de indicadores persistidos necesita una nueva migración aditiva (v9 o la siguiente disponible), sin reescribir migraciones ya aplicadas.
+- La función Python de Android tiene limit=100 por defecto y MainActivity.kt solicita explícitamente 100 velas y lo muestra en el botón. Para EMA 200, la integración Android deberá solicitar una ventana mayor, dentro del límite soportado, y reflejarla en el texto de UI.
+- La prueba actual de indicadores usa datasets de 33/40 velas; deberán añadirse casos 199/200 y 500, además de pruebas de migración desde bases v8 existentes.
+
+No se ha cambiado código de ejecución durante esta auditoría. El siguiente cambio de implementación debe coordinar cálculo, persistencia, migración y tamaño de ventana Android en un mismo incremento controlado; no basta con añadir la fórmula EMA 200 al módulo Python.
