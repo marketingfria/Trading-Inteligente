@@ -1201,3 +1201,35 @@ Para el commit exacto `9e91516a7a2b99d5ac3754d181ebfdcc31e78633`:
 5. Mantener el panel Android como interfaz principal y el diagnóstico como sección auxiliar; no volver a convertir la aplicación en una pantalla de prueba solamente.
 
 **Regla de protección añadida:** antes de cada cambio, inspeccionar los archivos actuales y sus consumidores; limitar el diff a la causa concreta; ejecutar pruebas afectadas y CI Python/Android; documentar SHA y resultados. Si una validación falla, detener el avance y corregir la causa sin relajar controles.
+
+
+## Auditoría feed público — 2026-12-11
+
+**Commit:** `fc277b1663fa94b9fe83e64f75a5689ae5f225a8` — `Test market feed failure and recovery transitions`.
+
+### Revisión del código existente
+
+- `market_data.py` acepta solo eventos ticker Binance Spot del símbolo esperado, precios positivos/finitos, bid ≤ ask y timestamps dentro de 15 segundos (con tolerancia futura de 3 segundos).
+- `market_data_store.py` persiste solo cotizaciones FRESH, conserva precisión decimal, rechaza antigüedad inconsistente, evita reemplazos por eventos duplicados o fuera de orden y conserva la última cotización buena ante fallos.
+- `record_failure` pone el feed en ERROR e incrementa errores consecutivos.
+- Una cotización nueva y válida vuelve el feed a FRESH y reinicia el contador.
+- `snapshot` recalcula la edad usando hora UTC actual; al superar 15 segundos marca la cotización STALE y cambia health FRESH→STALE.
+- `evaluate_market_data_readiness` exige simultáneamente cotización FRESH, edad válida y feed FRESH. Cualquier fallo bloquea análisis y nunca autoriza estrategia ni ejecución.
+- La interfaz muestra edad de la última cotización guardada y estado del feed. El usuario debe pulsar consulta para obtener un snapshot nuevo; esta versión no mantiene streaming continuo en segundo plano.
+
+### Pruebas añadidas
+
+- Un evento duplicado o antiguo no puede limpiar un estado ERROR.
+- Tras un fallo, readiness permanece BLOCKED.
+- Una cotización posterior, más nueva y válida restaura FRESH, reinicia errores y permite DATA_READY (solo puerta de calidad de datos, no estrategia).
+
+### CI
+
+- Python checks run: [48779704331](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48779704331).
+- Última consulta: workflow en ejecución; migraciones, configuración Docker, build, smoke tests Docker y tests PostgreSQL completados correctamente; validación del bundle de backup todavía en curso.
+- No se modificó lógica productiva de mercado porque la auditoría no encontró defecto demostrado; el cambio añade cobertura de regresión.
+- Android no requiere reconstrucción por este cambio: solo se modificó un test Python.
+
+### Próximo paso
+
+Esperar el resultado final del workflow Python. Si termina SUCCESS, cerrar esta auditoría y continuar con la validación semántica de la política de riesgo SQLite v8. Si falla, inspeccionar logs y corregir solo la causa demostrada.
