@@ -3,6 +3,8 @@ from decimal import Decimal
 import pytest
 
 from trading_engine.local_cost_policy import LocalCostPolicyError, SQLiteCostPolicyStore
+from trading_engine.android_database import connect_local_database
+import sqlite3
 
 
 def test_cost_policy_draft_is_versioned_persisted_and_never_approved(tmp_path):
