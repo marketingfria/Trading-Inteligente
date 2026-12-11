@@ -27,33 +27,32 @@ from trading_engine.technical_analysis_store import SQLiteTechnicalAnalysisStore
 from trading_engine.market_rules import SQLiteMarketRulesStore, fetch_public_spot_market_rule
 from trading_engine.local_cost_policy import SQLiteCostPolicyStore
 from trading_engine.local_risk_policy import SQLiteRiskPolicyStore
+from trading_engine.local_snapshot import read_local_snapshot
 
 
 def _store_path(private_data_dir: str) -> Path:
     return Path(private_data_dir) / "trading-inteligente" / "paper-wallet.sqlite3"
 
 
+def _snapshot_json_value(value):
+    """Convert immutable snapshot containers into JSON-compatible values."""
+    from collections.abc import Mapping
+
+    if isinstance(value, Mapping):
+        return {key: _snapshot_json_value(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [_snapshot_json_value(item) for item in value]
+    return value
+
+
 def dashboard_snapshot(private_data_dir: str) -> str:
-    """Return a JSON-safe dashboard snapshot without inventing wallet funds."""
+    """Return one coherent, read-only dashboard snapshot."""
     engine = TradingEngine().snapshot()
-    store = SQLitePaperStore(_store_path(private_data_dir))
-    market_store = SQLiteMarketDataStore(_store_path(private_data_dir))
-    market = market_store.snapshot("BTCUSDT")
+    snapshot = read_local_snapshot(_store_path(private_data_dir), symbol="BTCUSDT", interval="1m")
+    market = _snapshot_json_value(snapshot.market_data)
     analysis = evaluate_market_data_readiness(market)
-    technical_store = SQLiteTechnicalAnalysisStore(_store_path(private_data_dir))
-    latest_technical_analysis = technical_store.snapshot("BTCUSDT", "1m")
-    market_rules = SQLiteMarketRulesStore(_store_path(private_data_dir)).latest("BTCUSDT")
-    cost_policy = SQLiteCostPolicyStore(_store_path(private_data_dir)).latest("BTCUSDT")
-    risk_store = SQLiteRiskPolicyStore(_store_path(private_data_dir))
-    risk_policy = {
-        "latest": risk_store.latest(),
-        "approved": risk_store.approved(),
-        "execution_authorized": False,
-    }
-    wallet: dict[str, object]
-    try:
-        portfolio = store.snapshot()
-    except LocalStoreInvariantError:
+
+    if snapshot.portfolio is None:
         wallet = {
             "status": "NOT_INITIALIZED",
             "currency": "USDT",
@@ -63,14 +62,51 @@ def dashboard_snapshot(private_data_dir: str) -> str:
     else:
         wallet = {
             "status": "READY",
-            "currency": portfolio.currency,
-            "balance": str(portfolio.ledger_balance),
-            "ledger_entries": portfolio.ledger_entries,
+            "currency": snapshot.portfolio["currency"],
+            "balance": snapshot.portfolio["ledger_balance"],
+            "ledger_entries": snapshot.portfolio["ledger_entries"],
         }
 
-    orders = SQLitePaperOrderStore(_store_path(private_data_dir)).list_orders()
-    paper_orders = [_order_dict(order) for order in orders]
+    latest_technical_analysis = (
+        _snapshot_json_value(snapshot.technical_analysis[0])
+        if snapshot.technical_analysis else None
+    )
+    market_rules = (
+        _snapshot_json_value(max(snapshot.market_rules, key=lambda row: row["version"]))
+        if snapshot.market_rules else None
+    )
+    cost_policy = (
+        _snapshot_json_value(max(snapshot.cost_policies, key=lambda row: row["version"]))
+        if snapshot.cost_policies else None
+    )
+    risk_rows = [_snapshot_json_value(row) for row in snapshot.risk_policies]
+    latest_risk = max(risk_rows, key=lambda row: row["version"]) if risk_rows else None
+    approved_risk_rows = [row for row in risk_rows if row["status"] == "APPROVED"]
+    approved_risk = approved_risk_rows[0] if approved_risk_rows else None
 
+    paper_orders = []
+    for order in snapshot.orders:
+        paper_orders.append({
+            "order_id": order["order_id"],
+            "symbol": order["symbol"],
+            "side": order["side"],
+            "trade_action": order["trade_action"],
+            "order_type": order["order_type"],
+            "quantity": str(order["quantity"]),
+            "stop_price": str(order["stop_price"]),
+            "limit_price": str(order["limit_price"]) if order["limit_price"] is not None else None,
+            "status": order["status"],
+            "version": order["lifecycle_version"],
+            "created_at": order["created_at"],
+            "decision": "READ",
+            "execution_authorized": False,
+        })
+
+    risk_policy = {
+        "latest": latest_risk,
+        "approved": approved_risk,
+        "execution_authorized": False,
+    }
     return json.dumps(
         {
             "mode": engine.mode.value,
