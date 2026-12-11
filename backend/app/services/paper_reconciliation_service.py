@@ -215,6 +215,8 @@ class PaperReconciliationService:
                         self._issue(issues, "RESERVATION_ORIGIN_MISMATCH", reservation.id,
                                     "El movimiento RESERVED inicial no coincide con la reserva.")
                     remaining = Decimal("0")
+                    consumed_total = Decimal("0")
+                    released_total = Decimal("0")
                     for row in rows:
                         if row.order_id != reservation.order_id or row.currency != reservation.currency:
                             self._issue(issues, "RESERVATION_MOVEMENT_IDENTITY", row.id,
@@ -227,6 +229,7 @@ class PaperReconciliationService:
                                             "El cierre legacy supera el saldo reservado.")
                             else:
                                 remaining -= row.amount
+                                released_total += row.amount
                         elif row.movement_type in {"CONSUMED", "RELEASED"}:
                             if row.amount > remaining:
                                 self._issue(issues, "RESERVATION_OVER_CONSUMED", row.id,
@@ -234,17 +237,23 @@ class PaperReconciliationService:
                             else:
                                 remaining -= row.amount
                             if row.movement_type == "CONSUMED":
+                                consumed_total += row.amount
                                 fill = fills_by_id.get(row.fill_id)
                                 event = session.get(PaperExecutionEventModel, row.execution_event_id)
-                                if fill is None or fill.order_id != row.order_id or event is None or event.order_id != row.order_id:
+                                if (fill is None or fill.order_id != row.order_id
+                                        or event is None or event.order_id != row.order_id):
                                     self._issue(issues, "RESERVATION_CONSUMPTION_REFERENCE", row.id,
                                                 "El consumo no referencia fill y evento de la misma orden.")
                                 else:
+                                    if fill.execution_event_id != row.execution_event_id:
+                                        self._issue(issues, "RESERVATION_CONSUMPTION_EVENT_MISMATCH", row.id,
+                                                    "El evento del consumo no coincide con el evento congelado en el fill.")
                                     expected = fill.quote_quantity + fill.fee_amount
                                     if row.amount != expected:
                                         self._issue(issues, "RESERVATION_CONSUMPTION_AMOUNT", row.id,
                                                     "El importe consumido no coincide con nominal más comisión del fill.")
                             elif row.movement_type == "RELEASED":
+                                released_total += row.amount
                                 event = session.get(PaperExecutionEventModel, row.execution_event_id)
                                 if event is None or event.order_id != row.order_id:
                                     self._issue(issues, "RESERVATION_RELEASE_REFERENCE", row.id,
@@ -270,9 +279,17 @@ class PaperReconciliationService:
                     if state is None or state.remaining_amount != remaining or state.status != expected_status:
                         self._issue(issues, "RESERVATION_PROJECTION_MISMATCH", reservation.id,
                                     "La proyección no coincide con el historial append-only.")
-                    if (reservation.status == "ACTIVE") != (remaining > 0):
+                    if remaining > 0:
+                        expected_reservation_status = "ACTIVE"
+                    elif released_total > 0 and consumed_total + released_total == reservation.amount:
+                        expected_reservation_status = "RELEASED"
+                    elif consumed_total == reservation.amount and released_total == 0:
+                        expected_reservation_status = "CONSUMED"
+                    else:
+                        expected_reservation_status = None
+                    if reservation.status != expected_reservation_status:
                         self._issue(issues, "RESERVATION_STATUS_MISMATCH", reservation.id,
-                                    "El estado de la reserva no coincide con su saldo reconstruido.")
+                                    "El estado ACTIVE/RELEASED/CONSUMED no coincide con el historial económico reconstruido.")
 
                 if active_reserved_reconstructed > ledger_running_balance:
                     self._issue(issues, "RESERVATIONS_EXCEED_LEDGER_CASH", portfolio.id,
