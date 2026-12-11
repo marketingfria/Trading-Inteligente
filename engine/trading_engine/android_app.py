@@ -1,8 +1,9 @@
-"""Small Android-facing facade for the first local PAPER dashboard slice.
+"""Android-facing facade for the local PAPER dashboard and wallet.
 
-This module deliberately exposes read-only engine status and explicit virtual
-wallet setup. It does not start an analysis loop, connect to an exchange, or
-create orders, reservations, fills, or positions.
+It exposes explicit virtual-wallet setup, public market snapshots, technical
+analysis, and persisted BUY/LONG order intents with cancellation. It does not
+start an analysis loop, use private exchange credentials, reserve cash, create
+fills or positions, or execute orders.
 """
 from __future__ import annotations
 
