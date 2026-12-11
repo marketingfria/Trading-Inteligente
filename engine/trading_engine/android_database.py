@@ -88,6 +88,44 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             BEGIN SELECT RAISE(ABORT, 'paper ledger is append-only'); END""",
         ),
     ),
+    SQLiteMigration(
+        version=3,
+        name="persist_latest_public_market_quotes_and_feed_health",
+        statements=(
+            """CREATE TABLE market_quote_latest (
+                provider TEXT NOT NULL CHECK (provider = 'BINANCE_SPOT'),
+                symbol TEXT NOT NULL CHECK (length(symbol) BETWEEN 5 AND 20),
+                bid TEXT NOT NULL CHECK (length(bid) BETWEEN 1 AND 32),
+                ask TEXT NOT NULL CHECK (length(ask) BETWEEN 1 AND 32),
+                last TEXT NOT NULL CHECK (length(last) BETWEEN 1 AND 32),
+                source_event_at TEXT NOT NULL,
+                received_at TEXT NOT NULL,
+                age_ms INTEGER NOT NULL CHECK (age_ms >= 0),
+                status TEXT NOT NULL CHECK (status = 'FRESH'),
+                PRIMARY KEY (provider, symbol)
+            )""",
+            """CREATE TABLE market_feed_health (
+                provider TEXT NOT NULL CHECK (provider = 'BINANCE_SPOT'),
+                symbol TEXT NOT NULL CHECK (length(symbol) BETWEEN 5 AND 20),
+                status TEXT NOT NULL CHECK (
+                    status IN ('NOT_CONNECTED', 'FRESH', 'ERROR', 'STALE')
+                ),
+                last_success_at TEXT,
+                last_error_at TEXT,
+                last_error_code TEXT,
+                consecutive_errors INTEGER NOT NULL DEFAULT 0
+                    CHECK (consecutive_errors >= 0),
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (provider, symbol)
+            )""",
+            """CREATE TRIGGER market_quote_latest_no_delete
+            BEFORE DELETE ON market_quote_latest
+            BEGIN SELECT RAISE(ABORT, 'latest market quote cannot be deleted'); END""",
+            """CREATE TRIGGER market_feed_health_no_delete
+            BEFORE DELETE ON market_feed_health
+            BEGIN SELECT RAISE(ABORT, 'market feed health cannot be deleted'); END""",
+        ),
+    ),
 )
 
  
