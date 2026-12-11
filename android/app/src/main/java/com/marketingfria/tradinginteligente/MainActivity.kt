@@ -13,6 +13,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.chaquo.python.Python
 import org.json.JSONObject
+import java.util.UUID
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -22,11 +23,14 @@ class MainActivity : Activity() {
     private lateinit var marketValue: TextView
     private lateinit var analysisValue: TextView
     private lateinit var technicalValue: TextView
+    private lateinit var ordersValue: TextView
     private lateinit var messageValue: TextView
     private lateinit var refreshButton: Button
     private lateinit var walletButton: Button
     private lateinit var marketButton: Button
     private lateinit var technicalButton: Button
+    private lateinit var orderButton: Button
+    private lateinit var cancelOrderButton: Button
     private val worker = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +62,7 @@ class MainActivity : Activity() {
         marketValue = addSection("DATOS DE MERCADO · BTC/USDT", "Sin consulta")
         analysisValue = addSection("VALIDACIÓN DE MERCADO", "Inactivo")
         technicalValue = addSection("INDICADORES TÉCNICOS · BTC/USDT · 1m", "Sin análisis guardado")
+        ordersValue = addSection("ÓRDENES PAPER LOCALES", "Todavía no hay órdenes")
 
         marketButton = Button(this).apply {
             text = "Consultar precio público BTC/USDT"
@@ -70,6 +75,18 @@ class MainActivity : Activity() {
             setOnClickListener { analyzeMarketHistory() }
         }
         content.addView(technicalButton)
+
+        orderButton = Button(this).apply {
+            text = "Crear intención de orden PAPER"
+            setOnClickListener { showCreateOrderDialog() }
+        }
+        content.addView(orderButton)
+
+        cancelOrderButton = Button(this).apply {
+            text = "Cancelar orden pendiente"
+            setOnClickListener { cancelFirstPendingOrder() }
+        }
+        content.addView(cancelOrderButton)
 
         messageValue = TextView(this).apply {
             textSize = 13f
@@ -164,6 +181,7 @@ class MainActivity : Activity() {
             else -> "Bloqueado · " + analysis.optString("message", "datos no disponibles")
         }
         renderTechnicalAnalysis(data.optJSONObject("technical_analysis"))
+        renderPaperOrders(data.optJSONArray("paper_orders"))
         messageValue.text = data.optString("message")
     }
 
@@ -331,11 +349,151 @@ class MainActivity : Activity() {
         }
     }
 
+
+    private fun renderPaperOrders(orders: org.json.JSONArray?) {
+        if (orders == null || orders.length() == 0) {
+            ordersValue.text = "Todavía no hay órdenes PAPER locales."
+            cancelOrderButton.isEnabled = false
+            return
+        }
+        val lines = mutableListOf<String>()
+        var hasPending = false
+        for (index in 0 until orders.length()) {
+            val order = orders.optJSONObject(index) ?: continue
+            lines.add(
+                "${order.optString("symbol")} · ${order.optString("trade_action")} · " +
+                    "${order.optString("quantity")} · ${order.optString("status")} · v${order.optInt("version")}"
+            )
+            if (order.optString("status") == "AWAITING_PRICE") hasPending = true
+        }
+        ordersValue.text = lines.joinToString("\n")
+        cancelOrderButton.isEnabled = hasPending
+    }
+
+    private fun showCreateOrderDialog() {
+        val quantity = EditText(this).apply {
+            hint = "Cantidad BTC, por ejemplo 0.001"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val stop = EditText(this).apply {
+            hint = "Stop de referencia, por ejemplo 60000"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val limit = EditText(this).apply {
+            hint = "Precio límite, por ejemplo 65000"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Se guardará una intención BUY/LONG para BTCUSDT. No reserva saldo ni ejecuta operaciones."
+                textSize = 14f
+            })
+            addView(quantity)
+            addView(stop)
+            addView(limit)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Nueva orden PAPER LIMIT")
+            .setView(container)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar intención", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (quantity.text.isNullOrBlank() || stop.text.isNullOrBlank() || limit.text.isNullOrBlank()) {
+                    Toast.makeText(this, "Completa cantidad, stop y límite", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                createPaperOrder(quantity.text.toString(), stop.text.toString(), limit.text.toString())
+            }
+        }
+        dialog.show()
+    }
+
+    private fun createPaperOrder(quantity: String, stop: String, limit: String) {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "create_paper_order",
+                        filesDir.absolutePath,
+                        "BTCUSDT",
+                        "LIMIT",
+                        quantity,
+                        stop,
+                        "android-order-create-${UUID.randomUUID()}",
+                        limit
+                    ).toString()
+                )
+                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = "Intención PAPER guardada: ${response.optString("status")}. No se ejecutó."
+                }.onFailure { error ->
+                    messageValue.text = "No se pudo guardar la orden: ${error.message ?: error.javaClass.simpleName}"
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun cancelFirstPendingOrder() {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val dashboard = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                val orders = dashboard.optJSONArray("paper_orders") ?: org.json.JSONArray()
+                var pendingId: String? = null
+                for (index in 0 until orders.length()) {
+                    val order = orders.optJSONObject(index) ?: continue
+                    if (order.optString("status") == "AWAITING_PRICE") {
+                        pendingId = order.optString("order_id")
+                        break
+                    }
+                }
+                if (pendingId == null) throw IllegalStateException("No hay órdenes pendientes para cancelar.")
+                val response = JSONObject(
+                    module.callAttr(
+                        "cancel_paper_order",
+                        filesDir.absolutePath,
+                        pendingId,
+                        "android-order-cancel-${UUID.randomUUID()}"
+                    ).toString()
+                )
+                val refreshed = JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                Pair(response, refreshed)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = "Orden cancelada: ${response.optString("status")}."
+                }.onFailure { error ->
+                    messageValue.text = error.message ?: "No se pudo cancelar la orden."
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+
     private fun setBusy(busy: Boolean) {
         refreshButton.isEnabled = !busy
         walletButton.isEnabled = !busy
         marketButton.isEnabled = !busy
         technicalButton.isEnabled = !busy
+        orderButton.isEnabled = !busy
+        cancelOrderButton.isEnabled = !busy && cancelOrderButton.isEnabled
     }
 
     override fun onDestroy() {
