@@ -227,3 +227,182 @@ class SQLiteMarketRulesStore:
             return dict(row) if row is not None else None
         finally:
             connection.close()
+
+
+    @staticmethod
+    def _validate_snapshot(row: dict, *, now: datetime | None = None) -> None:
+        """Fail closed unless the latest public snapshot is internally consistent and fresh."""
+        if row.get("provider") != "BINANCE_SPOT" or row.get("source_reference") != f"exchangeInfo:{row.get('symbol')}":
+            raise LocalMarketRulesError("La procedencia de la regla no coincide con Binance Spot.")
+        symbol = row.get("symbol")
+        base = row.get("base_asset")
+        if (not isinstance(symbol, str) or not symbol.endswith("USDT")
+                or row.get("quote_currency") != "USDT"
+                or not isinstance(base, str) or symbol != base + "USDT"):
+            raise LocalMarketRulesError("La identidad de mercado no es coherente.")
+        try:
+            captured = datetime.fromisoformat(str(row["captured_at"]).replace("Z", "+00:00"))
+            if captured.tzinfo is None:
+                raise ValueError
+            captured = captured.astimezone(timezone.utc)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise LocalMarketRulesError("La fecha de captura no tiene una zona horaria válida.") from exc
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            raise LocalMarketRulesError("La hora de validación debe incluir zona horaria.")
+        age_seconds = (current.astimezone(timezone.utc) - captured).total_seconds()
+        if age_seconds < -60:
+            raise LocalMarketRulesError("La captura tiene una fecha futura no válida.")
+        if age_seconds > 900:
+            raise LocalMarketRulesError("Las reglas tienen más de 15 minutos; actualízalas antes de validar.")
+        try:
+            values = {
+                key: Decimal(str(row[key]))
+                for key in ("tick_size", "min_price", "max_price", "step_size",
+                            "min_quantity", "max_quantity", "min_notional")
+            }
+            if any(not value.is_finite() for value in values.values()):
+                raise ValueError
+            if (values["tick_size"] <= 0 or values["step_size"] <= 0
+                    or values["min_quantity"] <= 0 or values["max_quantity"] < values["min_quantity"]
+                    or values["min_notional"] <= 0
+                    or (values["max_price"] > 0 and values["max_price"] < values["min_price"])):
+                raise ValueError
+            percent = (row.get("percent_price_multiplier_up"),
+                       row.get("percent_price_multiplier_down"),
+                       row.get("percent_price_avg_price_mins"))
+            if any(value is not None for value in percent):
+                if not all(value is not None for value in percent):
+                    raise ValueError
+                up, down, minutes = Decimal(str(percent[0])), Decimal(str(percent[1])), percent[2]
+                if (not up.is_finite() or not down.is_finite() or up <= 0 or down <= 0
+                        or isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 0):
+                    raise ValueError
+        except (KeyError, InvalidOperation, TypeError, ValueError) as exc:
+            raise LocalMarketRulesError("Los filtros de mercado están incompletos o son incoherentes.") from exc
+
+    def validate(self, rule_id: str, *, now: datetime | None = None) -> dict:
+        """Mark only the latest fresh and coherent DRAFT as VALIDATED."""
+        connection = connect_local_database(self.database_path, timeout_seconds=15.0)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM paper_local_market_rules WHERE rule_id=?", (rule_id,)
+            ).fetchone()
+            if row is None:
+                raise LocalMarketRulesError("No existe la versión de reglas indicada.")
+            snapshot = dict(row)
+            if snapshot["status"] != "DRAFT":
+                raise LocalMarketRulesError("Solo se pueden validar reglas en estado DRAFT.")
+            if snapshot["validation_status"] == "VALIDATED":
+                self._validate_snapshot(snapshot, now=now)
+                connection.commit()
+                return snapshot
+            if snapshot["validation_status"] != "PENDING":
+                raise LocalMarketRulesError("El estado de validación no es válido.")
+            latest = connection.execute(
+                """SELECT rule_id FROM paper_local_market_rules
+                WHERE symbol=? AND quote_currency='USDT' ORDER BY version DESC LIMIT 1""",
+                (snapshot["symbol"],),
+            ).fetchone()
+            if latest is None or latest["rule_id"] != rule_id:
+                raise LocalMarketRulesError("Solo se puede validar la versión más reciente del mercado.")
+            self._validate_snapshot(snapshot, now=now)
+            connection.execute(
+                """UPDATE paper_local_market_rules SET validation_status='VALIDATED'
+                WHERE rule_id=? AND status='DRAFT' AND validation_status='PENDING'""",
+                (rule_id,),
+            )
+            validated = connection.execute(
+                "SELECT * FROM paper_local_market_rules WHERE rule_id=?", (rule_id,)
+            ).fetchone()
+            connection.commit()
+            return dict(validated)
+        except Exception:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def approve(
+        self, rule_id: str, *, approved_by: str, approval_reason: str,
+        approved_at: str | None = None,
+    ) -> dict:
+        """Explicitly approve a fresh validated latest rule and retire the previous one."""
+        actor = approved_by.strip() if isinstance(approved_by, str) else ""
+        reason = approval_reason.strip() if isinstance(approval_reason, str) else ""
+        if not actor or len(actor) > 128 or not reason or len(reason) > 500:
+            raise LocalMarketRulesError("Responsable y motivo de aprobación son obligatorios.")
+        timestamp = approved_at or _utc_now()
+        try:
+            parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                raise ValueError
+            timestamp = parsed.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        except (AttributeError, ValueError) as exc:
+            raise LocalMarketRulesError("La fecha de aprobación debe incluir zona horaria.") from exc
+        connection = connect_local_database(self.database_path, timeout_seconds=15.0)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            target = connection.execute(
+                "SELECT * FROM paper_local_market_rules WHERE rule_id=?", (rule_id,)
+            ).fetchone()
+            if target is None:
+                raise LocalMarketRulesError("No existe la versión de reglas indicada.")
+            target = dict(target)
+            if target["status"] == "APPROVED":
+                if target["approved_by"] == actor and target["approval_reason"] == reason:
+                    self._validate_snapshot(target)
+                    connection.commit()
+                    return target
+                raise LocalMarketRulesError("La regla ya está aprobada e inmutable.")
+            if target["status"] != "DRAFT" or target["validation_status"] != "VALIDATED":
+                raise LocalMarketRulesError("Solo se puede aprobar una regla DRAFT ya validada.")
+            latest = connection.execute(
+                """SELECT rule_id FROM paper_local_market_rules
+                WHERE symbol=? AND quote_currency='USDT' ORDER BY version DESC LIMIT 1""",
+                (target["symbol"],),
+            ).fetchone()
+            if latest is None or latest["rule_id"] != rule_id:
+                raise LocalMarketRulesError("La regla dejó de ser la versión más reciente.")
+            self._validate_snapshot(target)
+            connection.execute(
+                """UPDATE paper_local_market_rules SET status='RETIRED'
+                WHERE symbol=? AND quote_currency='USDT' AND status='APPROVED'""",
+                (target["symbol"],),
+            )
+            connection.execute(
+                """UPDATE paper_local_market_rules
+                SET status='APPROVED', approved_at=?, approved_by=?, approval_reason=?
+                WHERE rule_id=? AND status='DRAFT' AND validation_status='VALIDATED'""",
+                (timestamp, actor, reason, rule_id),
+            )
+            saved = connection.execute(
+                "SELECT * FROM paper_local_market_rules WHERE rule_id=?", (rule_id,)
+            ).fetchone()
+            connection.commit()
+            return dict(saved)
+        except Exception:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def approved(self, symbol: str) -> dict | None:
+        connection = connect_local_database(self.database_path, timeout_seconds=15.0)
+        try:
+            rows = connection.execute(
+                """SELECT * FROM paper_local_market_rules
+                WHERE symbol=? AND quote_currency='USDT' AND status='APPROVED'""",
+                (symbol.strip().upper(),),
+            ).fetchall()
+            if len(rows) > 1:
+                raise LocalMarketRulesError("Hay varias versiones de reglas aprobadas para el mismo mercado.")
+            if rows:
+                self._validate_snapshot(dict(rows[0]))
+                return dict(rows[0])
+            return None
+        finally:
+            connection.close()
