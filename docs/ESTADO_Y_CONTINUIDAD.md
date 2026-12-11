@@ -1716,3 +1716,49 @@ Se creó `docs/DISENO_ANALISIS_TECNICO_Y_ESTRATEGIAS.md` en el commit `43494e71a
 ### Auditoría de límites para ampliar indicadores
 
 La revisión de integración quedó registrada en `docs/DISENO_ANALISIS_TECNICO_Y_ESTRATEGIAS.md`, commit `89c8e23f85915d5cbe72f5b422d56d6b2707e251`. La API pública acepta 34–500 velas y SQLite ya permite almacenar hasta 500, pero el botón Android sigue solicitando explícitamente 100. La tabla de análisis solo contiene las columnas de indicadores actuales y el esquema local está en migración v8. Por ello, EMA 200/ATR no deben añadirse solo al cálculo Python: el incremento deberá incluir migración aditiva, validación del almacenamiento, pruebas con 199/200/500 velas y actualización coordinada de la solicitud Android. No se modificó código de ejecución en esta auditoría.
+
+
+## Primera ampliación de indicadores técnicos y migración SQLite v9 (11 dic 2026)
+
+**Rama:** `feature/platform-neutral-domain-contracts`  
+**Commit final de implementación y compatibilidad:** `ed1466eb405de8a173cdef3007a6c9981adbdef5`.
+
+### Cambios implementados
+
+- `engine/trading_engine/technical_indicators.py` calcula EMA50 y EMA200 con semilla SMA, y ATR14 mediante True Range y suavizado Wilder.
+- EMA50/EMA200 devuelven `null` hasta disponer de 50/200 velas. La primera EMA200 es su semilla SMA; observaciones posteriores actualizan el valor recursivamente.
+- ATR14 requiere 15 velas para formar los primeros 14 True Range, usando el cierre anterior.
+- `engine/trading_engine/technical_analysis_store.py` valida y persiste los tres campos; permite NULL durante el calentamiento y rechaza ATR negativo/no finito.
+- `engine/trading_engine/android_database.py` añade migración v9 aditiva con columnas nullable `ema_50`, `ema_200` y `atr_14`. No se alteraron las migraciones 1–8.
+- `android_app.py` solicita 500 velas por defecto. Android también solicita 500 y presenta EMA50, EMA200 y ATR14 en el panel.
+- Antes de la lectura inicial del dashboard, Android ejecuta `prepare_local_database`. Si ya existe una base v8, la cadena normal la actualiza a v9 antes de abrir el snapshot read-only. Si la base no existe, la función no crea una base vacía.
+- El diagnóstico Android y las pruebas de historial local se actualizaron para reconocer v9.
+
+### Pruebas añadidas o actualizadas
+
+- Límites EMA50: 49/50 velas.
+- Límites EMA200: 199/200 velas y ventana de 500.
+- ATR14 determinista en serie OHLCV conocida y rechazo de valores negativos en persistencia.
+- Persistencia y reapertura de EMA50/EMA200/ATR14.
+- Migración v8→v9 conservando los valores históricos y dejando NULL los nuevos campos no calculados.
+- Preparación de base v8 durante el arranque y comprobación de que una base ausente no se crea.
+- Historial compartido de migraciones, test de rollback y diagnóstico Android actualizados a v9.
+
+### Incidencia de validación y corrección
+
+La primera ejecución completa encontró cuatro fallos de compatibilidad porque algunos tests y el probe Android seguían esperando el esquema v8; además, el test de rollback reutilizaba el número 9 ya asignado a la migración real. Se corrigieron esas referencias y el test de rollback pasó a usar una migración de prueba v10. No se relajaron restricciones ni se ocultaron fallos.
+
+### CI del commit final exacto
+
+- Python checks: [run 48816829565 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48816829565).
+- Android prototype checks: [run 48816829549 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48816829549). Compilación APK debug ARM64 y ARMv7 superada.
+
+La CI valida la suite y la compilación, pero no sustituye una prueba física en el teléfono. No se ha solicitado ni realizado otra instalación.
+
+### Límites conservados y siguiente paso
+
+- Solo PAPER informativo: no se generan recomendaciones, señales, órdenes, reservas, fills, posiciones ni movimientos; `strategy_evaluation_enabled=False` y `execution_authorized=False`.
+- No se ha habilitado conexión privada ni ejecución en Binance.
+- No se instaló otro APK ni se modificó `.test2` o sus datos.
+- PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
+- Siguiente paso: auditar la integración de EMA50/EMA200/ATR14 y sus resultados persistidos en snapshots v9; después abordar ADX14 en un incremento separado, con calentamiento documentado y pruebas. No mezclar todavía Bollinger, VWAP, estrategias o backtesting.
