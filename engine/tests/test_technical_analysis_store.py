@@ -1,0 +1,92 @@
+from datetime import datetime, timezone
+
+import pytest
+
+from trading_engine.technical_analysis_store import (
+    SQLiteTechnicalAnalysisStore,
+    TechnicalAnalysisStoreError,
+)
+
+
+def _analysis(**changes):
+    result = {
+        "status": "READY",
+        "symbol": "BTCUSDT",
+        "interval": "1m",
+        "bar_count": 100,
+        "last_closed_at": "2026-01-01T00:01:00+00:00",
+        "last_close": "65000.125",
+        "indicators": {
+            "rsi_14": "55.25",
+            "ema_12": "64990.1",
+            "ema_26": "64980.2",
+            "macd_12_26": "9.9",
+            "macd_signal_9": "8.8",
+            "macd_histogram": "1.1",
+        },
+        "recommendation": None,
+        "strategy_evaluation_enabled": False,
+        "execution_authorized": False,
+    }
+    result.update(changes)
+    return result
+
+
+def test_saves_and_reopens_latest_analysis_from_local_sqlite(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLiteTechnicalAnalysisStore(path)
+
+    saved = store.save(_analysis())
+    reopened = SQLiteTechnicalAnalysisStore(path).snapshot("BTCUSDT", "1m")
+
+    assert saved["status"] == "READY"
+    assert saved["indicators"]["rsi_14"] == "55.25"
+    assert reopened is not None
+    assert reopened["last_close"] == "65000.125"
+    assert reopened["indicators"]["macd_histogram"] == "1.1"
+    assert reopened["recommendation"] is None
+    assert reopened["execution_authorized"] is False
+
+
+def test_new_analysis_replaces_only_same_symbol_and_interval(tmp_path):
+    store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
+    store.save(_analysis())
+    updated = _analysis(last_close="65100", bar_count=120)
+    saved = store.save(updated)
+
+    assert saved["last_close"] == "65100"
+    assert saved["bar_count"] == 120
+    assert store.snapshot("BTCUSDT", "5m") is None
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"status": "ERROR"},
+        {"bar_count": 33},
+        {"bar_count": 501},
+        {"symbol": "BTC/USDT"},
+        {"interval": "1mo"},
+        {"last_close": "NaN"},
+        {"indicators": {"rsi_14": "101"}},
+    ],
+)
+def test_rejects_invalid_or_unready_analysis(changes, tmp_path):
+    store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
+    with pytest.raises(TechnicalAnalysisStoreError):
+        store.save(_analysis(**changes))
+    assert store.snapshot("BTCUSDT", "1m") is None
+
+
+def test_database_schema_is_version_four_and_analysis_is_durable(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    SQLiteTechnicalAnalysisStore(path).save(_analysis())
+    import sqlite3
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute(
+            "SELECT COUNT(*) FROM paper_schema_migrations"
+        ).fetchone()[0] == 4
+        assert connection.execute(
+            "SELECT COUNT(*) FROM market_analysis_latest"
+        ).fetchone()[0] == 1
