@@ -248,6 +248,7 @@ class MainActivity : Activity() {
         worker.execute {
             val result = runCatching {
                 val module = Python.getInstance().getModule("trading_engine.android_app")
+                module.callAttr("prepare_local_database", filesDir.absolutePath)
                 readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
             }
             runOnUiThread {
