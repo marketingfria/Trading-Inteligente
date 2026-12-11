@@ -126,6 +126,32 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             BEGIN SELECT RAISE(ABORT, 'market feed health cannot be deleted'); END""",
         ),
     ),
+    SQLiteMigration(
+        version=4,
+        name="persist_latest_local_technical_analysis",
+        statements=(
+            """CREATE TABLE market_analysis_latest (
+                provider TEXT NOT NULL CHECK (provider = 'BINANCE_SPOT'),
+                symbol TEXT NOT NULL CHECK (length(symbol) BETWEEN 5 AND 20),
+                interval TEXT NOT NULL CHECK (length(interval) BETWEEN 2 AND 4),
+                status TEXT NOT NULL CHECK (status = 'READY'),
+                bar_count INTEGER NOT NULL CHECK (bar_count >= 34 AND bar_count <= 500),
+                last_closed_at TEXT NOT NULL,
+                last_close TEXT NOT NULL,
+                rsi_14 TEXT NOT NULL,
+                ema_12 TEXT NOT NULL,
+                ema_26 TEXT NOT NULL,
+                macd_12_26 TEXT NOT NULL,
+                macd_signal_9 TEXT NOT NULL,
+                macd_histogram TEXT NOT NULL,
+                calculated_at TEXT NOT NULL,
+                PRIMARY KEY (provider, symbol, interval)
+            )""",
+            """CREATE TRIGGER market_analysis_latest_no_delete
+            BEFORE DELETE ON market_analysis_latest
+            BEGIN SELECT RAISE(ABORT, 'latest technical analysis cannot be deleted'); END""",
+        ),
+    ),
 )
 
  
