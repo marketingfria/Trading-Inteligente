@@ -156,3 +156,38 @@ def test_failed_market_history_refresh_preserves_last_valid_analysis(tmp_path, m
     assert failed["status"] == "ERROR"
     assert failed["analysis"]["last_close"] == "65000"
     assert "private network detail" not in json.dumps(failed)
+
+
+def test_android_facade_creates_lists_and_cancels_local_paper_orders(tmp_path):
+    import trading_engine.android_app as android_app
+
+    android_app.create_paper_wallet(str(tmp_path), "1000")
+    created = json.loads(android_app.create_paper_order(
+        str(tmp_path), "BTCUSDT", "LIMIT", "0.001", "60000",
+        "android-paper-order-create-001", "65000",
+    ))
+    assert created["status"] == "AWAITING_PRICE"
+    assert created["execution_authorized"] is False
+    listed = json.loads(android_app.list_paper_orders(str(tmp_path)))
+    assert len(listed) == 1
+    assert listed[0]["order_id"] == created["order_id"]
+
+    cancelled = json.loads(android_app.cancel_paper_order(
+        str(tmp_path), created["order_id"], "android-paper-order-cancel-001"
+    ))
+    assert cancelled["status"] == "CANCELLED"
+    assert cancelled["version"] == 2
+
+    dashboard = json.loads(android_app.dashboard_snapshot(str(tmp_path)))
+    assert dashboard["paper_orders"][0]["status"] == "CANCELLED"
+    assert dashboard["paper_orders"][0]["execution_authorized"] is False
+
+
+def test_android_facade_rejects_order_before_wallet_exists(tmp_path):
+    import trading_engine.android_app as android_app
+
+    with pytest.raises(Exception, match="cartera virtual PAPER"):
+        android_app.create_paper_order(
+            str(tmp_path), "BTCUSDT", "LIMIT", "0.001", "60000",
+            "android-paper-order-no-wallet", "65000",
+        )
