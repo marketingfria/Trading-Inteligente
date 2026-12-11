@@ -1840,3 +1840,17 @@ No declarar el incremento validado hasta comprobar ambos workflows del commit ex
 - La CI valida las pruebas automatizadas y la compilación; no sustituye una prueba física del APK. No se solicitó ni realizó otra instalación.
 - Límites conservados: PAPER informativo; no se generan recomendaciones/señales automáticas ni se autoriza ejecución. No se conectaron credenciales privadas ni órdenes reales. No se tocó `.test2` ni sus datos. PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
 - Siguiente paso: auditar la integración de Bollinger en el snapshot y la interpretación de sus valores en Android; después revisar VWAP como incremento separado. No crear un selector de estrategias ni señales hasta completar y validar el diseño de régimen, volumen y multitemporal.
+
+
+## 79. Auditoría previa de VWAP técnico — 2026-12-11
+
+- Se revisó el historial OHLCV local, paginación Binance, cálculo técnico, almacenamiento SQLite, UI Android y el servicio backend VWAP existente.
+- Hallazgo clave: `backend/app/services/binance_trade_vwap_service.py` calcula VWAP rolling de `aggTrades` (1–1440 minutos) para el fallback de PERCENT_PRICE. Es backend, tiene otra semántica y no está integrado en el indicador técnico Android; no debe confundirse ni reutilizarse como VWAP de sesión del panel.
+- El motor Android obtiene OHLCV con `fetch_public_ohlcv`, limitado a 34–500 velas en una sola petición; el parser de esa ruta admite hasta 1000. El helper `binance_klines_pagination` soporta páginas de hasta 1000 y cursor no solapado, pero no está conectado a descarga de sesión.
+- Definición acordada para el futuro indicador: VWAP diario anclado a 00:00 UTC, calculado sobre velas 1m cerradas de la sesión en curso; precio típico `(high+low+close)/3), ponderado por volumen base. Nunca sustituir volumen base por quote volume ni precio típico por close.
+- Se exige continuidad completa desde 00:00 UTC hasta la última vela cerrada, sin huecos, duplicados ni velas abiertas. Si falta historial, falla una página o volumen base agregado es cero, resultado NULL/no disponible; no usar el último valor ni rellenar huecos.
+- Una sesión de 1440 velas requiere dos páginas (1000+440). Se conservará separada la adquisición normal de 500 velas para los demás indicadores; VWAP tendrá dataset/metadatos propios y persistencia aditiva dedicada, sin forzar el límite de `bar_count <= 500`.
+- El servicio aggTrades existente permanece exclusivamente en su contexto PERCENT_PRICE; no se modificó ni se conectó al motor Android.
+- Documentación de diseño actualizada en `docs/DISENO_ANALISIS_TECNICO_Y_ESTRATEGIAS.md`, apartado 12, commit `c2561c27be44a890f71a7e3fa8ed2c061860ae46`.
+- No se modificó código, migraciones, UI ni comportamiento; VWAP no está implementado ni habilitado. PAPER sigue siendo informativo, sin señales ni ejecución.
+- Siguiente paso: implementar adquisición paginada de sesión UTC y validador específico, con pruebas de continuidad y fallos antes de añadir fórmula/persistencia/UI. No reutilizar aggTrades ni cambiar los límites generales de OHLCV.
