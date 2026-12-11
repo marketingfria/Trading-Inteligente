@@ -8,6 +8,7 @@ from trading_engine.android_app import create_paper_wallet, dashboard_snapshot
 
 def test_dashboard_does_not_invent_wallet_balance(tmp_path):
     result = json.loads(dashboard_snapshot(str(tmp_path)))
+    assert not (tmp_path / "trading-inteligente" / "paper-wallet.sqlite3").exists()
     assert result["mode"] == "PAPER"
     assert result["engine_status"] == "STOPPED"
     assert result["live_trading_enabled"] is False
