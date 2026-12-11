@@ -122,6 +122,20 @@ def test_new_approved_version_retires_previous_atomically_and_content_is_immutab
         connection.close()
 
 
+def test_stale_risk_policy_cannot_be_validated_or_approved_after_newer_draft(tmp_path):
+    store = SQLiteRiskPolicyStore(tmp_path / "paper.sqlite3")
+    older = draft(store)
+    store.validate(older["policy_id"])
+    newer = draft(store)
+    assert newer["version"] > older["version"]
+    with pytest.raises(LocalRiskPolicyError, match="más reciente"):
+        store.validate(older["policy_id"])
+    with pytest.raises(LocalRiskPolicyError, match="más reciente"):
+        store.approve(older["policy_id"], approved_by="Local user", approval_reason="Stale review.")
+    assert store.approved() is None
+    assert store.latest()["policy_id"] == newer["policy_id"]
+
+
 def test_database_does_not_allow_approval_without_validation(tmp_path):
     store = SQLiteRiskPolicyStore(tmp_path / "paper.sqlite3")
     item = draft(store)
