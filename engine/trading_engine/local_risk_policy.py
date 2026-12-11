@@ -180,6 +180,12 @@ class SQLiteRiskPolicyStore:
                 raise LocalRiskPolicyError("No existe la versión de política indicada.")
             if row["status"] != "DRAFT":
                 raise LocalRiskPolicyError("Solo se puede validar una política DRAFT.")
+            latest = connection.execute(
+                """SELECT policy_id FROM paper_local_risk_policies
+                WHERE scope='GLOBAL_PAPER' ORDER BY version DESC LIMIT 1"""
+            ).fetchone()
+            if latest is None or latest["policy_id"] != policy_id:
+                raise LocalRiskPolicyError("Solo se puede validar la versión más reciente de la política.")
             if row["validation_status"] == "VALIDATED":
                 connection.commit()
                 return dict(row)
@@ -245,6 +251,12 @@ class SQLiteRiskPolicyStore:
                 raise LocalRiskPolicyError("La política ya está aprobada e inmutable.")
             if target["status"] != "DRAFT" or target["validation_status"] != "VALIDATED":
                 raise LocalRiskPolicyError("La política debe estar VALIDATED antes de aprobarse.")
+            latest = connection.execute(
+                """SELECT policy_id FROM paper_local_risk_policies
+                WHERE scope='GLOBAL_PAPER' ORDER BY version DESC LIMIT 1"""
+            ).fetchone()
+            if latest is None or latest["policy_id"] != policy_id:
+                raise LocalRiskPolicyError("La política dejó de ser la versión más reciente.")
             connection.execute(
                 """UPDATE paper_local_risk_policies SET status='RETIRED'
                 WHERE scope='GLOBAL_PAPER' AND status='APPROVED'"""
