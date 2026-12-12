@@ -293,7 +293,6 @@ def fetch_public_ohlcv_multi_interval(
     requested interval has passed; failures never expose a partial batch.
     """
     from .coordinated_market_history import (
-        CoordinatedCaptureError,
         build_coordinated_ohlcv_windows,
     )
 
@@ -358,7 +357,7 @@ def fetch_public_ohlcv_multi_interval(
         return tuple(datasets)
     except PublicOHLCVError:
         raise
-    except (CoordinatedCaptureError, Exception) as exc:
+    except Exception as exc:
         raise PublicOHLCVError(
             "No se pudo adquirir y validar el lote multitemporal completo."
         ) from exc
