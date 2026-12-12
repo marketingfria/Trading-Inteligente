@@ -50,8 +50,9 @@ def test_authenticated_walk_forward_plan_binds_manifest_dataset_and_windows():
         authenticated, trusted_public_keys=keys
     )
 
-    assert authenticated.plan.source_dataset_sha256 == authenticated.source_dataset.manifest.content_sha256
-    assert authenticated.plan.source_bar_count == len(authenticated.source_dataset.bars)
+    assert authenticated.plan.source_dataset_sha256 == authenticated.development_set.dataset.manifest.content_sha256
+    assert authenticated.plan.source_bar_count == len(authenticated.development_set.dataset.bars)
+    assert authenticated.plan.reserved_holdout_sha256 == authenticated.development_set.holdout_dataset_sha256
     assert authenticated.binding_sha256
 
 
