@@ -84,7 +84,7 @@ def test_chronological_split_rejects_samples_too_small_for_margins():
 def make_development_set(dataset):
     return split_dataset_chronologically(
         dataset,
-        train_fraction=Decimal("0.6"),
+        train_fraction=Decimal("0.7"),
         validation_fraction=Decimal("0.2"),
     ).development
 
