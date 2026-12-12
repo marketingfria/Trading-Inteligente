@@ -213,7 +213,8 @@ class SQLiteTechnicalAnalysisStore:
                     bollinger_bandwidth_percent=excluded.bollinger_bandwidth_percent,
                     directional_structure=excluded.directional_structure,
                     directional_pressure=excluded.directional_pressure,
-                    calculated_at=excluded.calculated_at
+                    calculated_at=excluded.calculated_at,
+                    capture_id=NULL, captured_at=NULL
                 WHERE excluded.last_closed_at > market_analysis_latest.last_closed_at""",
                 item,
             )
@@ -252,7 +253,14 @@ class SQLiteTechnicalAnalysisStore:
         )
         if not isinstance(snapshots, (tuple, list)) or len(snapshots) != 3:
             raise TechnicalAnalysisStoreError("El lote debe contener exactamente 1m, 5m y 15m.")
+        capture_id = capture_id.strip()
         items = [_validate_snapshot(item) for item in snapshots]
+        if any(
+            datetime.fromisoformat(item["last_closed_at"].replace("Z", "+00:00"))
+            > parsed_capture.astimezone(timezone.utc)
+            for item in items
+        ):
+            raise TechnicalAnalysisStoreError("Una vela no puede cerrar después de la captura del servidor.")
         expected = {"1m", "5m", "15m"}
         if {item["interval"] for item in items} != expected:
             raise TechnicalAnalysisStoreError("El lote debe contener intervalos únicos 1m, 5m y 15m.")
