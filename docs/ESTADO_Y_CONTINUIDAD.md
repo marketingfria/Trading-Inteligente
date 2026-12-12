@@ -2047,3 +2047,34 @@ Permanecen intactas las restricciones: PAPER informativo, sin claves privadas ni
 - No se añaden señales, puntuaciones, recomendaciones de compra/venta ni estrategias activas. No se autoriza ejecución.
 - No se instaló APK, no se tocó `.test2` ni sus datos, y PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
 - Siguiente paso: integrar en la fachada Android la descarga, el cálculo independiente de cada intervalo y `save_batch`; después adaptar el snapshot para exponer READY/INCOMPLETE y los tres resultados por separado. La UI vendrá después de validar ese flujo.
+
+
+## 91. Integración multitemporal en fachada y Android — CI superada — 2026-12-12
+
+### Flujo conectado
+
+- `android_app.fetch_and_analyze_market_history_multi_interval` descarga el lote 1m/5m/15m coordinado, comprueba la captura común, calcula los indicadores de cada dataset y guarda una sola vez mediante `save_batch` con `capture_id` único.
+- Si falla adquisición, validación o cálculo de cualquiera de los intervalos, no se invoca el guardado del lote. Si falla la persistencia, la transacción de `save_batch` revierte todos los intervalos.
+- El dashboard expone `multitimeframe_analysis` con estado, metadatos de captura, los tres resultados, antigüedad y estados individuales. La lectura se realiza dentro de la misma transacción SQLite read-only que cartera, mercado, órdenes y el análisis 1m.
+- `snapshot_batch` admite una conexión de lectura ya abierta y no crea ni migra la base. Si el archivo aún no existe, devuelve INCOMPLETE vacío sin crear SQLite.
+- Tres filas antiguas guardadas individualmente, aunque estén frescas, no se consideran un lote coordinado: `uncorrelated_intervals` las marca y el conjunto queda INCOMPLETE.
+- MainActivity incorpora un apartado visual multitemporal y el botón **Analizar 1m / 5m / 15m coordinados**. Muestra cada intervalo por separado, con estado/frescura, último cierre, RSI, EMA50/EMA200, ADX, estructura y presión. No calcula una puntuación conjunta ni señales.
+- Se conserva el análisis 1m anterior y el botón de análisis individual. No se eliminan funciones existentes.
+
+### Corrección encontrada durante validación
+
+- La primera prueba de snapshot sin base SQLite reveló que el lector multitemporal intentaba abrir un archivo inexistente. Se corrigió para devolver un estado inicial INCOMPLETE sin crear la base; la prueba quedó preservada y pasa.
+- También se añadió una regresión para impedir que tres filas legacy sin identidad común se etiqueten READY.
+
+### CI final del HEAD validado
+
+- Commit: `ca2c0dabdc378ad17020bb6f05c57bbbdf46cb71`.
+- Python checks [run 48994719050 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48994719050), incluidas pruebas PostgreSQL, Docker runtime y backup completo.
+- Android prototype checks [run 48994719005 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48994719005), compilación ARM64/ARMv7.
+
+### Límites y siguiente paso
+
+- La integración de código y compilación está validada; no se ha hecho todavía una consulta real desde el teléfono ni una prueba física de la nueva acción. No se instaló APK.
+- El panel sigue siendo informativo: no se combinan intervalos en un score, no hay recomendaciones de compra/venta, estrategias activas, reservas, fills, posiciones ni ejecución.
+- No se tocó `.test2` ni sus datos. PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
+- Siguiente paso: auditar la respuesta de extremo a extremo y la presentación de errores/stale/incomplete en Android; después revisar cómo diseñar una clasificación de régimen validable con backtesting cronológico y walk-forward, sin activar señales ni ejecución.
