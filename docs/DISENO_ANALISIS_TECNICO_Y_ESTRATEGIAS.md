@@ -200,3 +200,20 @@ La inspección de la rama distingue dos mecanismos que no deben confundirse:
 - El servicio backend aggTrades puede seguir sirviendo exclusivamente como referencia PERCENT_PRICE. No se comparte ni se reutiliza como indicador técnico hasta definir un contrato de dominio común explícito y demostrar que su semántica es idéntica, cosa que hoy no ocurre.
 
 Este apartado es una decisión de diseño/auditoría, no una implementación. No cambia código, migraciones, UI ni comportamiento. VWAP seguirá deshabilitado hasta que se implemente y valide la adquisición completa de sesión.
+
+
+## 13. VWAP de sesión UTC: adquisición y cálculo puro implementados
+
+La adquisición y el cálculo de VWAP se implementaron como dos pasos independientes, todavía sin persistencia ni presentación Android.
+
+- `market_history.fetch_public_ohlcv_session(symbol)` obtiene una referencia temporal del servidor Binance Spot y solicita las velas 1m cerradas desde las 00:00 UTC. Usa paginación de hasta 1000 velas, exige continuidad y rechaza páginas incompletas, errores de la segunda página, duplicados, desorden y sesiones sin velas cerradas.
+- La sesión en curso puede contener como máximo 1439 velas cerradas: la vela del minuto actual todavía no ha cerrado. No se fuerza una sesión artificial de 1440 velas.
+- `session_vwap.calculate_session_vwap(dataset)` es una función pura que consume el dataset validado. Calcula el precio típico `(high + low + close) / 3`, ponderado por volumen base, con Decimal y precisión local controlada. Devuelve valor y metadatos: símbolo, inicio UTC, cierre de última vela, número de velas y volumen base acumulado.
+- Rechaza sesión que no empieza a medianoche UTC, intervalo distinto de 1m, huecos, cantidad de velas incompleta, barras fuera de orden/abiertas y volumen base agregado no positivo.
+- La adquisición y el cálculo no escriben SQLite, no crean señales ni recomendaciones, no evalúan estrategias y no autorizan operaciones.
+
+CI del commit de cálculo `a07575dc7ac44d576d927160309ce70ab01b1cf0`:
+- Python checks [run 48903645488 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48903645488).
+- Android prototype checks [run 48903645516 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48903645516).
+
+La validación de CI cubre las pruebas automatizadas y la compilación Android; no significa que VWAP ya aparezca en la app. El siguiente paso separado será diseñar e implementar persistencia SQLite aditiva (v12) y lectura desde el snapshot coordinado, conservando compatibilidad con bases v11. La UI se conectará solo después de validar persistencia y snapshot.
