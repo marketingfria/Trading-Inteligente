@@ -954,16 +954,21 @@ class MainActivity : Activity() {
                     append("\nSin datos guardados.")
                     continue
                 }
-                val indicators = item.optJSONObject("indicators") ?: JSONObject()
-                append("\nEstado: ").append(item.optString("freshness_status", "UNKNOWN"))
+                val freshness = item.optString("freshness_status", "UNKNOWN")
+                append("\nEstado: ").append(freshness)
                 append(" · antigüedad: ").append(item.optLong("age_ms")).append(" ms")
-                append("\nÚltimo cierre: ").append(item.optString("last_close")).append(" USDT")
-                append("\nRSI(14): ").append(indicators.optString("rsi_14", "No disponible"))
-                append("\nEMA50 / EMA200: ").append(indicators.optString("ema_50", "Calentando"))
-                append(" / ").append(indicators.optString("ema_200", "Calentando"))
-                append("\nADX(14): ").append(indicators.optString("adx_14", "Calentando"))
-                append("\nEstructura / presión: ").append(indicators.optString("directional_structure", "NO CALCULADA"))
-                append(" / ").append(indicators.optString("directional_pressure", "NO CALCULADA"))
+                if (freshness == "FRESH") {
+                    val indicators = item.optJSONObject("indicators") ?: JSONObject()
+                    append("\nÚltimo cierre: ").append(item.optString("last_close")).append(" USDT")
+                    append("\nRSI(14): ").append(indicators.optString("rsi_14", "No disponible"))
+                    append("\nEMA50 / EMA200: ").append(indicators.optString("ema_50", "Calentando"))
+                    append(" / ").append(indicators.optString("ema_200", "Calentando"))
+                    append("\nADX(14): ").append(indicators.optString("adx_14", "Calentando"))
+                    append("\nEstructura / presión: ").append(indicators.optString("directional_structure", "NO CALCULADA"))
+                    append(" / ").append(indicators.optString("directional_pressure", "NO CALCULADA"))
+                } else {
+                    append("\nAnálisis desactualizado: indicadores ocultos hasta una captura nueva y fresca.")
+                }
             }
             append("\n\nLos intervalos se muestran por separado. No hay señal combinada ni estrategia activa.")
         }
@@ -1048,17 +1053,27 @@ class MainActivity : Activity() {
         val quote = data.optJSONObject("latest_quote")
         val health = data.optJSONObject("feed_health") ?: JSONObject()
         val feedStatus = health.optString("status", "NOT_CONNECTED")
+        val quoteStatus = quote?.optString("status", "UNKNOWN") ?: "MISSING"
         marketValue.text = if (quote == null) {
-            "Sin cotizaciones guardadas\\nEstado del feed: $feedStatus"
+            "Sin cotizaciones guardadas\nEstado del feed: $feedStatus"
         } else {
             buildString {
-                append("Última cotización guardada\\n")
-                append("Último: ").append(quote.optString("last")).append(" USDT")
-                append("\nBid: ").append(quote.optString("bid"))
-                append(" · Ask: ").append(quote.optString("ask"))
-                append("\nRecibida hace ").append(quote.optLong("age_ms")).append(" ms")
+                if (feedStatus == "FRESH" && quoteStatus == "FRESH") {
+                    append("Cotización vigente\n")
+                    append("Último: ").append(quote.optString("last")).append(" USDT")
+                    append("\nBid: ").append(quote.optString("bid"))
+                    append(" · Ask: ").append(quote.optString("ask"))
+                } else {
+                    append("Última cotización guardada · NO VIGENTE\n")
+                    append("No utilizar estos precios para evaluar el mercado.")
+                }
+                append("\nAntigüedad: ").append(quote.optLong("age_ms")).append(" ms")
                 append("\nEvento: ").append(quote.optString("source_event_at"))
+                append("\nEstado de cotización: ").append(quoteStatus)
                 append("\nEstado del feed: ").append(feedStatus)
+                if (!health.isNull("last_error_code")) {
+                    append("\nÚltimo error: ").append(health.optString("last_error_code"))
+                }
             }
         }
     }
