@@ -510,7 +510,7 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
     ),
 )
  
- def _utc_timestamp() -> str:
+def _utc_timestamp() -> str:
     return (
         datetime.now(timezone.utc)
         .isoformat(timespec="microseconds")
