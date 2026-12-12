@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var costPolicyApprovalButton: Button
     private var latestCostPolicyId: String? = null
     private lateinit var technicalButton: Button
+    private lateinit var sessionVwapButton: Button
     private lateinit var orderButton: Button
     private lateinit var cancelOrderButton: Button
     private val worker = Executors.newSingleThreadExecutor()
@@ -133,6 +134,12 @@ class MainActivity : Activity() {
             setOnClickListener { analyzeMarketHistory() }
         }
         content.addView(technicalButton)
+
+        sessionVwapButton = Button(this).apply {
+            text = "Calcular VWAP de sesión UTC"
+            setOnClickListener { calculateSessionVWAP() }
+        }
+        content.addView(sessionVwapButton)
 
         orderButton = Button(this).apply {
             text = "Crear intención de orden PAPER"
@@ -825,6 +832,45 @@ class MainActivity : Activity() {
         }
     }
 
+
+    private fun calculateSessionVWAP() {
+        setBusy(true)
+        sessionVwapValue.text = "Descargando y validando todas las velas cerradas de la sesión UTC…"
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "fetch_and_store_session_vwap",
+                        filesDir.absolutePath,
+                        "BTCUSDT"
+                    ).toString()
+                )
+                val dashboard = readDashboardSnapshot {
+                    JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                }
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "READY") {
+                        Toast.makeText(this, "VWAP no actualizado; no se guardó un resultado parcial", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure { error ->
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudo calcular el VWAP de sesión."
+                    }
+                    Toast.makeText(this, "VWAP de sesión no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
     private fun renderTechnicalAnalysis(data: JSONObject?) {
         if (data == null) {
             technicalValue.text = "Sin análisis local guardado. Pulsa Analizar mercado."
@@ -1122,6 +1168,7 @@ class MainActivity : Activity() {
         costPolicyButton.isEnabled = !busy && dashboardAvailable
         costPolicyApprovalButton.isEnabled = !busy && dashboardAvailable
         technicalButton.isEnabled = !busy && dashboardAvailable
+        sessionVwapButton.isEnabled = !busy && dashboardAvailable
         orderButton.isEnabled = !busy && dashboardAvailable
         cancelOrderButton.isEnabled = !busy && dashboardAvailable && cancelOrderButton.isEnabled
     }
