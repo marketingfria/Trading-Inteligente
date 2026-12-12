@@ -106,6 +106,23 @@ def test_android_market_fetch_persists_quote_and_records_failure(tmp_path, monke
     assert failed["feed_health"]["status"] == "ERROR"
     assert "network detail" not in json.dumps(failed)
 
+    blocked_dashboard = json.loads(android_app.dashboard_snapshot(str(tmp_path)))
+    assert blocked_dashboard["market_data_status"] == "BLOCKED"
+    assert blocked_dashboard["market_data"]["feed_health"]["status"] == "ERROR"
+    assert blocked_dashboard["market_data"]["latest_quote"]["last"] == "10.15"
+
+    newer = dict(quote)
+    newer["source_event_at"] = (datetime.fromisoformat(now) + timedelta(seconds=1)).isoformat()
+    newer["received_at"] = newer["source_event_at"]
+    newer["last"] = "10.25"
+    monkeypatch.setattr(android_app, "fetch_public_ticker_json", lambda symbol: json.dumps(newer))
+    recovered = json.loads(android_app.fetch_and_store_market_ticker(str(tmp_path)))
+    assert recovered["status"] == "FRESH"
+    recovered_dashboard = json.loads(android_app.dashboard_snapshot(str(tmp_path)))
+    assert recovered_dashboard["market_data_status"] == "FRESH"
+    assert recovered_dashboard["market_data"]["feed_health"]["status"] == "FRESH"
+    assert recovered_dashboard["market_data"]["latest_quote"]["last"] == "10.25"
+
 
 def test_android_facade_persists_coordinated_multitimeframe_batch(tmp_path, monkeypatch):
     from datetime import datetime, timezone
