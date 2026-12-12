@@ -246,7 +246,6 @@ class SQLiteTechnicalAnalysisStore:
             }
             result["indicators"]["volume_status"] = result.pop("volume_status")
             result["indicators"]["range_position"] = result.pop("range_position")
-            }
             current_time = now or datetime.now(timezone.utc)
             if current_time.tzinfo is None or current_time.utcoffset() is None:
                 raise TechnicalAnalysisStoreError("La hora de lectura debe incluir zona horaria.")
