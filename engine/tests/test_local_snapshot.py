@@ -10,6 +10,7 @@ from trading_engine.market_data_store import SQLiteMarketDataStore
 from trading_engine.local_order_store import SQLitePaperOrderStore
 from trading_engine.domain_contracts import CreatePaperOrder
 from trading_engine.local_snapshot import LocalSnapshotError, read_local_snapshot
+from trading_engine.session_vwap_store import SessionVWAPRecord, SQLiteSessionVWAPStore
 
 
 def _quote(at=None, symbol="BTCUSDT"):
@@ -408,3 +409,104 @@ def test_snapshot_exposes_persisted_ema50_ema200_and_atr14(tmp_path):
     assert stored["recommendation"] is None
     assert stored["strategy_evaluation_enabled"] is False
     assert stored["execution_authorized"] is False
+
+
+def _vwap_record(*, captured_at=None, value="65432.12345678", symbol="BTCUSDT"):
+    session_start = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    return SessionVWAPRecord(
+        symbol=symbol,
+        session_start=session_start,
+        status="READY",
+        captured_at=captured_at or datetime(2026, 12, 11, 12, 0, 30, tzinfo=timezone.utc),
+        candle_count=720,
+        expected_count=720,
+        base_volume=Decimal("12.500"),
+        last_candle_close=datetime(
+            2026, 12, 11, 11, 59, 59, 999000, tzinfo=timezone.utc
+        ),
+        value=Decimal(value),
+    )
+
+
+def test_snapshot_exposes_only_fresh_current_session_vwap(tmp_path):
+    path = _database(tmp_path)
+    store = SQLiteSessionVWAPStore(path)
+    store.save(_vwap_record())
+    fresh = read_local_snapshot(
+        path, now=datetime(2026, 12, 11, 12, 0, 30, tzinfo=timezone.utc)
+    )
+    assert fresh.session_vwap["status"] == "READY"
+    assert fresh.session_vwap["freshness_status"] == "FRESH"
+    assert fresh.session_vwap["value"] == "65432.12345678"
+    assert fresh.symbol_data["BTCUSDT"]["session_vwap"]["value"] == "65432.12345678"
+
+    stale = read_local_snapshot(
+        path, now=datetime(2026, 12, 11, 12, 1, 30, tzinfo=timezone.utc)
+    )
+    assert stale.session_vwap["status"] == "READY"
+    assert stale.session_vwap["freshness_status"] == "STALE"
+    assert stale.session_vwap["value"] is None
+
+
+def test_snapshot_reads_vwap_for_each_order_symbol(tmp_path):
+    path = _database(tmp_path)
+    store = SQLiteSessionVWAPStore(path)
+    store.save(_vwap_record())
+    store.save(_vwap_record(symbol="ETHUSDT", value="3000"))
+    snapshot = read_local_snapshot(
+        path, now=datetime(2026, 12, 11, 12, 0, 30, tzinfo=timezone.utc)
+    )
+    assert snapshot.symbol_data["BTCUSDT"]["session_vwap"]["value"] == "65432.12345678"
+    assert snapshot.symbol_data["ETHUSDT"]["session_vwap"]["value"] == "3000"
+
+
+def test_snapshot_reads_vwap_in_same_wal_transaction_as_market_data(tmp_path, monkeypatch):
+    import trading_engine.local_snapshot as reader
+
+    path = _database(tmp_path)
+    SQLiteMarketDataStore(path).save_quote(_quote(
+        datetime(2026, 12, 11, 12, 0, 20, tzinfo=timezone.utc)
+    ))
+    store = SQLiteSessionVWAPStore(path)
+    store.save(_vwap_record())
+    original = reader._read_market_data
+    changed = False
+
+    def write_vwap_after_snapshot(connection, symbol, now):
+        nonlocal changed
+        result = original(connection, symbol, now)
+        if not changed:
+            changed = True
+            store.save(_vwap_record(
+                captured_at=datetime(2026, 12, 11, 12, 0, 40, tzinfo=timezone.utc),
+                value="65500",
+            ))
+        return result
+
+    monkeypatch.setattr(reader, "_read_market_data", write_vwap_after_snapshot)
+    first = reader.read_local_snapshot(
+        path, now=datetime(2026, 12, 11, 12, 0, 45, tzinfo=timezone.utc)
+    )
+    monkeypatch.setattr(reader, "_read_market_data", original)
+    second = reader.read_local_snapshot(
+        path, now=datetime(2026, 12, 11, 12, 0, 45, tzinfo=timezone.utc)
+    )
+    assert first.session_vwap["value"] == "65432.12345678"
+    assert second.session_vwap["value"] == "65500"
+
+
+def test_snapshot_rejects_corrupt_ready_vwap_value(tmp_path):
+    path = _database(tmp_path)
+    SQLiteSessionVWAPStore(path).save(_vwap_record())
+    connection = connect_local_database(path)
+    try:
+        connection.execute(
+            "UPDATE market_session_vwap_latest SET value='not-a-decimal'"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    with pytest.raises(LocalSnapshotError, match="VWAP de sesión persistido es inválido"):
+        read_local_snapshot(
+            path, now=datetime(2026, 12, 11, 12, 0, 30, tzinfo=timezone.utc)
+        )
