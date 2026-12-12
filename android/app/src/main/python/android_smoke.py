@@ -140,7 +140,7 @@ def run_probe(private_data_dir: str) -> str:
             if paper_connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
                 raise RuntimeError("La base PAPER no activó claves foráneas.")
             if paper_connection.execute("PRAGMA user_version").fetchone()[0] != 15:
-                raise RuntimeError("La versión de la base PAPER no es 14.")
+                raise RuntimeError("La versión de la base PAPER no es 15.")
             previous_marker = paper_connection.execute(
                 "SELECT value FROM paper_store_metadata WHERE key = ?",
                 ("android_smoke_marker",),
