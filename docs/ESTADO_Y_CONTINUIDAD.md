@@ -2090,3 +2090,25 @@ Permanecen intactas las restricciones: PAPER informativo, sin claves privadas ni
 ### Próximo paso
 
 Auditar de extremo a extremo el estado del feed y el lote multitemporal ante desconexión, quote stale, respuesta parcial, fallo de captura y reconexión. Verificar que la UI no presente valores anteriores como actuales, que un lote fallido no se muestre READY y que la recuperación requiera una captura nueva completa. Inspeccionar primero los contratos y consumidores existentes; añadir pruebas de regresión antes de cambiar implementación. Seguir sin señales combinadas, estrategias activas ni ejecución.
+
+
+## 93. Frescura visible en Android y CI — 2026-12-12
+
+### Hallazgo y corrección
+
+- La auditoría confirmó que el backend ya registra fallos de consulta como `ERROR`, conserva la última cotización solo como dato histórico, recalcula su edad al leer y bloquea readiness si feed/cotización no están FRESH. Una captura multitemporal fallida no guarda un lote parcial; el dashboard conserva el último lote con su frescura y estado.
+- Se encontró una brecha de presentación: Android todavía imprimía precios anteriores tras un error de feed y mostraba indicadores técnicos aunque su `freshness_status` fuera STALE.
+- En `MainActivity.kt`, la cotización solo se presenta como vigente cuando cotización y feed están ambos FRESH. En otro caso se rotula NO VIGENTE, se ocultan los precios y se muestra edad, timestamp y error disponible.
+- Los indicadores 1m y los bloques 1m/5m/15m ocultan valores y último cierre cuando su análisis no está FRESH; la UI solicita una captura nueva y fresca. El estado global READY/INCOMPLETE y los estados individuales permanecen visibles.
+- No se alteraron adquisición, cálculos, persistencia, migraciones, reglas PAPER ni contratos de ejecución.
+
+### CI
+
+- Commit: `1d4b57a3b9c99710d3ee92a2f1fa4a96ccadad9c`.
+- Android prototype checks [run 48998867014 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48998867014), compilación ARM64/ARMv7.
+- Python checks [run 48998867061 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48998867061).
+- La CI valida compilación y pruebas automatizadas; no sustituye una prueba física ni una desconexión real desde el teléfono. No se instaló APK.
+
+### Próximo paso
+
+Auditar y probar los casos de transición: error persistido → nueva cotización válida, evento duplicado/fuera de orden tras error, cotización que cruza el umbral de 15 s durante la lectura, captura multitemporal fallida y recuperación con lote nuevo. Añadir pruebas deterministas de store/snapshot para asegurar que solo una nueva evidencia aceptada restaura FRESH/READY. Después verificar la semántica visual final sin conectar estrategias ni ejecución.
