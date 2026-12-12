@@ -930,42 +930,42 @@ class MainActivity : Activity() {
         val intervals = data.optJSONArray("intervals") ?: org.json.JSONArray()
         multiTimeframeValue.text = buildString {
             append("Estado del conjunto: ").append(data.optString("status", "INCOMPLETE"))
-            append("\\nSímbolo: ").append(data.optString("symbol", "BTCUSDT"))
+            append("\nSímbolo: ").append(data.optString("symbol", "BTCUSDT"))
             if (!data.isNull("capture_id")) {
-                append("\\nCaptura: ").append(data.optString("capture_id"))
-                append("\\nHora común del servidor: ").append(data.optString("captured_at"))
+                append("\nCaptura: ").append(data.optString("capture_id"))
+                append("\nHora común del servidor: ").append(data.optString("captured_at"))
             }
             val missing = data.optJSONArray("missing_intervals")
             val stale = data.optJSONArray("stale_intervals")
             val uncorrelated = data.optJSONArray("uncorrelated_intervals")
             if (missing != null && missing.length() > 0) {
-                append("\\nFaltan: ").append((0 until missing.length()).joinToString { missing.optString(it) })
+                append("\nFaltan: ").append((0 until missing.length()).joinToString { missing.optString(it) })
             }
             if (stale != null && stale.length() > 0) {
-                append("\\nDesactualizados: ").append((0 until stale.length()).joinToString { stale.optString(it) })
+                append("\nDesactualizados: ").append((0 until stale.length()).joinToString { stale.optString(it) })
             }
             if (uncorrelated != null && uncorrelated.length() > 0) {
-                append("\\nSin captura común: ").append((0 until uncorrelated.length()).joinToString { uncorrelated.optString(it) })
+                append("\nSin captura común: ").append((0 until uncorrelated.length()).joinToString { uncorrelated.optString(it) })
             }
             for (index in 0 until intervals.length()) {
                 val item = intervals.optJSONObject(index)
-                append("\\n\\n— ").append(item?.optString("interval") ?: listOf("1m", "5m", "15m").getOrElse(index) { "Intervalo" }).append(" —")
+                append("\n\n— ").append(item?.optString("interval") ?: listOf("1m", "5m", "15m").getOrElse(index) { "Intervalo" }).append(" —")
                 if (item == null) {
-                    append("\\nSin datos guardados.")
+                    append("\nSin datos guardados.")
                     continue
                 }
                 val indicators = item.optJSONObject("indicators") ?: JSONObject()
-                append("\\nEstado: ").append(item.optString("freshness_status", "UNKNOWN"))
+                append("\nEstado: ").append(item.optString("freshness_status", "UNKNOWN"))
                 append(" · antigüedad: ").append(item.optLong("age_ms")).append(" ms")
-                append("\\nÚltimo cierre: ").append(item.optString("last_close")).append(" USDT")
-                append("\\nRSI(14): ").append(indicators.optString("rsi_14", "No disponible"))
-                append("\\nEMA50 / EMA200: ").append(indicators.optString("ema_50", "Calentando"))
+                append("\nÚltimo cierre: ").append(item.optString("last_close")).append(" USDT")
+                append("\nRSI(14): ").append(indicators.optString("rsi_14", "No disponible"))
+                append("\nEMA50 / EMA200: ").append(indicators.optString("ema_50", "Calentando"))
                 append(" / ").append(indicators.optString("ema_200", "Calentando"))
-                append("\\nADX(14): ").append(indicators.optString("adx_14", "Calentando"))
-                append("\\nEstructura / presión: ").append(indicators.optString("directional_structure", "NO CALCULADA"))
+                append("\nADX(14): ").append(indicators.optString("adx_14", "Calentando"))
+                append("\nEstructura / presión: ").append(indicators.optString("directional_structure", "NO CALCULADA"))
                 append(" / ").append(indicators.optString("directional_pressure", "NO CALCULADA"))
             }
-            append("\\n\\nLos intervalos se muestran por separado. No hay señal combinada ni estrategia activa.")
+            append("\n\nLos intervalos se muestran por separado. No hay señal combinada ni estrategia activa.")
         }
     }
 
