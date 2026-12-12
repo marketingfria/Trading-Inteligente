@@ -22,9 +22,11 @@ from trading_engine.local_order_store import SQLitePaperOrderStore
 from trading_engine.market_data import fetch_public_ticker_json
 from trading_engine.market_data_store import SQLiteMarketDataStore
 from trading_engine.market_analysis import evaluate_market_data_readiness
-from trading_engine.market_history import fetch_public_ohlcv
+from trading_engine.market_history import fetch_public_ohlcv, fetch_public_ohlcv_session
 from trading_engine.technical_indicators import calculate_technical_indicators
 from trading_engine.technical_analysis_store import SQLiteTechnicalAnalysisStore
+from trading_engine.session_vwap import calculate_session_vwap
+from trading_engine.session_vwap_store import SQLiteSessionVWAPStore
 from trading_engine.market_rules import SQLiteMarketRulesStore, fetch_public_spot_market_rule
 from trading_engine.local_cost_policy import SQLiteCostPolicyStore
 from trading_engine.local_risk_policy import SQLiteRiskPolicyStore
@@ -399,6 +401,48 @@ def fetch_and_analyze_market_history(
                 "analysis": previous,
                 "error_code": type(exc).__name__,
                 "message": "No se pudo completar un nuevo análisis. Se conserva el último análisis local válido.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+
+
+
+def fetch_and_store_session_vwap(private_data_dir: str, symbol: str = "BTCUSDT") -> str:
+    """Fetch, validate, calculate and persist one complete public UTC-session VWAP."""
+    store = SQLiteSessionVWAPStore(_store_path(private_data_dir))
+    try:
+        dataset = fetch_public_ohlcv_session(symbol=symbol)
+        result = calculate_session_vwap(dataset)
+        expected_count = int(
+            (dataset.manifest.requested_end - dataset.manifest.requested_start).total_seconds()
+            // 60
+        )
+        saved = store.save_result(
+            result,
+            captured_at=dataset.manifest.captured_at,
+            expected_count=expected_count,
+        )
+        return json.dumps(
+            {
+                "status": "READY",
+                "session_vwap": saved,
+                "execution_authorized": False,
+                "message": "Sesión UTC completa validada; VWAP calculado y guardado localmente.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    except Exception as exc:
+        # Without a trusted server-time/session manifest, do not persist a fabricated
+        # INCOMPLETE/ERROR row or replace the last known record with partial data.
+        return json.dumps(
+            {
+                "status": "ERROR",
+                "session_vwap": None,
+                "error_code": type(exc).__name__,
+                "execution_authorized": False,
+                "message": "No se pudo completar la sesión VWAP; no se guardó ningún resultado parcial.",
             },
             separators=(",", ":"),
             sort_keys=True,
