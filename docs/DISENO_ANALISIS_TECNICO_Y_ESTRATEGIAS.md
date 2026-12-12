@@ -1,6 +1,6 @@
 # Diseño de análisis técnico y estrategias — Trading Inteligente
 
-**Estado:** indicadores técnicos y VWAP de sesión implementados; volumen descriptivo y contexto de régimen en diseño  
+**Estado:** indicadores técnicos, VWAP de sesión, volumen relativo y rango previo implementados; clasificación de régimen en diseño  
 **Alcance actual:** Android local + motor Python portable, solo PAPER informativo  
 **Principio:** primero validar datos, cálculos y persistencia; después evaluar estrategias; nunca inferir autorización de ejecución.
 
@@ -271,8 +271,8 @@ No se emitirá una etiqueta definitiva TRENDING/RANGING ni una etiqueta «ruptur
 
 ### 15.5 Persistencia y compatibilidad
 
-- Los nuevos campos pertenecen al análisis técnico de la misma ventana OHLCV (34–500 barras), no al dataset VWAP de sesión. Se mantendrá la clave actual proveedor/símbolo/intervalo.
-- Antes de implementar, se auditarán todas las columnas y consumidores de `market_analysis_latest`, `SQLiteTechnicalAnalysisStore`, snapshot Android y tests. La propuesta es una migración local v13 exclusivamente aditiva; no se reescriben migraciones 1–12.
+- **Implementación completada:** migración SQLite local v13 aditiva. Los nuevos campos pertenecen al análisis técnico de la misma ventana OHLCV (34–500 barras), no al dataset VWAP de sesión. Se mantendrá la clave actual proveedor/símbolo/intervalo.
+- Se auditaron las columnas y consumidores de `market_analysis_latest`, `SQLiteTechnicalAnalysisStore`, snapshot Android y tests. La migración local v13 es exclusivamente aditiva; no se reescribieron migraciones 1–12.
 - Campos nullable hasta completar calentamiento o disponer de baseline. Estados de volumen explícitos evitan confundir cero real con dato ausente.
 - El snapshot leerá indicadores, volumen y contexto en la misma transacción read-only. No se almacenará una etiqueta de régimen derivada con datos stale.
 - No se alterará el contrato de evaluación PAPER, las órdenes, el ledger, riesgo, reservas, fills ni ejecución.
@@ -285,6 +285,17 @@ No se emitirá una etiqueta definitiva TRENDING/RANGING ni una etiqueta «ruptur
 - Cierres iguales al high/low del rango no son ruptura; solo comparación estricta.
 - Símbolo/intervalo mezclados, vela abierta, gaps, datos stale y valores no finitos se rechazan.
 - EMA/DI/ADX/ATR/Bollinger insuficientes producen componentes UNAVAILABLE/INDETERMINATE, nunca defaults inventados.
-- Migración v12→v13 conserva todos los datos y la lectura de snapshots v8–v12 sigue siendo compatible.
+- Migración v12→v13 conserva los datos previos; las pruebas de compatibilidad de bases antiguas y los consumidores Android se actualizaron al esquema v13.
 - Pruebas Android verifican que se muestran métricas descriptivas, nunca texto de compra/venta ni autorización.
 
+
+
+### 15.7 Implementación y validación de volumen/rango — 2026-12-12
+
+- Implementado en `engine/trading_engine/market_context.py` y conectado a `technical_indicators.py`: volumen base de última vela, media de las 20 velas previas, ratio relativo, high/low del rango previo y posición del cierre.
+- Integrado en persistencia SQLite v13, snapshot coordinado y presentación Android. Los campos se almacenan junto al análisis técnico de ventana; no se mezclan con VWAP diario.
+- Estados y límites: 21 velas para primera salida; media previa cero produce `NO_BASELINE_VOLUME` y ratio NULL; volumen actual cero con baseline positivo produce ratio cero; menos de 21 velas produce calentamiento. La vela evaluada no forma parte de su propia referencia.
+- La comparación de ruptura es estricta y descriptiva. No confirma rupturas ni genera señales.
+- Se corrigió el formateo Decimal para evitar redondeo accidental por `normalize()` bajo el contexto activo.
+- CI del commit `7ca6fc6e63d70dcbc905c4ca168ec74dabee1a4c`: Python [run 48977155990 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48977155990) y Android [run 48977155937 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48977155937), incluida compilación ARM64/ARMv7.
+- Siguiente incremento: auditoría de consistencia matemática y presentación de los componentes EMA, DI/ADX, ATR porcentual, amplitud Bollinger, volumen y rango. La etiqueta global de régimen seguirá `INDETERMINATE` hasta disponer de umbrales versionados y validación cronológica/walk-forward.
