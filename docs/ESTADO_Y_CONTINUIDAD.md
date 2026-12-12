@@ -2020,3 +2020,30 @@ No declarar el incremento validado hasta comprobar ambos workflows del commit ex
 Auditar y diseñar el contrato de adquisición por lote con hora de servidor común, identificador/metadato de captura y persistencia atómica sobre la clave existente. Después implementar primero pruebas puras del lote; solo luego conectar store, snapshot y UI en cambios pequeños. No activar señales, estrategias, riesgo adicional ni ejecución.
 
 Permanecen intactas las restricciones: PAPER informativo, sin claves privadas ni órdenes reales; no instalar otro APK; no tocar `.test2` ni sus datos; PR #3 abierto/draft, sin fusionar y con su rama base intacta.
+
+
+## 90. Captura multitemporal coordinada y persistencia SQLite v15 — 2026-12-12
+
+### Implementación validada
+
+- Se implementó `coordinated_market_history.py` para construir ventanas independientes 1m/5m/15m, alineadas a los cierres de cada intervalo a partir de una única hora de servidor Binance.
+- `fetch_public_ohlcv_multi_interval` consulta el reloj del servidor una sola vez y descarga cada intervalo por separado. Cada conjunto debe contener todas las velas cerradas esperadas, sin huecos, duplicados ni desorden. Si falla un intervalo, no devuelve un lote parcial.
+- La migración SQLite local v15 añade `capture_id` y `captured_at` a `market_analysis_latest`; las migraciones v1–v14 permanecen intactas.
+- `SQLiteTechnicalAnalysisStore.save_batch` valida los tres intervalos, el símbolo y la captura común antes de guardar. Usa una transacción `BEGIN IMMEDIATE`; si un intervalo es antiguo/duplicado o falla cualquier escritura, revierte el lote completo.
+- `snapshot_batch` lee los intervalos dentro de una transacción y devuelve READY o INCOMPLETE. La frescura se calcula por intervalo. Registros históricos sin identidad de lote no se presentan como una captura coordinada.
+- Una escritura individual mediante `save` invalida la identidad de lote de ese intervalo, evitando que el snapshot confunda una mezcla de capturas con un lote coherente.
+- Las pruebas cubren captura común, lote incompleto, símbolo distinto, datos antiguos, fallo inducido/rollback, invalidación por escritura individual y snapshot vacío.
+
+### Validación CI
+
+- Commit validado: `7c4a47b99564797564d5eb900e1513fc736a6258`.
+- Python checks [run 48991438955 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48991438955).
+- Android prototype checks [run 48991438876 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48991438876), compilación ARM64/ARMv7.
+
+### Límites y siguiente paso
+
+- La adquisición y el almacenamiento coordinados están implementados y validados, pero todavía no están conectados al flujo de `android_app.py` ni presentados como tres paneles en MainActivity.
+- El dashboard continúa mostrando el análisis técnico de un solo intervalo. La evaluación PAPER por orden no consume todavía el conjunto multitemporal.
+- No se añaden señales, puntuaciones, recomendaciones de compra/venta ni estrategias activas. No se autoriza ejecución.
+- No se instaló APK, no se tocó `.test2` ni sus datos, y PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
+- Siguiente paso: integrar en la fachada Android la descarga, el cálculo independiente de cada intervalo y `save_batch`; después adaptar el snapshot para exponer READY/INCOMPLETE y los tres resultados por separado. La UI vendrá después de validar ese flujo.
