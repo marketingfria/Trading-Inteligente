@@ -215,3 +215,21 @@ def test_all_technical_indicators_are_independent_of_callers_decimal_context():
         actual = calculate_technical_indicators(dataset)
 
     assert actual == expected
+
+
+
+def test_derived_market_context_metrics_and_warmup_are_descriptive():
+    result = calculate_technical_indicators(_dataset([Decimal("100") + Decimal(i) for i in range(500)]))
+    metrics = result["indicators"]
+    assert Decimal(metrics["atr_percent"]) > 0
+    assert Decimal(metrics["bollinger_bandwidth_percent"]) >= 0
+    assert metrics["directional_structure"] in {"UP", "DOWN", "MIXED"}
+    assert metrics["directional_pressure"] in {"UP", "DOWN", "NEUTRAL"}
+    assert result["recommendation"] is None
+    assert result["execution_authorized"] is False
+
+
+def test_derived_market_context_reports_unavailable_ema_structure_during_warmup():
+    result = calculate_technical_indicators(_dataset([Decimal("100") + Decimal(i) for i in range(100)]))
+    assert result["indicators"]["directional_structure"] == "UNAVAILABLE"
+    assert result["indicators"]["bollinger_bandwidth_percent"] is not None
