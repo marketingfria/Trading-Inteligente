@@ -405,3 +405,15 @@ La captura coordinada de la sección 18 ya está conectada al flujo de la aplica
 CI del commit `ca2c0dabdc378ad17020bb6f05c57bbbdf46cb71`: Python checks [run 48994719050 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48994719050) y Android prototype checks [run 48994719005 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48994719005).
 
 La validación de CI no sustituye una prueba real de red ni una prueba física en el teléfono. No se ha instalado APK. La aplicación continúa PAPER informativa, sin señales ni ejecución. El siguiente trabajo es auditar estados READY/INCOMPLETE/STALE y errores en el panel antes de diseñar una clasificación de régimen con validación cronológica.
+
+
+## 20. Validación de regresiones de identidad de captura
+
+Las pruebas de la identidad del lote coordinado distinguen dos casos importantes:
+
+- Una escritura individual con `last_closed_at` igual al registro existente no reemplaza la fila por la condición estricta de actualización temporal; por tanto, la prueba no debe esperar una excepción ni una invalidación que no ocurrió.
+- Para probar una mezcla real, la escritura individual debe ser posterior al registro coordinado. En ese caso se invalida la identidad de captura de ese intervalo y `snapshot_batch` informa INCOMPLETE con el intervalo no correlacionado.
+
+Commit de pruebas `120603ea041f0512e26c514e9697b069dc56ca07`: Python checks [run 48996482995 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48996482995) y Android prototype checks [run 48996482950 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48996482950). El primer intento Android tuvo un fallo de resolución de Chaquopy 17.2.0; se reintentó solo el job fallido y compiló correctamente sin cambios de configuración ni código.
+
+La siguiente auditoría debe cubrir desconexión, frescura, captura parcial y reconexión, asegurando que READY solo se recupere mediante una captura coordinada nueva y completa. No se habilitan score, señales, estrategias ni ejecución.
