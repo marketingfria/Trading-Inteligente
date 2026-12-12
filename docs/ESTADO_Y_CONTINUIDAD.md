@@ -1972,3 +1972,13 @@ No declarar el incremento validado hasta comprobar ambos workflows del commit ex
 - El resultado es exclusivamente descriptivo. No hay umbrales de volumen aprobados, clasificación definitiva TRENDING/RANGING, señales de compra/venta, estrategias activas ni autorización de ejecución. VWAP de sesión permanece como componente separado.
 - No se instaló APK, no se tocó `.test2` ni sus datos, no se habilitó operación real y PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
 - Siguiente paso: auditar la coherencia matemática y visual de los componentes del contexto (EMA50/EMA200, DI+/DI−, ADX14, ATR%, amplitud Bollinger, rango y volumen), especialmente calentamiento, datos ausentes y denominadores cero. Después diseñar una clasificación de régimen calibrable; no fijar umbrales arbitrarios ni generar señales.
+
+
+## 87. Corrección de precisión al serializar indicadores — 2026-12-12
+
+- Auditoría detectó que `technical_indicators._decimal_text` usaba `Decimal.normalize()`, que aplica el contexto decimal activo y puede redondear una métrica al serializarla aunque el Decimal original conserve más dígitos.
+- Corrección mínima: serializar con `format(value, "f")`, igual que el contexto descriptivo de volumen. No se modificaron las fórmulas RSI, EMA, MACD, ATR, ADX ni Bollinger, ni el esquema SQLite.
+- Prueba de regresión añadida: un Decimal de alta precisión mantiene todos sus dígitos bajo contexto global de precisión 6.
+- Código: commit `178162d3945716123ccccaeb0635d04a3b564bc5`; prueba: commit `88ecfede4a60eef597ef3b83c2a95a5bd5354ce8`.
+- Las ejecuciones disparadas automáticamente por el primer commit todavía no validan por sí solas el test añadido en el segundo commit. La validación final debe corresponder al HEAD actual que incluye ambos cambios; no declarar el fix completo hasta verificar Python y Android sobre ese HEAD.
+- Se mantiene PAPER informativo: no se añaden señales ni ejecución.
