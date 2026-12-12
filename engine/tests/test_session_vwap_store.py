@@ -62,6 +62,7 @@ def test_v11_database_migrates_to_v12_without_losing_existing_data(tmp_path):
     from trading_engine.android_database import MIGRATIONS, migrate_database
 
     connection = sqlite3.connect(tmp_path / "legacy-v11.sqlite3")
+    connection.row_factory = sqlite3.Row
     try:
         assert migrate_database(connection, migrations=MIGRATIONS[:-1]) == 11
         connection.execute(
