@@ -128,6 +128,37 @@ def test_memory_database_is_supported_for_unit_tests():
         connection.close()
 
 
+def test_v12_to_v13_adds_volume_columns_without_changing_session_vwap(tmp_path):
+    connection = sqlite3.connect(tmp_path / "v12.sqlite3", isolation_level=None)
+    try:
+        migrate_database(connection, migrations=MIGRATIONS[:12])
+        connection.execute(
+            """INSERT INTO market_session_vwap_latest
+            (provider, symbol, session_start, status, last_candle_close,
+             captured_at, candle_count, expected_count, base_volume, value, error_code)
+            VALUES ('BINANCE_SPOT', 'BTCUSDT', '2026-01-01T00:00:00Z',
+             'READY', '2026-01-01T00:00:59.999Z', '2026-01-01T00:01:00Z',
+             1, 1, '1', '100', NULL)"""
+        )
+        migrate_database(connection)
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+        row = connection.execute(
+            "SELECT status, value FROM market_session_vwap_latest WHERE symbol='BTCUSDT'"
+        ).fetchone()
+        assert tuple(row) == ("READY", "100")
+        columns = {
+            item[1] for item in connection.execute(
+                "PRAGMA table_info(market_analysis_latest)"
+            ).fetchall()
+        }
+        assert {
+            "volume_base_last", "volume_base_sma20_previous", "relative_volume20",
+            "volume_status", "range_high20", "range_low20", "range_position",
+        } <= columns
+    finally:
+        connection.close()
+
+
 def test_schema_v11_preserves_existing_policies_and_adds_risk_policy_table(tmp_path):
     connection = connect_local_database(tmp_path / "paper.sqlite3")
     try:
