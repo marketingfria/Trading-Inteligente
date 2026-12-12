@@ -107,7 +107,7 @@ def test_android_market_fetch_persists_quote_and_records_failure(tmp_path, monke
     assert "network detail" not in json.dumps(failed)
 
     blocked_dashboard = json.loads(android_app.dashboard_snapshot(str(tmp_path)))
-    assert blocked_dashboard["market_data_status"] == "BLOCKED"
+    assert blocked_dashboard["market_data_status"] == "ERROR"
     assert blocked_dashboard["market_data"]["feed_health"]["status"] == "ERROR"
     assert blocked_dashboard["market_data"]["latest_quote"]["last"] == "10.15"
 
