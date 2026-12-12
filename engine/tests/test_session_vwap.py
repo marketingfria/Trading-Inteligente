@@ -15,8 +15,8 @@ START = datetime(2026, 1, 1, tzinfo=UTC)
 CAPTURED = START + timedelta(minutes=3, milliseconds=500)
 
 
-def _bar(index, *, high, low, close, volume):
-    opened = START + timedelta(minutes=index)
+def _bar(index, *, high, low, close, volume, session_start=START):
+    opened = session_start + timedelta(minutes=index)
     return OHLCVBar(
         symbol="BTCUSDT",
         interval="1m",
@@ -89,15 +89,15 @@ def test_session_vwap_rejects_dataset_with_gap():
 
 
 def test_session_vwap_rejects_non_midnight_session_start():
-    bars = (
-        _bar(0, high=12, low=6, close=9, volume=2),
-        _bar(1, high=12, low=6, close=9, volume=2),
-        _bar(2, high=12, low=6, close=9, volume=2),
+    shifted_start = START + timedelta(minutes=1)
+    bars = tuple(
+        _bar(i, high=12, low=6, close=9, volume=2, session_start=shifted_start)
+        for i in range(3)
     )
     dataset = validate_ohlcv_dataset(
         bars,
-        requested_start=START + timedelta(minutes=1),
-        requested_end=CAPTURED.replace(second=0, microsecond=0),
+        requested_start=shifted_start,
+        requested_end=shifted_start + timedelta(minutes=3),
         captured_at=CAPTURED,
     )
     with pytest.raises(SessionVWAPError, match="00:00 UTC"):
