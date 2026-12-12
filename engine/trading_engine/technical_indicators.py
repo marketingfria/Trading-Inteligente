@@ -49,7 +49,7 @@ def _rsi_wilder(values: list[Decimal], period: int = 14) -> Decimal:
 def _decimal_text(value: Decimal) -> str:
     if value == 0:
         return "0"
-    return format(value.normalize(), "f")
+    return format(value, "f")
 
 
 def _atr_wilder(bars: tuple[OHLCVBar, ...], period: int = 14) -> Decimal:
