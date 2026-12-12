@@ -364,7 +364,7 @@ def test_v9_database_migrates_to_v13_without_losing_existing_indicators(tmp_path
             )"""
         )
         connection.commit()
-        assert migrate_database(connection) == 13
+        assert migrate_database(connection) == 14
         row = connection.execute(
             "SELECT * FROM market_analysis_latest WHERE symbol='BTCUSDT'"
         ).fetchone()
@@ -399,7 +399,7 @@ def test_v8_database_migrates_additively_through_v13_and_preserves_existing_anal
             )"""
         )
         connection.commit()
-        assert migrate_database(connection) == 13
+        assert migrate_database(connection) == 14
         row = connection.execute(
             "SELECT * FROM market_analysis_latest WHERE symbol='BTCUSDT'"
         ).fetchone()
@@ -418,6 +418,34 @@ def test_v8_database_migrates_additively_through_v13_and_preserves_existing_anal
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
     finally:
         connection.close()
+
+def test_v13_database_migrates_to_v14_additively(tmp_path):
+    connection = sqlite3.connect(tmp_path / "legacy-v13.sqlite3")
+    connection.row_factory = sqlite3.Row
+    try:
+        assert migrate_database(connection, migrations=MIGRATIONS[:-1]) == 13
+        connection.execute(
+            """INSERT INTO market_analysis_latest (
+                provider, symbol, interval, status, bar_count, last_closed_at,
+                last_close, rsi_14, ema_12, ema_26, macd_12_26,
+                macd_signal_9, macd_histogram, calculated_at
+            ) VALUES (
+                'BINANCE_SPOT', 'BTCUSDT', '1m', 'READY', 100,
+                '2026-01-01T00:01:00Z', '65000', '55', '64990',
+                '64980', '10', '9', '1', '2026-01-01T00:02:00Z'
+            )"""
+        )
+        connection.commit()
+        assert migrate_database(connection) == 14
+        row = connection.execute("SELECT * FROM market_analysis_latest").fetchone()
+        assert row["last_close"] == "65000"
+        assert row["atr_percent"] is None
+        assert row["bollinger_bandwidth_percent"] is None
+        assert row["directional_structure"] is None
+        assert row["directional_pressure"] is None
+    finally:
+        connection.close()
+
 
 def test_v10_database_migrates_to_v13_and_preserves_adx_fields(tmp_path):
     connection = sqlite3.connect(tmp_path / "legacy-v10.sqlite3")
@@ -438,7 +466,7 @@ def test_v10_database_migrates_to_v13_and_preserves_adx_fields(tmp_path):
             )"""
         )
         connection.commit()
-        assert migrate_database(connection) == 13
+        assert migrate_database(connection) == 14
         row = connection.execute(
             "SELECT * FROM market_analysis_latest WHERE symbol='BTCUSDT'"
         ).fetchone()
