@@ -445,3 +445,27 @@ La cobertura automatizada existente confirma:
 Commit de integración `20b9af339156a8df2e3e26e0e9144ad2f1c47d81`: Python checks [run 48999607753 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48999607753) y Android prototype checks [run 48999607740 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48999607740).
 
 La cobertura no reemplaza la prueba física de red y render Android. No se instala APK ni se habilita ejecución. El próximo hito debe ser validar esos estados en el dispositivo cuando exista autorización expresa para una nueva instalación/prueba.
+
+
+## 23. Preparación de la clasificación de régimen: límites de investigación
+
+La auditoría confirma que los componentes necesarios existen, pero no hay todavía un clasificador global:
+
+- `market_context.py` calcula observaciones independientes; no asigna TRENDING/RANGING ni etiquetas predictivas.
+- `backtest.py` implementa ejecución causal: señal al cierre y fill en la apertura siguiente, sin atravesar huecos, con comisión, spread y slippage explícitos.
+- `validation.py` ofrece particiones cronológicas train/validation/test con purge y embargo, además de planes walk-forward rolling. El holdout final no debe incluirse en el plan usado para ajustar o seleccionar parámetros.
+- `walk_forward_runner.py` crea una instancia nueva por ventana, ajusta exclusivamente con train y ejecuta validation. `walk_forward.py` verifica la correspondencia de datasets/resultados, reconstruye los resultados y agrega métricas entre ventanas.
+- `metrics.py` calcula métricas de retornos y trades con mínimos de observaciones; los resultados insuficientes quedan identificados por estado en lugar de producir ratios engañosos.
+- `reference_strategies.py` incluye una estrategia media de train como baseline experimental. No constituye una estrategia operativa ni debe confundirse con un clasificador de régimen.
+
+### Contrato que deberá cumplir un futuro clasificador
+
+1. Consumir solo indicadores de velas cerradas y datos FRESH, con fuente/símbolo/intervalo identificados.
+2. Mantener como entradas separadas estructura EMA, presión DI, ADX, ATR%, amplitud Bollinger, volumen relativo y posición frente al rango; no convertir un indicador aislado en etiqueta.
+3. Ajustar umbrales/parámetros exclusivamente con train. La validación walk-forward sirve para evaluar estabilidad, no para reentrenar retrospectivamente cada ventana con datos futuros.
+4. Reservar un holdout final no consultado durante diseño, selección ni ajuste. Evitar solapamiento de ventanas de validación o etiquetarlo explícitamente; controlar múltiples configuraciones y sobreajuste.
+5. Reportar métricas por ventana, distribución/dispersion, drawdown, número de operaciones, costes y comparación con baseline pasivo y no operar.
+6. Si hay indicadores faltantes, contradicción no resuelta, datos stale o muestra insuficiente, abstenerse y devolver INDETERMINATE con razones.
+7. Mantener el clasificador en investigación offline hasta que su reproducibilidad, estabilidad y evidencia fuera de muestra sean revisadas. No alimentar recomendaciones ni ejecución en esta etapa.
+
+No se implementa todavía la clasificación global ni se fijan umbrales. El estado permanece `INDETERMINATE`; la aplicación sigue PAPER informativa.
