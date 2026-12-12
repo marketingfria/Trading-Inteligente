@@ -130,6 +130,7 @@ def test_memory_database_is_supported_for_unit_tests():
 
 def test_v12_to_v13_adds_volume_columns_without_changing_session_vwap(tmp_path):
     connection = sqlite3.connect(tmp_path / "v12.sqlite3", isolation_level=None)
+    connection.row_factory = sqlite3.Row
     try:
         migrate_database(connection, migrations=MIGRATIONS[:12])
         connection.execute(
