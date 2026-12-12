@@ -417,3 +417,16 @@ Las pruebas de la identidad del lote coordinado distinguen dos casos importantes
 Commit de pruebas `120603ea041f0512e26c514e9697b069dc56ca07`: Python checks [run 48996482995 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48996482995) y Android prototype checks [run 48996482950 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48996482950). El primer intento Android tuvo un fallo de resolución de Chaquopy 17.2.0; se reintentó solo el job fallido y compiló correctamente sin cambios de configuración ni código.
 
 La siguiente auditoría debe cubrir desconexión, frescura, captura parcial y reconexión, asegurando que READY solo se recupere mediante una captura coordinada nueva y completa. No se habilitan score, señales, estrategias ni ejecución.
+
+
+## 21. Presentación fail-closed de datos desactualizados
+
+La auditoría del feed encontró que los contratos de persistencia y readiness ya distinguían `FRESH`, `STALE` y `ERROR`, pero la UI podía seguir imprimiendo los valores anteriores. Se corrigió la presentación Android:
+
+- Cotización: los precios bid/ask/last solo se muestran como vigentes si tanto la fila de cotización como la salud del feed son `FRESH`. En cualquier otro estado se ocultan los precios y se presenta explícitamente «NO VIGENTE», conservando únicamente antigüedad, hora de evento, estado y código de error.
+- Análisis técnico individual y multitemporal: si el análisis individual no es `FRESH`, o un intervalo multitemporal no es `FRESH`, no se muestran sus indicadores ni el último cierre. Se conserva el estado y la antigüedad para explicar por qué falta información.
+- Un lote multitemporal `INCOMPLETE` sigue identificado como tal; la corrección no convierte intervalos frescos pero no correlacionados en un lote READY.
+
+Commit `1d4b57a3b9c99710d3ee92a2f1fa4a96ccadad9c`: Android prototype checks [run 48998867014 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48998867014) y Python checks [run 48998867061 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48998867061).
+
+Esta corrección es de presentación; no cambia el modelo de datos ni sustituye las pruebas físicas de desconexión/reconexión. La siguiente etapa debe probar transiciones de feed y lote: error → cotización nueva válida, duplicado/fuera de orden, cruce del umbral de frescura y recuperación tras captura coordinada completa. No se habilitan señales, estrategias ni ejecución.
