@@ -870,21 +870,21 @@ class MainActivity : Activity() {
         sessionVwapValue.text = buildString {
             append("Estado: ").append(freshness)
             if (status == "READY" && freshness == "FRESH" && !data.isNull("value")) {
-                append("\\nVWAP: ").append(data.optString("value")).append(" USDT")
+                append("\nVWAP: ").append(data.optString("value")).append(" USDT")
             } else {
-                append("\\nValor no disponible; no se reutiliza un cálculo antiguo.")
+                append("\nValor no disponible; no se reutiliza un cálculo antiguo.")
             }
-            append("\\nAnclaje: ").append(data.optString("session_start")).append(" UTC")
-            append("\\nÚltima vela cerrada: ").append(data.optString("last_candle_close"))
-            append("\\nVelas: ").append(data.optInt("candle_count"))
+            append("\nAnclaje: ").append(data.optString("session_start")).append(" UTC")
+            append("\nÚltima vela cerrada: ").append(data.optString("last_candle_close"))
+            append("\nVelas: ").append(data.optInt("candle_count"))
                 .append(" / ").append(data.optInt("expected_count"))
             if (!data.isNull("base_volume")) {
-                append("\\nVolumen base acumulado: ").append(data.optString("base_volume"))
+                append("\nVolumen base acumulado: ").append(data.optString("base_volume"))
             }
             if (!data.isNull("error_code")) {
-                append("\\nCódigo: ").append(data.optString("error_code"))
+                append("\nCódigo: ").append(data.optString("error_code"))
             }
-            append("\\nIndicador informativo; no genera señales ni órdenes.")
+            append("\nIndicador informativo; no genera señales ni órdenes.")
         }
     }
 
