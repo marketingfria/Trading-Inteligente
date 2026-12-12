@@ -381,6 +381,13 @@ def test_snapshot_exposes_persisted_ema50_ema200_and_atr14(tmp_path):
             "bollinger_middle_20": "65000",
             "bollinger_upper_20_2": "65200",
             "bollinger_lower_20_2": "64800",
+            "volume_base_last": "12.5",
+            "volume_base_sma20_previous": "10",
+            "relative_volume20": "1.25",
+            "volume_status": "READY",
+            "range_high20": "65200",
+            "range_low20": "64800",
+            "range_position": "INSIDE_PRIOR_RANGE",
             "macd_12_26": "2",
             "macd_signal_9": "1",
             "macd_histogram": "1",
@@ -406,6 +413,13 @@ def test_snapshot_exposes_persisted_ema50_ema200_and_atr14(tmp_path):
     assert stored["indicators"]["bollinger_middle_20"] == "65000"
     assert stored["indicators"]["bollinger_upper_20_2"] == "65200"
     assert stored["indicators"]["bollinger_lower_20_2"] == "64800"
+    assert stored["indicators"]["volume_base_last"] == "12.5"
+    assert stored["indicators"]["volume_base_sma20_previous"] == "10"
+    assert stored["indicators"]["relative_volume20"] == "1.25"
+    assert stored["indicators"]["volume_status"] == "READY"
+    assert stored["indicators"]["range_high20"] == "65200"
+    assert stored["indicators"]["range_low20"] == "64800"
+    assert stored["indicators"]["range_position"] == "INSIDE_PRIOR_RANGE"
     assert stored["recommendation"] is None
     assert stored["strategy_evaluation_enabled"] is False
     assert stored["execution_authorized"] is False
