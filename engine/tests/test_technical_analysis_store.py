@@ -299,11 +299,14 @@ def test_batch_write_rolls_back_all_intervals_when_one_insert_fails(tmp_path):
 def test_single_interval_save_invalidates_previous_batch_identity(tmp_path):
     store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
     store.save_batch(_batch_items(0), capture_id="first", captured_at="2026-01-01T00:16:00Z")
+    # A strictly newer row is persisted and must lose the old batch identity.
     store.save(_analysis(last_closed_at="2026-01-01T00:02:00Z", last_close="66000"))
-    with pytest.raises(TechnicalAnalysisStoreError, match="misma captura coordinada"):
-        store.snapshot_batch(
-            "BTCUSDT", now=datetime(2026, 1, 1, 0, 17, tzinfo=timezone.utc)
-        )
+    result = store.snapshot_batch(
+        "BTCUSDT", now=datetime(2026, 1, 1, 0, 17, tzinfo=timezone.utc)
+    )
+    assert result["status"] == "INCOMPLETE"
+    assert result["capture_id"] is None
+    assert "1m" in result["uncorrelated_intervals"]
 
 
 def test_batch_rejects_candle_closing_after_server_capture_time(tmp_path):
@@ -346,7 +349,9 @@ def test_snapshot_batch_marks_mixed_legacy_and_coordinated_rows_incomplete(tmp_p
         captured_at="2026-01-01T00:29:30+00:00",
     )
     # A later single-interval write intentionally removes that row's batch identity.
-    store.save(_analysis(interval="1m", last_closed_at=closed_at))
+    store.save(_analysis(
+        interval="1m", last_closed_at="2026-01-01T00:29:01+00:00"
+    ))
 
     result = store.snapshot_batch(
         "BTCUSDT", now=datetime(2026, 1, 1, 0, 29, 30, tzinfo=timezone.utc)
