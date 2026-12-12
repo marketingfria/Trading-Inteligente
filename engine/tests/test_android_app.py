@@ -75,7 +75,7 @@ def test_dashboard_reads_persisted_market_quote_and_health(tmp_path):
 
 
 def test_android_market_fetch_persists_quote_and_records_failure(tmp_path, monkeypatch):
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
     import trading_engine.android_app as android_app
 
     now = datetime.now(timezone.utc).isoformat()
