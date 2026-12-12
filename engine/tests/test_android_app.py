@@ -18,6 +18,9 @@ def test_dashboard_does_not_invent_wallet_balance(tmp_path):
     assert result["wallet"]["status"] == "NOT_INITIALIZED"
     assert result["wallet"]["balance"] is None
     assert result["market_data_status"] == "NOT_CONNECTED"
+    assert result["session_vwap"]["status"] == "NOT_AVAILABLE"
+    assert result["session_vwap"]["freshness_status"] == "MISSING"
+    assert result["session_vwap"]["value"] is None
     assert result["analysis_status"] == "BLOCKED"
     assert result["analysis"]["recommendation"] is None
     assert result["analysis"]["execution_authorized"] is False
