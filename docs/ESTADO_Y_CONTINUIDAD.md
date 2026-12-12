@@ -1993,3 +1993,30 @@ No declarar el incremento validado hasta comprobar ambos workflows del commit ex
 - Se mantiene PAPER informativo: no se crean señales, recomendaciones, selector de estrategia ni autorización de ejecución.
 - La precisión Decimal queda encapsulada en el cálculo; CI de la corrección anterior: Python run 48985079880 SUCCESS y Android run 48985079857 SUCCESS.
 - Los cambios de v14 están en validación. No declarar completos hasta que las pruebas Python y la compilación Android del HEAD actual terminen SUCCESS.
+
+
+## 89. Validación v14 completada y auditoría multitemporal — 2026-12-12
+
+### Cierre de la validación v14
+
+- La corrección de expectativas de migración v14 y del smoke test Android quedó validada por ambos workflows sobre el commit `6646485311d1fb8afcf8f03ba4bafb5aafae16bb`.
+- Python checks [run 48986243975 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48986243975).
+- Android prototype checks [run 48986244134 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48986244134), compilación ARM64/ARMv7.
+- El fallo previo de 16 pruebas se debió a expectativas y cortes de migración que seguían suponiendo v13 después de incorporar v14. Se corrigieron los límites históricos para mantener explícitas las pruebas v8–v13 y se actualizaron las expectativas del esquema actual a v14. No se relajaron restricciones ni se alteraron migraciones anteriores.
+- El smoke test Android ahora comprueba `PRAGMA user_version=14` y 14 entradas de migración. No se instaló APK ni se hizo prueba física en el teléfono.
+
+### Auditoría multitemporal
+
+- `fetch_public_ohlcv` ya admite 1m, 5m y 15m, con hasta 500 velas por petición, reloj de servidor, validación de velas cerradas y continuidad independiente.
+- El cálculo de indicadores recibe un único dataset y no combina intervalos.
+- La tabla `market_analysis_latest` ya separa registros mediante clave `provider + symbol + interval`; el store persiste cada intervalo de forma independiente.
+- Límite actual: snapshot/dashboard Android solo lee y presenta 1m. No existe aún captura coordinada, guardado atómico de los tres intervalos ni presentación 1m/5m/15m.
+- Riesgo de coherencia identificado: tres llamadas independientes a la función actual obtendrían instantes de servidor distintos. El diseño exige una sola hora de servidor común, ventanas cerradas alineadas, lote validado completo y persistencia atómica.
+- Se requiere conservar frescura individual por intervalo y leer el conjunto dentro de una única transacción read-only. No se copiarán indicadores entre intervalos ni se construirá un score combinado.
+- Diseño detallado en `docs/DISENO_ANALISIS_TECNICO_Y_ESTRATEGIAS.md`, sección 17. Este commit es documental: no cambia código, base de datos ni Android.
+
+### Próximo paso técnico
+
+Auditar y diseñar el contrato de adquisición por lote con hora de servidor común, identificador/metadato de captura y persistencia atómica sobre la clave existente. Después implementar primero pruebas puras del lote; solo luego conectar store, snapshot y UI en cambios pequeños. No activar señales, estrategias, riesgo adicional ni ejecución.
+
+Permanecen intactas las restricciones: PAPER informativo, sin claves privadas ni órdenes reales; no instalar otro APK; no tocar `.test2` ni sus datos; PR #3 abierto/draft, sin fusionar y con su rama base intacta.
