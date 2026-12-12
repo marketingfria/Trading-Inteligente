@@ -9,6 +9,7 @@ from decimal import Decimal, localcontext
 from typing import Iterable
 
 from .ohlcv import OHLCVBar, ValidatedDataset, validate_ohlcv_dataset
+from .market_context import calculate_volume_and_range_context
 
 
 class TechnicalIndicatorError(ValueError):
@@ -204,6 +205,8 @@ def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, objec
     if signal_last is None:
         raise TechnicalIndicatorError("El MACD todavía no completó su periodo de calentamiento.")
 
+    volume_context = calculate_volume_and_range_context(bars)
+
     return {
         "status": "READY",
         "symbol": manifest.symbol,
@@ -225,6 +228,7 @@ def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, objec
             "bollinger_middle_20": _decimal_text(bollinger_middle) if bollinger_middle is not None else None,
             "bollinger_upper_20_2": _decimal_text(bollinger_upper) if bollinger_upper is not None else None,
             "bollinger_lower_20_2": _decimal_text(bollinger_lower) if bollinger_lower is not None else None,
+            **volume_context,
             "macd_12_26": _decimal_text(macd_last),
             "macd_signal_9": _decimal_text(signal_last),
             "macd_histogram": _decimal_text(macd_last - signal_last),
