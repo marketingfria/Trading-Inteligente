@@ -318,3 +318,59 @@ No se emitirá una etiqueta definitiva TRENDING/RANGING ni una etiqueta «ruptur
 - ADX permanece como valor numérico; no se inventa un umbral de tendencia. El régimen global permanece INDETERMINATE hasta calibración con backtesting cronológico y walk-forward.
 - Persistencia SQLite v14 aditiva con columnas de ATR%, amplitud Bollinger, estructura y presión. Las migraciones anteriores permanecen inmutables. Snapshot utiliza la misma conexión read-only y Android presenta los estados.
 - Estas métricas son descriptivas; no constituyen señales, recomendaciones, evaluación de estrategia ni autorización de ejecución.
+
+
+## 17. Análisis multitemporal descriptivo — auditoría y diseño
+
+### 17.1 Estado real auditado
+
+- La adquisición pública ya admite los intervalos Binance Spot necesarios para la primera etapa, incluidos `1m`, `5m` y `15m`. `fetch_public_ohlcv` valida cada conjunto por separado, consulta hora del servidor, solicita hasta 500 velas cerradas y rechaza huecos, duplicados, velas abiertas y cierres temporales incorrectos.
+- `technical_indicators.calculate_technical_indicators` recibe un único `ValidatedDataset` y deriva el intervalo del manifiesto. Por tanto, las fórmulas se calculan sobre un solo intervalo; no hay una función que mezcle barras de distintos intervalos.
+- `market_analysis_latest` ya tiene clave única `(provider, symbol, interval)`. `SQLiteTechnicalAnalysisStore.save` y `snapshot` escriben/leen cada intervalo por separado. No hace falta cambiar esa clave para guardar 1m, 5m y 15m como registros distintos.
+- La lectura coordinada actual solo solicita un intervalo (por defecto 1m) en `read_local_snapshot`; `dashboard_snapshot` devuelve un único análisis técnico y Android solo solicita 1m. Por eso los datos 5m/15m todavía no se muestran como conjunto.
+- La frescura actual se calcula por intervalo, a partir de `last_closed_at`, con límite `2 × duración_intervalo + 5 segundos`. No debe usarse la frescura de 1m para declarar fresco un registro 5m/15m.
+
+### 17.2 Primera etapa propuesta
+
+Intervalos iniciales: **1m, 5m y 15m**, mismo símbolo (BTCUSDT), proveedor (BINANCE_SPOT), fuente pública Spot y cálculo independiente por intervalo. No se añadirán 1h ni más intervalos hasta validar este recorrido.
+
+Para impedir que los tres análisis representen capturas incompatibles, la adquisición coordinada deberá:
+
+1. Consultar una sola vez el reloj de servidor Binance y fijar un `captured_at` UTC común.
+2. Para cada intervalo, calcular su propia frontera de última vela cerrada a partir de ese mismo instante y solicitar una ventana independiente de hasta 500 velas.
+3. Validar cada dataset con su intervalo, símbolo, límites temporales y continuidad propios. No convertir velas 1m a 5m/15m ni agregar localmente OHLCV en esta primera etapa.
+4. Rechazar el lote completo si cualquier intervalo falla o no puede demostrar la última vela cerrada esperada. No actualizar solo dos de los tres intervalos dejando una mezcla de capturas.
+5. Calcular los indicadores por separado, usando las fórmulas y periodos existentes dentro de cada intervalo. EMA50/EMA200, RSI, MACD, ATR, ADX, Bollinger, volumen y rango pertenecen siempre a su propio dataset.
+
+La adquisición deberá exponer el instante común de captura como metadato verificable. Los tres registros tendrán que demostrar ese mismo instante, aunque sus `last_closed_at` sean distintos por la duración y alineación de sus velas.
+
+### 17.3 Persistencia y snapshot
+
+- La clave actual por proveedor/símbolo/intervalo se conserva. No se sobrescribe 1m con resultados de 5m ni se crea una fila agregada que mezcle indicadores.
+- Se requiere una operación de guardado de lote en una sola transacción SQLite: validar los tres resultados antes de escribir; escribir los tres o ninguno; conservar los registros anteriores si falla cualquier paso.
+- Antes de implementar, se decidirá el metadato mínimo para demostrar que los tres registros pertenecen al mismo lote (por ejemplo, un identificador de captura o un `captured_at` de servidor común persistido). No basta con comparar `calculated_at` local, porque las escrituras pueden ocurrir en momentos distintos.
+- El snapshot read-only leerá los tres intervalos dentro de la misma transacción WAL que ya coordina cartera, mercado, órdenes y demás dominios. La respuesta tendrá una colección indexada por intervalo, sin cambiar la semántica de la lectura 1m que consumen los componentes actuales.
+- Cada intervalo conservará su propio `last_closed_at`, `age_ms`, `freshness_status` y motivo de indisponibilidad. Si uno está STALE/MISSING, no se copiará ni inferirá desde otro intervalo. Un fallo de snapshot completo seguirá siendo fail-closed.
+- Una captura parcial, con identificador de lote desigual o con intervalos desalineados, no se presentará como un análisis multitemporal completo. Los registros individuales podrán permanecer almacenados como historial latest por intervalo, pero el estado conjunto será INCOMPLETE.
+
+### 17.4 Presentación y límites de interpretación
+
+- Android presentará bloques separados 1m, 5m y 15m, con hora de última vela cerrada, edad, frescura e indicadores propios de cada uno.
+- No se combinarán automáticamente indicadores de los tres intervalos en un score, régimen, recomendación o señal. La primera etapa es de observación y comparación visual.
+- Una estructura UP en 15m y DOWN en 1m se mostrará como divergencia entre horizontes, no como contradicción del dato ni como instrucción de operar.
+- No se asignará prioridad automática a un intervalo ni se tratará 15m como confirmación de 1m. Esas reglas requieren definición, versionado, pruebas y backtesting independiente.
+- El evaluador PAPER por orden no consumirá el resumen multitemporal en esta etapa. No se cambia el contrato de readiness, las órdenes, el riesgo, reservas, fills, ledger ni ejecución.
+
+### 17.5 Pruebas obligatorias antes de integrar
+
+- Captura de hora de servidor única y fronteras correctas de cierre para 1m/5m/15m.
+- Ventanas con distinta cantidad de velas y validación estricta sin mezclar símbolos o intervalos.
+- Vela abierta, hueco, duplicado, orden incorrecto, respuesta incompleta y fallo de cualquiera de las tres solicitudes: el lote no se guarda parcialmente.
+- Cálculo de cada intervalo idéntico al cálculo individual existente para el mismo dataset.
+- Persistencia atómica: fallo en segunda/tercera escritura revierte el lote completo y conserva la captura anterior.
+- Snapshot read-only entrega los tres registros desde una misma transacción y calcula freshness independientemente.
+- Un intervalo stale/missing/incomplete no se oculta ni se reemplaza con el valor de otro.
+- Migración aditiva solo si el metadato de lote elegido la requiere; nunca reescribir migraciones v1–v14.
+- Android presenta los tres bloques y estados sin lenguaje de compra/venta ni autorización.
+
+Este apartado registra una auditoría y un diseño; **no implementa todavía adquisición multitemporal, cambios SQLite, snapshot ni UI**. El alcance operativo continúa PAPER informativo y sin ejecución real.
