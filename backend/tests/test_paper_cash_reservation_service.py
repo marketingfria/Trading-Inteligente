@@ -10,12 +10,17 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, event, select, func, text, update
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 
 from app.db.base import Base
 from app.db.models import (
     LedgerEntryModel,
     PaperCashReservationModel,
+    PaperCashReservationMovementModel,
+    PaperCashReservationStateModel,
+    PaperExecutionEventModel,
     PaperOrderEventModel,
+    PaperOrderLifecycleModel,
     PaperOrderModel,
     PaperTradingRuleModel,
     PortfolioModel,
@@ -121,13 +126,17 @@ def reservation_context(tmp_path):
             ))
             order = PaperOrderModel(
                 id=str(uuid4()), portfolio_id=portfolio_id, symbol=symbol,
-                side="LONG", order_type="LIMIT", quantity=Decimal("0.1"),
+                side="LONG", trade_action="BUY", order_type="LIMIT", quantity=Decimal("0.1"),
                 limit_price=Decimal("100"), stop_price=Decimal("95"),
                 status="AWAITING_PRICE", idempotency_key=f"reservation-order-{uuid4()}",
                 created_at=now,
             )
             session.add(order)
             session.flush()
+            session.add(PaperOrderLifecycleModel(
+                id=str(uuid4()), order_id=order.id,
+                status="AWAITING_PRICE", version=1, updated_at=now,
+            ))
             order_id = order.id
 
         policy_service = PaperCostPolicyApprovalService(runtime.session_factory)
@@ -141,9 +150,10 @@ def reservation_context(tmp_path):
         )
         rule_service = PaperTradingRuleApprovalService(runtime.session_factory)
         rule_draft = rule_service.create_draft(
-            symbol=symbol, quote_currency="USDT", provider="TEST_FIXTURE",
+            symbol=symbol, quote_currency="USDT", base_asset=symbol[:-4],
+            provider="TEST_FIXTURE",
             source_reference="https://example.invalid/market-rule-fixture",
-            captured_at=now, tick_size=Decimal("0.01"), step_size=Decimal("0.001"),
+            captured_at=now, tick_size=Decimal("0.01"), min_price=Decimal("0.01"), max_price=Decimal("1000000"), step_size=Decimal("0.001"),
             min_quantity=Decimal("0.001"), max_quantity=Decimal("100"),
             min_notional=Decimal("5"), validation_status="VALIDATED",
         )
@@ -169,6 +179,7 @@ def _add_order(
     symbol: str,
     *,
     side: str = "LONG",
+    trade_action: str = "BUY",
     order_type: str = "LIMIT",
     quantity: Decimal = Decimal("0.1"),
     limit_price: Decimal | None = Decimal("100"),
@@ -182,6 +193,7 @@ def _add_order(
                 portfolio_id=portfolio_id,
                 symbol=symbol,
                 side=side,
+                trade_action=trade_action,
                 order_type=order_type,
                 quantity=quantity,
                 limit_price=limit_price,
@@ -191,6 +203,11 @@ def _add_order(
                 created_at=datetime.now(timezone.utc),
             )
         )
+        session.flush()
+        session.add(PaperOrderLifecycleModel(
+            id=str(uuid4()), order_id=order_id,
+            status=status, version=1, updated_at=datetime.now(timezone.utc),
+        ))
     return order_id
 
 
@@ -221,6 +238,22 @@ def test_reserve_uses_approved_policy_and_persists_exact_cost_snapshot(reservati
     assert reservation.min_quantity == Decimal("0.00100000")
     assert reservation.max_quantity == Decimal("100.00000000")
     assert reservation.min_notional == Decimal("5.00000000")
+
+    with reservation_context.session_factory() as session:
+        movement = session.scalar(select(PaperCashReservationMovementModel).where(
+            PaperCashReservationMovementModel.reservation_id == str(reservation.id)
+        ))
+        state = session.scalar(select(PaperCashReservationStateModel).where(
+            PaperCashReservationStateModel.reservation_id == str(reservation.id)
+        ))
+        assert movement is not None
+        assert movement.movement_type == "RESERVED"
+        assert movement.movement_sequence == 1
+        assert movement.amount == reservation.amount
+        assert state is not None
+        assert state.status == "ACTIVE"
+        assert state.remaining_amount == reservation.amount
+        assert state.version == 1
 
     portfolio = PortfolioService(reservation_context.session_factory).get()
     assert portfolio.ledger_balance == Decimal("1000.00000000")
@@ -272,6 +305,10 @@ def test_reservation_fails_closed_without_approved_cost_policy(reservation_conte
 @pytest.mark.parametrize(
     ("order_values", "expected_error"),
     [
+        (
+            {"trade_action": "SELL"},
+            UnsupportedCashEstimateOrderError,
+        ),
         (
             {"side": "SHORT", "order_type": "LIMIT", "limit_price": Decimal("100")},
             UnsupportedCashEstimateOrderError,
@@ -439,8 +476,9 @@ def test_database_rejects_reservation_snapshot_that_differs_from_approved_rule(
                     notional=Decimal("10"), fee_allowance=Decimal("0"),
                     slippage_allowance=Decimal("0"), trading_rule_id=str(rule_id),
                     trading_rule_version=1, tick_size=Decimal("0.05"),
+                    min_price=rule.min_price, max_price=rule.max_price,
                     step_size=rule.step_size, min_quantity=rule.min_quantity,
-                        max_quantity=rule.max_quantity, min_notional=rule.min_notional,
+                    max_quantity=rule.max_quantity, min_notional=rule.min_notional,
                     amount=Decimal("10"), currency="USDT", status="ACTIVE",
                     idempotency_key=f"mismatched-rule-snapshot-{uuid4()}",
                     created_at=datetime.now(timezone.utc), resolved_at=None,
@@ -566,11 +604,13 @@ def _enable_percent_price_rule(session_factory, symbol, rule_id):
             id=str(uuid4()),
             symbol=symbol,
             quote_currency="USDT",
+            base_asset=previous.base_asset,
             version=previous.version + 1,
             provider="BINANCE",
             source_reference="https://data-api.binance.vision",
             captured_at=now,
             tick_size=Decimal("0.01"),
+            min_price=Decimal("0.01"), max_price=Decimal("1000000"),
             step_size=Decimal("0.001"),
             min_quantity=Decimal("0.001"),
             max_quantity=Decimal("100"),
@@ -701,9 +741,11 @@ def _replace_approved_percent_price_rule(session_factory, symbol):
         session.flush()
         session.add(PaperTradingRuleModel(
             id=str(uuid4()), symbol=symbol, quote_currency="USDT",
+            base_asset=previous.base_asset,
             version=next_version, provider="BINANCE",
             source_reference="https://data-api.binance.vision",
             captured_at=now, tick_size=Decimal("0.01"),
+            min_price=Decimal("0.01"), max_price=Decimal("1000000"),
             step_size=Decimal("0.001"), min_quantity=Decimal("0.001"),
             max_quantity=Decimal("100"), min_notional=Decimal("5"),
             percent_price_multiplier_up=Decimal("1.2"),
@@ -842,6 +884,23 @@ def test_cancel_releases_percent_price_reservation_without_changing_evidence(res
         assert saved.resolved_at is not None
         assert saved.percent_price_evidence == original_evidence
         assert saved.percent_price_evidence["accepted"] is True
+        state = session.scalar(select(PaperCashReservationStateModel).where(
+            PaperCashReservationStateModel.reservation_id == str(reservation.id)
+        ))
+        movements = session.scalars(select(PaperCashReservationMovementModel).where(
+            PaperCashReservationMovementModel.reservation_id == str(reservation.id)
+        ).order_by(PaperCashReservationMovementModel.movement_sequence)).all()
+        assert state.status == "RESOLVED"
+        assert state.remaining_amount == Decimal("0")
+        assert state.version == 2
+        assert [movement.movement_type for movement in movements] == ["RESERVED", "RELEASED"]
+        assert [movement.amount for movement in movements] == [
+            reservation.amount, reservation.amount
+        ]
+        execution_event = session.scalar(select(PaperExecutionEventModel).where(
+            PaperExecutionEventModel.order_id == str(order_id)
+        ))
+        assert execution_event.event_type == "CANCELLED"
 
     assert PortfolioService(reservation_context.session_factory).get().reserved_cash == Decimal("0")
 
@@ -855,6 +914,7 @@ def test_reservation_fails_closed_when_approval_replaces_rule_during_reference_l
     replacement_draft = rule_service.create_draft(
         symbol=symbol,
         quote_currency="USDT",
+        base_asset="BTC",
         provider="TEST_FIXTURE",
         source_reference="https://example.invalid/replacement-rule",
         captured_at=datetime.now(timezone.utc),
@@ -863,6 +923,7 @@ def test_reservation_fails_closed_when_approval_replaces_rule_during_reference_l
         min_quantity=Decimal("0.001"),
         max_quantity=Decimal("100"),
         min_notional=Decimal("5"),
+        min_price=Decimal("0.01"), max_price=Decimal("1000000"),
         validation_status="VALIDATED",
     )
 
@@ -1044,3 +1105,110 @@ def test_cancel_releases_reservation_even_when_portfolio_ledger_is_corrupt(
     assert "INITIAL_BALANCE_MISMATCH" in {
         issue.code for issue in reconciliation.issues
     }
+
+
+
+def test_reservation_rolls_back_if_failure_occurs_after_reservation_insert(reservation_context):
+    _, order_id, _, _, _ = reservation_context
+    session_factory = reservation_context.session_factory
+    flush_count = 0
+
+    def fail_after_first_flush(_session, _flush_context):
+        nonlocal flush_count
+        flush_count += 1
+        if flush_count == 1:
+            raise RuntimeError("injected failure after reservation insert")
+
+    # The first write flush persists the reservation row inside the still-open
+    # transaction. The injected exception must roll that row back as well.
+    event.listen(Session, "after_flush", fail_after_first_flush)
+    try:
+        with pytest.raises(RuntimeError, match="injected failure"):
+            PaperCashReservationService(session_factory).reserve(
+                order_id, idempotency_key="reserve-rollback-injected-0001"
+            )
+    finally:
+        event.remove(Session, "after_flush", fail_after_first_flush)
+
+    with session_factory() as session:
+        assert session.scalar(select(func.count()).select_from(PaperCashReservationModel)) == 0
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationMovementModel)
+        ) == 0
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationStateModel)
+        ) == 0
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == order_id
+            )
+        )
+        assert lifecycle.status == "AWAITING_PRICE"
+        assert lifecycle.version == 1
+
+
+def test_reservation_uses_lifecycle_not_legacy_order_status(reservation_context):
+    _, order_id, _, _, _ = reservation_context
+    with reservation_context.session_factory.begin() as session:
+        order = session.get(PaperOrderModel, str(order_id))
+        order.status = "CANCELLED"
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == str(order_id)
+            )
+        )
+        lifecycle.status = "AWAITING_PRICE"
+
+    reservation = PaperCashReservationService(
+        reservation_context.session_factory
+    ).reserve(order_id, idempotency_key="reserve-lifecycle-authority-01")
+    assert reservation.status == "ACTIVE"
+    assert PortfolioService(reservation_context.session_factory).get().reserved_cash == reservation.amount
+
+
+def test_reservation_rejects_cancelled_lifecycle_even_if_legacy_status_is_active(reservation_context):
+    _, order_id, _, _, _ = reservation_context
+    with reservation_context.session_factory.begin() as session:
+        order = session.get(PaperOrderModel, str(order_id))
+        order.status = "AWAITING_PRICE"
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == str(order_id)
+            )
+        )
+        lifecycle.status = "CANCELLED"
+
+    with pytest.raises(CashReservationOrderStateError):
+        PaperCashReservationService(
+            reservation_context.session_factory
+        ).reserve(order_id, idempotency_key="reserve-cancelled-lifecycle-01")
+
+    with reservation_context.session_factory() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationModel).where(
+                PaperCashReservationModel.order_id == str(order_id)
+            )
+        ) == 0
+
+
+def test_reservation_fails_closed_when_lifecycle_is_missing(reservation_context):
+    _, order_id, _, _, _ = reservation_context
+    with reservation_context.session_factory.begin() as session:
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == str(order_id)
+            )
+        )
+        session.delete(lifecycle)
+
+    with pytest.raises(CashReservationOrderStateError):
+        PaperCashReservationService(
+            reservation_context.session_factory
+        ).reserve(order_id, idempotency_key="reserve-missing-lifecycle-01")
+
+    with reservation_context.session_factory() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperCashReservationModel).where(
+                PaperCashReservationModel.order_id == str(order_id)
+            )
+        ) == 0

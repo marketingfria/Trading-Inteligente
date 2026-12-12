@@ -40,15 +40,18 @@ def validation_context():
     Base.metadata.create_all(bind=engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     now = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
-    symbol = f"VALIDATE{uuid4().hex[:8].upper()}USDT"
+    symbol = "VALIDATEUSDT"
     rule_service = PaperTradingRuleApprovalService(factory)
     rule = rule_service.create_draft(
         symbol=symbol,
         quote_currency="USDT",
+        base_asset="VALIDATE",
         provider="BINANCE_SPOT",
         source_reference="https://api.binance.com/api/v3/exchangeInfo",
         captured_at=now - timedelta(minutes=1),
         tick_size=Decimal("0.01"),
+        min_price=Decimal("0.01"),
+        max_price=Decimal("1000000"),
         step_size=Decimal("0.001"),
         min_quantity=Decimal("0.001"),
         max_quantity=Decimal("10"),

@@ -1,72 +1,1192 @@
 package com.marketingfria.tradinginteligente
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
-import android.view.Gravity
+import android.text.InputType
+import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.chaquo.python.Python
 import org.json.JSONObject
+import java.util.UUID
+import java.math.BigDecimal
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private lateinit var statusText: TextView
+    private lateinit var content: LinearLayout
+    private lateinit var engineValue: TextView
+    private lateinit var diagnosticValue: TextView
+    private lateinit var diagnosticButton: Button
+    private lateinit var walletValue: TextView
+    private lateinit var marketValue: TextView
+    private lateinit var analysisValue: TextView
+    private lateinit var technicalValue: TextView
+    private lateinit var sessionVwapValue: TextView
+    private lateinit var ordersValue: TextView
+    private lateinit var marketRulesValue: TextView
+    private lateinit var costPolicyValue: TextView
+    private lateinit var riskPolicyValue: TextView
+    private lateinit var messageValue: TextView
+    private lateinit var refreshButton: Button
+    private lateinit var walletButton: Button
+    private lateinit var marketButton: Button
+    private lateinit var marketRulesButton: Button
+    private lateinit var marketRulesValidationButton: Button
+    private lateinit var marketRulesApprovalButton: Button
+    private var latestMarketRuleId: String? = null
+    private lateinit var costPolicyButton: Button
+    private lateinit var costPolicyApprovalButton: Button
+    private var latestCostPolicyId: String? = null
+    private lateinit var technicalButton: Button
+    private lateinit var sessionVwapButton: Button
+    private lateinit var orderButton: Button
+    private lateinit var cancelOrderButton: Button
+    private val worker = Executors.newSingleThreadExecutor()
+    private var dashboardAvailable = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        statusText = TextView(this).apply {
-            text = "Trading Inteligente\nModo PAPER · motor detenido"
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setPadding(32, 32, 32, 32)
-        }
-
-        val testButton = Button(this).apply {
-            text = "Comprobar motor Python"
-            setOnClickListener { runCompatibilityProbe() }
-        }
-
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(24, 24, 24, 24)
-            addView(statusText)
-            addView(testButton)
-        }
-        setContentView(layout)
+        buildDashboard()
+        refreshDashboard()
     }
 
-    private fun runCompatibilityProbe() {
-        statusText.text = "Comprobando Python, Ed25519 y SQLite…"
-        try {
-            val module = Python.getInstance().getModule("android_smoke")
-            val raw = module.callAttr("run_probe", filesDir.absolutePath).toString()
-            val result = JSONObject(raw)
-            val ok = result.optBoolean("ok", false)
-            statusText.text = buildString {
-                append(if (ok) "PRUEBA SUPERADA" else "PRUEBA FALLIDA")
-                append("\n")
-                append("Python: ").append(result.optString("python"))
-                append("\n")
-                append("Ed25519: ").append(result.optString("ed25519"))
-                append("\n")
-                append("Claves SQLite: ").append(result.optString("trusted_keys"))
-                append("\n")
-                append("Anti-repetición: ").append(result.optString("replay_protection"))
-                append("\n")
-                append("Persistencia tras reinicio: ").append(
-                    when (result.optString("persistence")) {
-                        "PASS" -> "PASS"
-                        "PENDING_RESTART" -> "PENDIENTE · requiere reiniciar la app"
-                        else -> result.optString("persistence")
-                    }
-                )
-                append("\n\n")
-                append(result.optString("message"))
-            }
-        } catch (error: Exception) {
-            statusText.text = "Error de compatibilidad\n${error.javaClass.simpleName}: ${error.message}"
+    private fun buildDashboard() {
+        content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 28, 24, 24)
         }
+        content.addView(TextView(this).apply {
+            text = "TRADING INTELIGENTE"
+            textSize = 23f
+            setTextColor(0xFF14243A.toInt())
+            setPadding(0, 0, 0, 4)
+        })
+        content.addView(TextView(this).apply {
+            text = "Panel principal · Simulación PAPER"
+            textSize = 14f
+            setTextColor(0xFF536579.toInt())
+            setPadding(0, 0, 0, 20)
+        })
+
+        engineValue = addSection("MOTOR", "Consultando estado…")
+        diagnosticValue = addSection("DIAGNÓSTICO DEL MOTOR PYTHON", "Prueba no ejecutada en esta sesión.")
+        diagnosticButton = Button(this).apply {
+            text = "Comprobar motor Python y persistencia"
+            setOnClickListener { runAndroidDiagnostics() }
+        }
+        content.addView(diagnosticButton)
+        walletValue = addSection("CARTERA VIRTUAL", "Consultando saldo…")
+        marketValue = addSection("DATOS DE MERCADO · BTC/USDT", "Sin consulta")
+        analysisValue = addSection("VALIDACIÓN DE MERCADO", "Inactivo")
+        technicalValue = addSection("INDICADORES TÉCNICOS · BTC/USDT · 1m", "Sin análisis guardado")
+        sessionVwapValue = addSection("VWAP DE SESIÓN UTC · BTC/USDT", "Sin cálculo de sesión")
+        ordersValue = addSection("ÓRDENES PAPER LOCALES", "Todavía no hay órdenes")
+        marketRulesValue = addSection("REGLAS DE MERCADO · BTC/USDT", "Sin reglas capturadas")
+        costPolicyValue = addSection("POLÍTICA DE COSTES · BTC/USDT", "Sin política configurada")
+        riskPolicyValue = addSection("POLÍTICA DE RIESGO · PAPER", "Consultando política local…")
+
+        marketButton = Button(this).apply {
+            text = "Consultar precio público BTC/USDT"
+            setOnClickListener { fetchMarketSnapshot() }
+        }
+        content.addView(marketButton)
+
+        marketRulesButton = Button(this).apply {
+            text = "Actualizar reglas públicas Spot BTC/USDT"
+            setOnClickListener { fetchMarketRules() }
+        }
+        content.addView(marketRulesButton)
+
+        marketRulesValidationButton = Button(this).apply {
+            text = "Validar reglas públicas de mercado"
+            visibility = View.GONE
+            setOnClickListener { validateMarketRules() }
+        }
+        content.addView(marketRulesValidationButton)
+
+        marketRulesApprovalButton = Button(this).apply {
+            text = "Revisar y aprobar reglas de mercado"
+            visibility = View.GONE
+            setOnClickListener { showMarketRulesApprovalDialog() }
+        }
+        content.addView(marketRulesApprovalButton)
+
+        costPolicyButton = Button(this).apply {
+            text = "Configurar borrador de comisiones y deslizamiento"
+            setOnClickListener { showCostPolicyDialog() }
+        }
+        content.addView(costPolicyButton)
+
+        costPolicyApprovalButton = Button(this).apply {
+            text = "Revisar y aprobar política de costes"
+            visibility = View.GONE
+            setOnClickListener { showCostPolicyApprovalDialog() }
+        }
+        content.addView(costPolicyApprovalButton)
+
+        technicalButton = Button(this).apply {
+            text = "Analizar mercado (500 velas cerradas)"
+            setOnClickListener { analyzeMarketHistory() }
+        }
+        content.addView(technicalButton)
+
+        sessionVwapButton = Button(this).apply {
+            text = "Calcular VWAP de sesión UTC"
+            setOnClickListener { calculateSessionVWAP() }
+        }
+        content.addView(sessionVwapButton)
+
+        orderButton = Button(this).apply {
+            text = "Crear intención de orden PAPER"
+            setOnClickListener { showCreateOrderDialog() }
+        }
+        content.addView(orderButton)
+
+        cancelOrderButton = Button(this).apply {
+            text = "Cancelar orden pendiente"
+            setOnClickListener { cancelFirstPendingOrder() }
+        }
+        content.addView(cancelOrderButton)
+
+        messageValue = TextView(this).apply {
+            textSize = 13f
+            setTextColor(0xFF536579.toInt())
+            setPadding(4, 12, 4, 16)
+        }
+        content.addView(messageValue)
+
+        walletButton = Button(this).apply {
+            text = "Crear cartera PAPER"
+            setOnClickListener { showCreateWalletDialog() }
+        }
+        content.addView(walletButton)
+
+        refreshButton = Button(this).apply {
+            text = "Actualizar panel"
+            setOnClickListener { refreshDashboard() }
+        }
+        content.addView(refreshButton)
+
+        content.addView(TextView(this).apply {
+            text = "La consulta de mercado es pública y puntual. No mantiene conexión en segundo plano, no usa credenciales privadas y no realiza operaciones."
+            textSize = 12f
+            setTextColor(0xFF68788A.toInt())
+            setPadding(4, 20, 4, 8)
+        })
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        })
+    }
+
+    private fun addSection(title: String, initial: String): TextView {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(18, 14, 18, 14)
+            setBackgroundColor(0xFFF1F5F9.toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 12 }
+        }
+        card.addView(TextView(this).apply {
+            text = title
+            textSize = 12f
+            setTextColor(0xFF536579.toInt())
+        })
+        val value = TextView(this).apply {
+            text = initial
+            textSize = 19f
+            setTextColor(0xFF14243A.toInt())
+            setPadding(0, 6, 0, 0)
+        }
+        card.addView(value)
+        content.addView(card)
+        return value
+    }
+
+    private fun runAndroidDiagnostics() {
+        setBusy(true)
+        diagnosticValue.text = "Ejecutando pruebas locales de Python, contratos, SQLite y seguridad…"
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("android_smoke")
+                JSONObject(module.callAttr("run_probe", filesDir.absolutePath).toString())
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { report ->
+                    val checks = listOf(
+                        "Python" to report.optString("python", "UNKNOWN"),
+                        "Contratos de dominio" to report.optString("domain_contracts", "NOT_TESTED"),
+                        "SQLAlchemy + SQLite" to report.optString("sqlalchemy_sqlite", "NOT_TESTED"),
+                        "SQLite PAPER" to report.optString("paper_database", "NOT_TESTED"),
+                        "Persistencia entre procesos" to report.optString("paper_database_process_persistence", "NOT_TESTED"),
+                        "Precisión Decimal" to report.optString("decimal_persistence", "NOT_TESTED"),
+                        "Ed25519" to report.optString("ed25519", "NOT_TESTED"),
+                        "Claves confiables" to report.optString("trusted_keys", "NOT_TESTED"),
+                        "Anti-repetición" to report.optString("replay_protection", "NOT_TESTED"),
+                        "Persistencia tras reinicio" to report.optString("persistence", "NOT_TESTED")
+                    )
+                    diagnosticValue.text = buildString {
+                        append(if (report.optBoolean("ok")) "PRUEBA SUPERADA" else "PRUEBA CON FALLOS")
+                        checks.forEach { (name, value) ->
+                            append("\n").append(name).append(": ").append(value)
+                        }
+                        append("\n").append(report.optString("message"))
+                    }
+                    messageValue.text = report.optString("message")
+                    Toast.makeText(this, if (report.optBoolean("ok")) "Diagnóstico completado" else "El diagnóstico detectó un fallo", Toast.LENGTH_LONG).show()
+                }.onFailure { error ->
+                    diagnosticValue.text = "No se pudo ejecutar el diagnóstico: ${error.javaClass.simpleName}"
+                    messageValue.text = error.message ?: "No se pudo cargar el módulo de diagnóstico Python."
+                    Toast.makeText(this, "Diagnóstico Python no disponible", Toast.LENGTH_LONG).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun refreshDashboard() {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                module.callAttr("prepare_local_database", filesDir.absolutePath)
+                readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { renderDashboard(it) }
+                    .onFailure { error ->
+                        handleDashboardSnapshotFailure(error)
+                        if (error !is DashboardSnapshotUnavailableException) {
+                            messageValue.text = error.message ?: "No se pudo actualizar el panel."
+                        }
+                        Toast.makeText(this, "Estado local no disponible; no se usarán datos anteriores", Toast.LENGTH_LONG).show()
+                    }
+                setBusy(false)
+            }
+        }
+    }
+
+
+    private class DashboardSnapshotUnavailableException(cause: Exception) :
+        RuntimeException(cause.message ?: "No se pudo validar el snapshot local.", cause)
+
+    private fun readDashboardSnapshot(read: () -> JSONObject): JSONObject {
+        return try {
+            read()
+        } catch (error: Exception) {
+            throw DashboardSnapshotUnavailableException(error)
+        }
+    }
+
+    private fun handleDashboardSnapshotFailure(error: Throwable) {
+        if (error is DashboardSnapshotUnavailableException) {
+            showDashboardUnavailable(error.cause ?: error)
+        }
+    }
+
+    private fun showDashboardUnavailable(error: Throwable) {
+        dashboardAvailable = false
+        engineValue.text = "NO DISPONIBLE · estado del motor sin verificar"
+        walletValue.text = "NO DISPONIBLE · cartera sin verificar"
+        marketValue.text = "NO DISPONIBLE · cotización/feed sin verificar"
+        analysisValue.text = "BLOQUEADO · snapshot local no validado"
+        technicalValue.text = "NO DISPONIBLE · análisis sin verificar"
+        sessionVwapValue.text = "NO DISPONIBLE · VWAP sin verificar"
+        ordersValue.text = "NO DISPONIBLE · órdenes sin verificar"
+        marketRulesValue.text = "NO DISPONIBLE · reglas sin verificar"
+        costPolicyValue.text = "NO DISPONIBLE · costes sin verificar"
+        riskPolicyValue.text = "NO DISPONIBLE · riesgo sin verificar"
+        latestMarketRuleId = null
+        latestCostPolicyId = null
+        marketRulesValidationButton.visibility = View.GONE
+        marketRulesApprovalButton.visibility = View.GONE
+        costPolicyApprovalButton.visibility = View.GONE
+        cancelOrderButton.isEnabled = false
+        messageValue.text = "El snapshot SQLite fue rechazado o no pudo leerse. No se muestran datos anteriores como si fueran actuales. Motivo: ${error.message ?: error.javaClass.simpleName}. Puedes volver a actualizar el panel."
+    }
+
+    private fun renderDashboard(data: JSONObject) {
+        dashboardAvailable = true
+        engineValue.text = "${data.optString("mode")} · ${data.optString("engine_status")}"
+        val wallet = data.optJSONObject("wallet") ?: JSONObject()
+        if (wallet.optString("status") == "READY") {
+            walletValue.text = "${wallet.optString("balance")} ${wallet.optString("currency")}"
+            walletButton.visibility = View.GONE
+        } else {
+            walletValue.text = "Todavía no creada"
+            walletButton.visibility = View.VISIBLE
+        }
+        renderMarket(data.optJSONObject("market_data") ?: JSONObject())
+        val analysis = data.optJSONObject("analysis") ?: JSONObject()
+        analysisValue.text = when (analysis.optString("status", "BLOCKED")) {
+            "DATA_READY" -> "Datos válidos · estrategia todavía no activada"
+            else -> "Bloqueado · " + analysis.optString("message", "datos no disponibles")
+        }
+        renderTechnicalAnalysis(data.optJSONObject("technical_analysis"))
+        renderSessionVWAP(data.optJSONObject("session_vwap"))
+        renderMarketRules(data.optJSONObject("market_rules"))
+        renderCostPolicy(data.optJSONObject("cost_policy"))
+        renderRiskPolicy(data.optJSONObject("risk_policy"))
+        renderPaperOrders(data.optJSONArray("paper_orders"))
+        messageValue.text = data.optString("message")
+    }
+
+    private fun fetchMarketSnapshot() {
+        setBusy(true)
+        marketValue.text = "Consultando Binance público…"
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(module.callAttr("fetch_and_store_market_ticker", filesDir.absolutePath, "BTCUSDT").toString())
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") == "ERROR") {
+                        Toast.makeText(this, "No hay una cotización nueva válida", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure { error ->
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        marketValue.text = "No se pudo consultar el mercado"
+                        messageValue.text = error.message ?: "No se pudo consultar el mercado."
+                    }
+                    Toast.makeText(this, "Consulta de mercado no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun fetchMarketRules() {
+        setBusy(true)
+        marketRulesValue.text = "Consultando filtros públicos de Binance Spot…"
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "fetch_and_store_public_market_rules",
+                        filesDir.absolutePath,
+                        "BTCUSDT"
+                    ).toString()
+                )
+                val dashboard = readDashboardSnapshot {
+                    JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                }
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "SAVED") {
+                        Toast.makeText(this, "No se actualizaron las reglas; se conserva la última versión", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { error ->
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        marketRulesValue.text = "No se pudieron consultar las reglas."
+                        messageValue.text = error.message ?: "Consulta de reglas no disponible."
+                    }
+                    Toast.makeText(this, "Reglas de mercado no disponibles", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun renderMarketRules(rule: JSONObject?) {
+        if (rule == null) {
+            latestMarketRuleId = null
+            marketRulesValidationButton.visibility = View.GONE
+            marketRulesApprovalButton.visibility = View.GONE
+            marketRulesValue.text = "Sin reglas guardadas. Pulsa Actualizar reglas públicas Spot."
+            return
+        }
+        latestMarketRuleId = rule.optString("rule_id").takeIf { it.isNotBlank() }
+        val ruleStatus = rule.optString("status")
+        val validationStatus = rule.optString("validation_status")
+        marketRulesValidationButton.visibility =
+            if (ruleStatus == "DRAFT" && validationStatus == "PENDING" && latestMarketRuleId != null) View.VISIBLE else View.GONE
+        marketRulesApprovalButton.visibility =
+            if (ruleStatus == "DRAFT" && validationStatus == "VALIDATED" && latestMarketRuleId != null) View.VISIBLE else View.GONE
+        marketRulesValue.text = buildString {
+            append(rule.optString("symbol")).append(" · versión ").append(rule.optInt("version"))
+            append("\nEstado: ").append(rule.optString("status"))
+            append(" / ").append(rule.optString("validation_status"))
+            append("\nTick size: ").append(rule.optString("tick_size"))
+            append("\nStep size: ").append(rule.optString("step_size"))
+            append("\nCantidad mínima: ").append(rule.optString("min_quantity"))
+            append("\nCantidad máxima: ").append(rule.optString("max_quantity"))
+            append("\nNotional mínimo: ").append(rule.optString("min_notional")).append(" USDT")
+            append("\nPrecio mínimo/máximo: ").append(rule.optString("min_price"))
+            append(" / ").append(rule.optString("max_price"))
+            append("\nFuente: ").append(rule.optString("provider"))
+            append("\nCapturadas: ").append(rule.optString("captured_at"))
+            if (ruleStatus == "APPROVED") {
+                append("\nAprobada por: ").append(rule.optString("approved_by"))
+                append("\nMotivo: ").append(rule.optString("approval_reason"))
+                append("\nAprobación solo para PAPER; no autoriza reservas ni ejecución.")
+            } else {
+                append("\nPendiente de revisión humana; no autoriza reservas ni ejecución.")
+            }
+        }
+    }
+
+    private fun validateMarketRules() {
+        val ruleId = latestMarketRuleId
+        if (ruleId == null) {
+            Toast.makeText(this, "No hay una versión de reglas para validar", Toast.LENGTH_SHORT).show()
+            return
+        }
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr("validate_paper_market_rules", filesDir.absolutePath, ruleId).toString()
+                )
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "VALIDATED") {
+                        Toast.makeText(this, "Las reglas no superaron la validación", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { error ->
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudieron validar las reglas."
+                    }
+                    Toast.makeText(this, "Validación no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun showMarketRulesApprovalDialog() {
+        val ruleId = latestMarketRuleId
+        if (ruleId == null) {
+            Toast.makeText(this, "No hay reglas validadas para aprobar", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val actor = EditText(this).apply {
+            hint = "Responsable de la aprobación"
+            setSingleLine(true)
+        }
+        val reason = EditText(this).apply {
+            hint = "Motivo: qué filtros revisaste"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "La aprobación queda registrada localmente y no se puede editar. Comprueba símbolo, tick size, step size, cantidades y notional. Solo prepara reglas para PAPER; no activa reservas ni operaciones."
+                textSize = 14f
+            })
+            addView(actor)
+            addView(reason)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Confirmar aprobación de reglas")
+            .setView(container)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Aprobar reglas", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val approvedBy = actor.text.toString().trim()
+                val approvalReason = reason.text.toString().trim()
+                if (approvedBy.isBlank() || approvalReason.isBlank()) {
+                    Toast.makeText(this, "Responsable y motivo son obligatorios", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                approveMarketRules(ruleId, approvedBy, approvalReason)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun approveMarketRules(ruleId: String, approvedBy: String, reason: String) {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "approve_paper_market_rules",
+                        filesDir.absolutePath,
+                        ruleId,
+                        approvedBy,
+                        reason
+                    ).toString()
+                )
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "APPROVED") {
+                        Toast.makeText(this, "No se aprobaron las reglas", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { error ->
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudieron aprobar las reglas."
+                    }
+                    Toast.makeText(this, "Aprobación no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun showCostPolicyDialog() {
+        val fee = EditText(this).apply {
+            hint = "Comisión (%) según tu tarifa real"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+        }
+        val slippage = EditText(this).apply {
+            hint = "Margen de deslizamiento (%) que deseas simular"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Introduce los porcentajes reales que quieras usar. No hay valores predeterminados. 0.1 significa 0.1%, no 10%. Se guardará un BORRADOR, sin aprobación ni reservas."
+                textSize = 14f
+            })
+            addView(fee)
+            addView(slippage)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Borrador de política de costes")
+            .setView(container)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar borrador", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                try {
+                    if (fee.text.isNullOrBlank() || slippage.text.isNullOrBlank()) {
+                        Toast.makeText(this, "Completa ambos porcentajes", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val feePercent = BigDecimal(fee.text.toString().trim())
+                    val slippagePercent = BigDecimal(slippage.text.toString().trim())
+                    if (feePercent < BigDecimal.ZERO || feePercent >= BigDecimal("100") ||
+                        slippagePercent < BigDecimal.ZERO || slippagePercent >= BigDecimal("100")) {
+                        Toast.makeText(this, "Cada porcentaje debe ser >= 0 y < 100", Toast.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
+                    val feeRate = feePercent.divide(BigDecimal("100")).toPlainString()
+                    val slippageRate = slippagePercent.divide(BigDecimal("100")).toPlainString()
+                    dialog.dismiss()
+                    createCostPolicyDraft(feeRate, slippageRate)
+                } catch (_: NumberFormatException) {
+                    Toast.makeText(this, "Introduce porcentajes numéricos usando punto decimal", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun createCostPolicyDraft(feeRate: String, slippageRate: String) {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "create_paper_cost_policy_draft",
+                        filesDir.absolutePath,
+                        "BTCUSDT",
+                        feeRate,
+                        slippageRate
+                    ).toString()
+                )
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "DRAFT") {
+                        Toast.makeText(this, "No se guardó el borrador", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { error ->
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudo guardar la política de costes."
+                    }
+                    Toast.makeText(this, "Política no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun renderCostPolicy(policy: JSONObject?) {
+        if (policy == null) {
+            latestCostPolicyId = null
+            costPolicyApprovalButton.visibility = View.GONE
+            costPolicyValue.text = "Sin política. Introduce tus porcentajes reales para crear un borrador."
+            return
+        }
+        latestCostPolicyId = policy.optString("policy_id").takeIf { it.isNotBlank() }
+        costPolicyApprovalButton.visibility =
+            if (policy.optString("status") == "DRAFT" && latestCostPolicyId != null) View.VISIBLE else View.GONE
+        val feePercent = runCatching { BigDecimal(policy.optString("fee_rate")).multiply(BigDecimal("100")).stripTrailingZeros().toPlainString() }.getOrDefault("—")
+        val slippagePercent = runCatching { BigDecimal(policy.optString("slippage_buffer_rate")).multiply(BigDecimal("100")).stripTrailingZeros().toPlainString() }.getOrDefault("—")
+        costPolicyValue.text = buildString {
+            append(policy.optString("symbol")).append(" · versión ").append(policy.optInt("version"))
+            append("\nEstado: ").append(policy.optString("status"))
+            append("\nComisión: ").append(feePercent).append("%")
+            append("\nDeslizamiento: ").append(slippagePercent).append("%")
+            append("\nCreada: ").append(policy.optString("created_at"))
+            append("\nAún no aprobada: no autoriza reservas ni ejecución.")
+        }
+    }
+
+    private fun renderRiskPolicy(snapshot: JSONObject?) {
+        val risk = snapshot ?: JSONObject()
+        val latest = risk.optJSONObject("latest")
+        val approved = risk.optJSONObject("approved")
+        if (latest == null) {
+            riskPolicyValue.text = "No configurada. No se han definido límites de riesgo."
+            return
+        }
+        riskPolicyValue.text = buildString {
+            append("Versión ").append(latest.optInt("version"))
+            append("\nEstado: ").append(latest.optString("status"))
+            append(" / ").append(latest.optString("validation_status"))
+            append("\nRiesgo máximo por operación: ").append(latest.optString("max_risk_per_trade_percent")).append("%")
+            append("\nExposición máxima: ").append(latest.optString("max_open_exposure_percent")).append("%")
+            append("\nPérdida diaria máxima: ").append(latest.optString("max_daily_loss_percent")).append("%")
+            append("\nÓrdenes abiertas máximas: ").append(latest.optInt("max_open_orders"))
+            append("\nAntigüedad máxima de cotización: ").append(latest.optInt("max_quote_age_seconds")).append(" s")
+            append("\nSpread máximo: ").append(latest.optString("max_spread_bps")).append(" bps")
+            append("\nSímbolos: ").append(latest.optString("allowed_symbols_json"))
+            append("\nTipos de orden: ").append(latest.optString("allowed_order_types_json"))
+            if (approved != null) {
+                append("\nAprobada por: ").append(approved.optString("approved_by"))
+                append("\nMotivo: ").append(approved.optString("approval_reason"))
+            } else {
+                append("\nSin política aprobada.")
+            }
+            append("\nSolo lectura: no autoriza reservas, órdenes ni ejecución.")
+        }
+    }
+
+    private fun showCostPolicyApprovalDialog() {
+        val policyId = latestCostPolicyId
+        if (policyId == null) {
+            Toast.makeText(this, "No hay un borrador para aprobar", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val actor = EditText(this).apply {
+            hint = "Responsable de la aprobación"
+            setSingleLine(true)
+        }
+        val reason = EditText(this).apply {
+            hint = "Motivo: cómo verificaste comisión y margen"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Esta acción registra una aprobación local e inmutable para PAPER. Comprueba antes que la comisión coincide con tu tarifa actual de Binance y que el margen de deslizamiento es una decisión consciente. No activa reservas ni operaciones."
+                textSize = 14f
+            })
+            addView(actor)
+            addView(reason)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Confirmar aprobación de costes")
+            .setView(container)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Aprobar política", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val approvedBy = actor.text.toString().trim()
+                val approvalReason = reason.text.toString().trim()
+                if (approvedBy.isBlank() || approvalReason.isBlank()) {
+                    Toast.makeText(this, "Responsable y motivo son obligatorios", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                approveCostPolicy(policyId, approvedBy, approvalReason)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun approveCostPolicy(policyId: String, approvedBy: String, reason: String) {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "approve_paper_cost_policy",
+                        filesDir.absolutePath,
+                        policyId,
+                        approvedBy,
+                        reason
+                    ).toString()
+                )
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "APPROVED") {
+                        Toast.makeText(this, "No se aprobó la política", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { error ->
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudo aprobar la política."
+                    }
+                    Toast.makeText(this, "Aprobación no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun analyzeMarketHistory() {
+        setBusy(true)
+        technicalValue.text = "Descargando y validando velas públicas…"
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "fetch_and_analyze_market_history",
+                        filesDir.absolutePath,
+                        "BTCUSDT",
+                        "1m",
+                        500
+                    ).toString()
+                )
+                val dashboard = readDashboardSnapshot {
+                    JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                }
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "READY") {
+                        Toast.makeText(this, "No se pudo actualizar el análisis", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure { error ->
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudo analizar el mercado."
+                    }
+                    Toast.makeText(this, "Análisis no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+
+    private fun calculateSessionVWAP() {
+        setBusy(true)
+        sessionVwapValue.text = "Descargando y validando todas las velas cerradas de la sesión UTC…"
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "fetch_and_store_session_vwap",
+                        filesDir.absolutePath,
+                        "BTCUSDT"
+                    ).toString()
+                )
+                val dashboard = readDashboardSnapshot {
+                    JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                }
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "READY") {
+                        Toast.makeText(this, "VWAP no actualizado; no se guardó un resultado parcial", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure { error ->
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudo calcular el VWAP de sesión."
+                    }
+                    Toast.makeText(this, "VWAP de sesión no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun renderTechnicalAnalysis(data: JSONObject?) {
+        if (data == null) {
+            technicalValue.text = "Sin análisis local guardado. Pulsa Analizar mercado."
+            return
+        }
+        val indicators = data.optJSONObject("indicators") ?: JSONObject()
+        technicalValue.text = buildString {
+            val freshness = data.optString("freshness_status", "UNKNOWN")
+            append("Estado del análisis: ").append(freshness)
+            append(" · antigüedad: ").append(data.optLong("age_ms")).append(" ms")
+            append("\nVelas cerradas: ").append(data.optInt("bar_count"))
+            append("\nÚltimo cierre: ").append(data.optString("last_close")).append(" USDT")
+            append("\nRSI(14): ").append(indicators.optString("rsi_14"))
+            append("\nEMA(12): ").append(indicators.optString("ema_12"))
+            append("\nEMA(26): ").append(indicators.optString("ema_26"))
+            append("\nEMA(50): ").append(if (indicators.isNull("ema_50")) "Calentando" else indicators.optString("ema_50"))
+            append("\nEMA(200): ").append(if (indicators.isNull("ema_200")) "Calentando (requiere 200 velas)" else indicators.optString("ema_200"))
+            append("\nATR(14): ").append(indicators.optString("atr_14"))
+            append("\nATR porcentual: ").append(if (indicators.isNull("atr_percent")) "No disponible" else indicators.optString("atr_percent") + "%")
+            append("\nAmplitud Bollinger: ").append(if (indicators.isNull("bollinger_bandwidth_percent")) "Calentando" else indicators.optString("bollinger_bandwidth_percent") + "%")
+            append("\nEstructura EMA: ").append(indicators.optString("directional_structure", "NO CALCULADA"))
+            append("\nPresión direccional DI: ").append(indicators.optString("directional_pressure", "NO CALCULADA"))
+            append("\nRégimen global: INDETERMINATE (sin calibración)")
+            append("\nDI+(14): ").append(if (indicators.isNull("di_plus_14")) "Sin calcular; vuelve a analizar" else indicators.optString("di_plus_14"))
+            append("\nDI-(14): ").append(if (indicators.isNull("di_minus_14")) "Sin calcular; vuelve a analizar" else indicators.optString("di_minus_14"))
+            append("\nDX(14): ").append(if (indicators.isNull("dx_14")) "Sin calcular; vuelve a analizar" else indicators.optString("dx_14"))
+            append("\nADX(14): ").append(if (indicators.isNull("adx_14")) "Sin calcular; vuelve a analizar (requiere 28 velas)" else indicators.optString("adx_14"))
+            append("\nBollinger SMA(20): ").append(if (indicators.isNull("bollinger_middle_20")) "Sin calcular; vuelve a analizar" else indicators.optString("bollinger_middle_20"))
+            append("\nBollinger superior (20, 2): ").append(if (indicators.isNull("bollinger_upper_20_2")) "Sin calcular; vuelve a analizar" else indicators.optString("bollinger_upper_20_2"))
+            append("\nBollinger inferior (20, 2): ").append(if (indicators.isNull("bollinger_lower_20_2")) "Sin calcular; vuelve a analizar" else indicators.optString("bollinger_lower_20_2"))
+            append("\nMACD: ").append(indicators.optString("macd_12_26"))
+            append("\nSeñal MACD(9): ").append(indicators.optString("macd_signal_9"))
+            append("\nHistograma: ").append(indicators.optString("macd_histogram"))
+            append("\nVolumen base última vela: ").append(if (indicators.isNull("volume_base_last")) "No disponible" else indicators.optString("volume_base_last"))
+            append("\nMedia volumen base 20 velas previas: ").append(if (indicators.isNull("volume_base_sma20_previous")) "Calentando" else indicators.optString("volume_base_sma20_previous"))
+            append("\nVolumen relativo (20 previas): ").append(if (indicators.isNull("relative_volume20")) "No disponible" else indicators.optString("relative_volume20"))
+            append("\nEstado volumen: ").append(indicators.optString("volume_status", "NO CALCULADO"))
+            append("\nRango previo 20 velas: ").append(indicators.optString("range_low20", "—"))
+                .append(" – ").append(indicators.optString("range_high20", "—"))
+            append("\nCierre vs rango previo: ").append(indicators.optString("range_position", "NO CALCULADO"))
+            append("\nÚltima vela: ").append(data.optString("last_closed_at"))
+            append("\nCalculado: ").append(data.optString("calculated_at"))
+            append("\nSin señal ni autorización de operaciones.")
+        }
+    }
+
+
+    private fun renderSessionVWAP(data: JSONObject?) {
+        if (data == null) {
+            sessionVwapValue.text = "VWAP no disponible · todavía no hay una sesión calculada."
+            return
+        }
+        val freshness = data.optString("freshness_status", "UNKNOWN")
+        val status = data.optString("status", "NOT_AVAILABLE")
+        sessionVwapValue.text = buildString {
+            append("Estado: ").append(freshness)
+            if (status == "READY" && freshness == "FRESH" && !data.isNull("value")) {
+                append("\nVWAP: ").append(data.optString("value")).append(" USDT")
+            } else {
+                append("\nValor no disponible; no se reutiliza un cálculo antiguo.")
+            }
+            append("\nAnclaje: ").append(data.optString("session_start")).append(" UTC")
+            append("\nÚltima vela cerrada: ").append(data.optString("last_candle_close"))
+            append("\nVelas: ").append(data.optInt("candle_count"))
+                .append(" / ").append(data.optInt("expected_count"))
+            if (!data.isNull("base_volume")) {
+                append("\nVolumen base acumulado: ").append(data.optString("base_volume"))
+            }
+            if (!data.isNull("error_code")) {
+                append("\nCódigo: ").append(data.optString("error_code"))
+            }
+            append("\nIndicador informativo; no genera señales ni órdenes.")
+        }
+    }
+
+    private fun renderMarket(data: JSONObject) {
+        val quote = data.optJSONObject("latest_quote")
+        val health = data.optJSONObject("feed_health") ?: JSONObject()
+        val feedStatus = health.optString("status", "NOT_CONNECTED")
+        marketValue.text = if (quote == null) {
+            "Sin cotizaciones guardadas\\nEstado del feed: $feedStatus"
+        } else {
+            buildString {
+                append("Última cotización guardada\\n")
+                append("Último: ").append(quote.optString("last")).append(" USDT")
+                append("\nBid: ").append(quote.optString("bid"))
+                append(" · Ask: ").append(quote.optString("ask"))
+                append("\nRecibida hace ").append(quote.optLong("age_ms")).append(" ms")
+                append("\nEvento: ").append(quote.optString("source_event_at"))
+                append("\nEstado del feed: ").append(feedStatus)
+            }
+        }
+    }
+
+    private fun showCreateWalletDialog() {
+        val amountInput = EditText(this).apply {
+            hint = "Ejemplo: 1000.00"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Define el saldo virtual inicial en USDT. No es un depósito real."
+                textSize = 14f
+            })
+            addView(amountInput)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Nueva cartera PAPER")
+            .setView(container)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Crear", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val amount = amountInput.text.toString().trim()
+                if (amount.isEmpty()) {
+                    amountInput.error = "Introduce un saldo virtual"
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                createWallet(amount)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun createWallet(amount: String) {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                module.callAttr("create_paper_wallet", filesDir.absolutePath, amount)
+                readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess {
+                    renderDashboard(it)
+                    Toast.makeText(this, "Cartera PAPER creada", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    handleDashboardSnapshotFailure(it)
+                    if (it !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = it.message ?: "No se pudo crear la cartera."
+                    }
+                    Toast.makeText(this, "No se pudo crear: ${it.message ?: "importe no válido"}", Toast.LENGTH_LONG).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+
+    private fun renderPaperOrders(orders: org.json.JSONArray?) {
+        if (orders == null || orders.length() == 0) {
+            ordersValue.text = "Todavía no hay órdenes PAPER locales."
+            cancelOrderButton.isEnabled = false
+            return
+        }
+        val lines = mutableListOf<String>()
+        var hasPending = false
+        for (index in 0 until orders.length()) {
+            val order = orders.optJSONObject(index) ?: continue
+            lines.add(
+                "${order.optString("symbol")} · ${order.optString("trade_action")} · " +
+                    "${order.optString("quantity")} · ${order.optString("status")} · v${order.optInt("version")}"
+            )
+            if (order.optString("status") == "AWAITING_PRICE") hasPending = true
+        }
+        ordersValue.text = lines.joinToString("\n")
+        cancelOrderButton.isEnabled = hasPending
+    }
+
+    private fun showCreateOrderDialog() {
+        val quantity = EditText(this).apply {
+            hint = "Cantidad BTC, por ejemplo 0.001"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val stop = EditText(this).apply {
+            hint = "Stop de referencia, por ejemplo 60000"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val limit = EditText(this).apply {
+            hint = "Precio límite, por ejemplo 65000"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "Se guardará una intención BUY/LONG para BTCUSDT. No reserva saldo ni ejecuta operaciones."
+                textSize = 14f
+            })
+            addView(quantity)
+            addView(stop)
+            addView(limit)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Nueva orden PAPER LIMIT")
+            .setView(container)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar intención", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (quantity.text.isNullOrBlank() || stop.text.isNullOrBlank() || limit.text.isNullOrBlank()) {
+                    Toast.makeText(this, "Completa cantidad, stop y límite", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                createPaperOrder(quantity.text.toString(), stop.text.toString(), limit.text.toString())
+            }
+        }
+        dialog.show()
+    }
+
+    private fun createPaperOrder(quantity: String, stop: String, limit: String) {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "create_paper_order",
+                        filesDir.absolutePath,
+                        "BTCUSDT",
+                        "LIMIT",
+                        quantity,
+                        stop,
+                        "android-order-create-${UUID.randomUUID()}",
+                        limit
+                    ).toString()
+                )
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = "Intención PAPER guardada: ${response.optString("status")}. No se ejecutó."
+                }.onFailure { error ->
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = "No se pudo guardar la orden: ${error.message ?: error.javaClass.simpleName}"
+                    }
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun cancelFirstPendingOrder() {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val dashboard = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
+                val orders = dashboard.optJSONArray("paper_orders") ?: org.json.JSONArray()
+                var pendingId: String? = null
+                for (index in 0 until orders.length()) {
+                    val order = orders.optJSONObject(index) ?: continue
+                    if (order.optString("status") == "AWAITING_PRICE") {
+                        pendingId = order.optString("order_id")
+                        break
+                    }
+                }
+                if (pendingId == null) throw IllegalStateException("No hay órdenes pendientes para cancelar.")
+                val response = JSONObject(
+                    module.callAttr(
+                        "cancel_paper_order",
+                        filesDir.absolutePath,
+                        pendingId,
+                        "android-order-cancel-${UUID.randomUUID()}"
+                    ).toString()
+                )
+                val refreshed = readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
+                Pair(response, refreshed)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = "Orden cancelada: ${response.optString("status")}."
+                }.onFailure { error ->
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        messageValue.text = error.message ?: "No se pudo cancelar la orden."
+                    }
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+
+    private fun setBusy(busy: Boolean) {
+        refreshButton.isEnabled = !busy
+        diagnosticButton.isEnabled = !busy
+        walletButton.isEnabled = !busy && dashboardAvailable
+        marketButton.isEnabled = !busy && dashboardAvailable
+        marketRulesButton.isEnabled = !busy && dashboardAvailable
+        marketRulesValidationButton.isEnabled = !busy && dashboardAvailable
+        marketRulesApprovalButton.isEnabled = !busy && dashboardAvailable
+        costPolicyButton.isEnabled = !busy && dashboardAvailable
+        costPolicyApprovalButton.isEnabled = !busy && dashboardAvailable
+        technicalButton.isEnabled = !busy && dashboardAvailable
+        sessionVwapButton.isEnabled = !busy && dashboardAvailable
+        orderButton.isEnabled = !busy && dashboardAvailable
+        cancelOrderButton.isEnabled = !busy && dashboardAvailable && cancelOrderButton.isEnabled
+    }
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
     }
 }

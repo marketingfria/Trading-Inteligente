@@ -5,7 +5,7 @@ DATABASE_URL, create an engine, or instantiate SessionLocal.
 """
 from dataclasses import dataclass
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.base import Base  # noqa: F401
@@ -46,6 +46,15 @@ def create_database_runtime(database_url: str) -> DatabaseRuntime:
         engine_options["connect_args"] = {"check_same_thread": False}
 
     database_engine = create_engine(normalized_url, **engine_options)
+    if database_engine.dialect.name == "sqlite":
+        # SQLite parses FK declarations but does not enforce them unless this
+        # pragma is enabled on every DBAPI connection (including pooled ones).
+        @event.listens_for(database_engine, "connect")
+        def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
     factory = sessionmaker(
         bind=database_engine,
         autoflush=False,

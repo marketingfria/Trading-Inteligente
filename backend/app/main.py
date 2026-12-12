@@ -22,6 +22,7 @@ from app.services.authenticated_backtest_service import AuthenticatedBacktestSer
 from app.services.market_data_service import MarketDataService
 from app.services.market_data_health_service import MarketDataHealthService
 from app.services.application_runtime import create_application_runtime
+from app.adapters.domain_contracts import ledger_movement_to_domain, risk_check_to_domain, virtual_portfolio_to_domain
 from app.services.portfolio_service import (
     IdempotencyConflictError,
     InsufficientBalanceError,
@@ -267,6 +268,7 @@ def create_app(
                 "rejected_messages": 0,
                 "reconnects": 0,
                 "last_message_at": None,
+                "last_message_at_by_symbol": {},
                 "last_error": None,
             }
         feed = stream.status()
@@ -281,6 +283,10 @@ def create_app(
             "rejected_messages": feed.rejected_messages,
             "reconnects": feed.reconnects,
             "last_message_at": feed.last_message_at,
+            "last_message_at_by_symbol": {
+                symbol: timestamp.isoformat()
+                for symbol, timestamp in feed.last_message_at_by_symbol.items()
+            },
             "last_error": feed.last_error,
         }
 
@@ -304,6 +310,9 @@ def create_app(
             connected=bool(feed_status and feed_status.connected),
             feed_active=task is not None and not task.done(),
             last_message_at=feed_status.last_message_at if feed_status else None,
+            last_message_at_by_symbol=(
+                feed_status.last_message_at_by_symbol if feed_status else {}
+            ),
         )
 
     @application.post(
@@ -314,7 +323,7 @@ def create_app(
     )
     def create_portfolio(request: CreatePortfolioRequest, http_request: Request) -> PortfolioResponse:
         try:
-            return http_request.app.state.portfolio_service.create(request)
+            return http_request.app.state.portfolio_service.create(virtual_portfolio_to_domain(request))
         except PortfolioAlreadyExistsError:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -339,7 +348,7 @@ def create_app(
     @application.post("/api/v1/portfolio/deposits", response_model=PortfolioResponse, tags=["Cartera virtual"])
     def deposit_to_portfolio(request: LedgerMovementRequest, http_request: Request) -> PortfolioResponse:
         try:
-            return http_request.app.state.portfolio_service.deposit(request)
+            return http_request.app.state.portfolio_service.deposit(ledger_movement_to_domain(request))
         except PortfolioNotFoundError:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
         except IdempotencyConflictError:
@@ -353,7 +362,7 @@ def create_app(
     @application.post("/api/v1/portfolio/withdrawals", response_model=PortfolioResponse, tags=["Cartera virtual"])
     def withdraw_from_portfolio(request: LedgerMovementRequest, http_request: Request) -> PortfolioResponse:
         try:
-            return http_request.app.state.portfolio_service.withdraw(request)
+            return http_request.app.state.portfolio_service.withdraw(ledger_movement_to_domain(request))
         except PortfolioNotFoundError:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existe una cartera virtual.")
         except InsufficientBalanceError:
@@ -387,7 +396,7 @@ def create_app(
     )
     def risk_position_size(request: RiskCheckRequest, http_request: Request) -> RiskCheckResponse:
         try:
-            return http_request.app.state.risk_assessment_service.assess(request)
+            return http_request.app.state.risk_assessment_service.assess(risk_check_to_domain(request))
         except PortfolioMissingForRiskError:
             raise HTTPException(status_code=404, detail="Primero debes crear la cartera virtual.")
         except Exception as exc:

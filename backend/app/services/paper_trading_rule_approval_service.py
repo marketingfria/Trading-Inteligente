@@ -36,11 +36,14 @@ class TradingRuleSnapshot:
     id: UUID
     symbol: str
     quote_currency: str
+    base_asset: str | None
     version: int
     provider: str
     source_reference: str
     captured_at: datetime
     tick_size: Decimal
+    min_price: Decimal | None
+    max_price: Decimal | None
     step_size: Decimal
     min_quantity: Decimal
     max_quantity: Decimal
@@ -69,10 +72,13 @@ class PaperTradingRuleApprovalService:
         *,
         symbol: str,
         quote_currency: str,
+        base_asset: str | None = None,
         provider: str,
         source_reference: str,
         captured_at: datetime,
         tick_size: Decimal,
+        min_price: Decimal,
+        max_price: Decimal,
         step_size: Decimal,
         min_quantity: Decimal,
         max_quantity: Decimal,
@@ -86,17 +92,20 @@ class PaperTradingRuleApprovalService:
         normalized_quote = quote_currency.strip().upper()
         source_provider = provider.strip()
         source_ref = source_reference.strip()
+        normalized_base = base_asset.strip().upper() if isinstance(base_asset, str) else ""
         if (
             not normalized_symbol or len(normalized_symbol) > 32
             or normalized_quote != "USDT"
-            or not normalized_symbol.endswith(normalized_quote)
+            or not normalized_base or len(normalized_base) > 20
+            or normalized_base == normalized_quote
+            or not normalized_base.isascii() or not normalized_base.isalnum()
             or not source_provider or len(source_provider) > 32
             or not source_ref or len(source_ref) > 500
             or not isinstance(captured_at, datetime)
             or validation_status not in {"PENDING", "VALIDATED"}
         ):
             raise TradingRuleInputError(
-                "Símbolo USDT, proveedor, referencia de fuente y captura UTC son obligatorios."
+                "Símbolo Spot USDT, activo base explícito, proveedor, referencia de fuente y captura UTC son obligatorios."
             )
 
         percent_values = (percent_price_multiplier_up, percent_price_multiplier_down, percent_price_avg_price_mins)
@@ -118,11 +127,26 @@ class PaperTradingRuleApprovalService:
                 raise TradingRuleInputError("PERCENT_PRICE contiene parámetros inválidos.")
             validation_status = "PENDING"
 
-        numeric_values = (tick_size, step_size, min_quantity, max_quantity, min_notional)
+        numeric_values = (tick_size, min_price, max_price, step_size, min_quantity, max_quantity, min_notional)
+        if (
+            not isinstance(min_price, Decimal) or not min_price.is_finite() or min_price < 0
+            or not isinstance(max_price, Decimal) or not max_price.is_finite() or max_price < 0
+            or (max_price > 0 and min_price > max_price)
+        ):
+            raise TradingRuleInputError("PRICE_FILTER requiere min_price/max_price capturados y coherentes; cero indica límite desactivado.")
         if any(not isinstance(value, Decimal) or not value.is_finite() for value in numeric_values):
             raise TradingRuleInputError("Todos los filtros deben ser Decimal finitos.")
+        if any(
+            value.as_tuple().exponent < -8
+            or len(value.as_tuple().digits) > 24
+            or max(0, len(value.as_tuple().digits) + value.as_tuple().exponent) > 16
+            for value in numeric_values
+        ):
+            raise TradingRuleInputError(
+                "Los filtros superan la precisión Numeric(24,8) soportada."
+            )
         if (
-            tick_size <= 0 or step_size <= 0 or min_quantity <= 0
+            tick_size <= 0 or min_price < 0 or max_price < 0 or (max_price > 0 and min_price > max_price) or step_size <= 0 or min_quantity <= 0
             or max_quantity < min_quantity or min_notional <= 0
         ):
             raise TradingRuleInputError("Los filtros deben ser positivos y los límites coherentes.")
@@ -140,6 +164,7 @@ class PaperTradingRuleApprovalService:
                     id=str(uuid4()),
                     symbol=normalized_symbol,
                     quote_currency=normalized_quote,
+                    base_asset=normalized_base,
                     version=(latest_version or 0) + 1,
                     provider=source_provider,
                     source_reference=source_ref,
@@ -149,6 +174,8 @@ class PaperTradingRuleApprovalService:
                     min_quantity=min_quantity,
                     max_quantity=max_quantity,
                     min_notional=min_notional,
+                    min_price=min_price,
+                    max_price=max_price,
                     percent_price_multiplier_up=percent_price_multiplier_up,
                     percent_price_multiplier_down=percent_price_multiplier_down,
                     percent_price_avg_price_mins=percent_price_avg_price_mins,
@@ -263,11 +290,14 @@ class PaperTradingRuleApprovalService:
             id=UUID(rule.id),
             symbol=rule.symbol,
             quote_currency=rule.quote_currency,
+            base_asset=rule.base_asset,
             version=rule.version,
             provider=rule.provider,
             source_reference=rule.source_reference,
             captured_at=rule.captured_at,
             tick_size=rule.tick_size,
+            min_price=rule.min_price,
+            max_price=rule.max_price,
             step_size=rule.step_size,
             min_quantity=rule.min_quantity,
             max_quantity=rule.max_quantity,
@@ -285,7 +315,7 @@ class PaperTradingRuleApprovalService:
 
     @staticmethod
     def _utc(value: datetime) -> datetime:
-        if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise TradingRuleInputError("El timestamp debe incluir una zona horaria explícita.")
         return value.astimezone(timezone.utc)
 

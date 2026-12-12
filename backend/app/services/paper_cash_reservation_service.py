@@ -11,6 +11,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.db.models import (
     LedgerEntryModel,
     PaperCashReservationModel,
+    PaperCashReservationMovementModel,
+    PaperCashReservationStateModel,
+    PaperOrderLifecycleModel,
     PaperOrderModel,
     PaperTradingRuleModel,
     PortfolioModel,
@@ -93,6 +96,8 @@ class PaperCashReservationSnapshot:
     min_quantity: Decimal
     max_quantity: Decimal
     min_notional: Decimal
+    min_price: Decimal | None
+    max_price: Decimal | None
     created_at: datetime
     resolved_at: datetime | None
     percent_price_evidence: dict | None
@@ -162,13 +167,25 @@ class PaperCashReservationService:
                 raise CashReservationTradingRuleNotApprovedError(
                     "Existe más de una regla de mercado APPROVED para el símbolo."
                 )
+            pre_lifecycle = pre_session.scalar(
+                select(PaperOrderLifecycleModel).where(
+                    PaperOrderLifecycleModel.order_id == pre_order.id
+                )
+            )
+            if pre_lifecycle is None:
+                raise CashReservationOrderStateError(
+                    "La orden no tiene una proyección de lifecycle verificable."
+                )
             pre_rule = (
                 PaperTradingRuleApprovalService._snapshot(pre_rule_rows[0])
                 if pre_rule_rows else None
             )
             order_snapshot = (
                 pre_order.symbol, pre_order.side, pre_order.order_type,
-                pre_order.quantity, pre_order.limit_price, pre_order.status,
+                pre_order.quantity, pre_order.limit_price,
+            )
+            lifecycle_snapshot = (
+                pre_lifecycle.id, pre_lifecycle.status, pre_lifecycle.version,
             )
 
         percent_price_evidence = None
@@ -254,9 +271,21 @@ class PaperCashReservationService:
                 if existing_for_order is not None:
                     raise CashReservationAlreadyExistsError
 
-                if order.status != "AWAITING_PRICE":
+                lifecycle = session.scalar(
+                    select(PaperOrderLifecycleModel)
+                    .where(PaperOrderLifecycleModel.order_id == order.id)
+                    .with_for_update()
+                )
+                if lifecycle is None or lifecycle.status != "AWAITING_PRICE":
                     raise CashReservationOrderStateError(
-                        "Solo se reservan órdenes pendientes de precio."
+                        "Solo se reservan órdenes AWAITING_PRICE según su lifecycle."
+                    )
+                current_lifecycle_snapshot = (
+                    lifecycle.id, lifecycle.status, lifecycle.version,
+                )
+                if current_lifecycle_snapshot != lifecycle_snapshot:
+                    raise CashReservationOrderStateError(
+                        "El lifecycle cambió durante la consulta; vuelve a intentarlo."
                     )
 
                 estimate = self._estimate_service.estimate_in_session(
@@ -282,7 +311,7 @@ class PaperCashReservationService:
                 rule = rule_rows[0]
                 current_order_snapshot = (
                     order.symbol, order.side, order.order_type,
-                    order.quantity, order.limit_price, order.status,
+                    order.quantity, order.limit_price,
                 )
                 if current_order_snapshot != order_snapshot:
                     raise CashReservationPercentPriceError(
@@ -302,6 +331,8 @@ class PaperCashReservationService:
                     or current_rule_snapshot.percent_price_multiplier_up != pre_rule.percent_price_multiplier_up
                     or current_rule_snapshot.percent_price_multiplier_down != pre_rule.percent_price_multiplier_down
                     or current_rule_snapshot.percent_price_avg_price_mins != pre_rule.percent_price_avg_price_mins
+                    or current_rule_snapshot.min_price != pre_rule.min_price
+                    or current_rule_snapshot.max_price != pre_rule.max_price
                     or current_rule_snapshot.captured_at != pre_rule.captured_at
                 ):
                     raise CashReservationPercentPriceError(
@@ -359,6 +390,8 @@ class PaperCashReservationService:
                     min_quantity=rule.min_quantity,
                     max_quantity=rule.max_quantity,
                     min_notional=rule.min_notional,
+                    min_price=rule.min_price,
+                    max_price=rule.max_price,
                     percent_price_evidence=percent_price_evidence,
                     amount=estimate.required_cash,
                     currency=estimate.quote_currency,
@@ -368,6 +401,31 @@ class PaperCashReservationService:
                     resolved_at=None,
                 )
                 session.add(reservation)
+                session.flush()
+
+                existing_state = session.scalar(
+                    select(PaperCashReservationStateModel)
+                    .where(PaperCashReservationStateModel.reservation_id == reservation.id)
+                    .with_for_update()
+                )
+                if existing_state is not None:
+                    raise CashReservationLedgerInvariantError(
+                        "Ya existe una proyección para una reserva recién creada."
+                    )
+                session.add(PaperCashReservationMovementModel(
+                    id=str(uuid4()), reservation_id=reservation.id, order_id=order.id,
+                    movement_sequence=1, movement_type="RESERVED",
+                    amount=reservation.amount, currency=reservation.currency,
+                    fill_id=None, execution_event_id=None,
+                    idempotency_key=f"reserve:{reservation.id}:initial",
+                    reason="Reserva inicial de efectivo para orden PAPER; no autoriza ejecución.",
+                    created_at=now,
+                ))
+                session.add(PaperCashReservationStateModel(
+                    id=str(uuid4()), reservation_id=reservation.id,
+                    status="ACTIVE", remaining_amount=reservation.amount,
+                    version=1, updated_at=now,
+                ))
                 session.flush()
                 return self._snapshot(reservation)
         except IntegrityError as exc:
@@ -469,6 +527,8 @@ class PaperCashReservationService:
             min_quantity=reservation.min_quantity,
             max_quantity=reservation.max_quantity,
             min_notional=reservation.min_notional,
+            min_price=reservation.min_price,
+            max_price=reservation.max_price,
             created_at=reservation.created_at,
             resolved_at=reservation.resolved_at,
             percent_price_evidence=reservation.percent_price_evidence,

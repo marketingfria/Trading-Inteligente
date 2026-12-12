@@ -6,7 +6,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models import LedgerEntryModel, PaperPositionModel, PortfolioModel, RiskAssessmentModel
-from app.schemas.risk import RiskAssessmentHistoryResponse, RiskAssessmentSummary, RiskCheckRequest, RiskCheckResponse
+from app.schemas.risk import RiskAssessmentHistoryResponse, RiskAssessmentSummary, RiskCheckResponse
+from trading_engine.domain_contracts import RiskCheck
 
 RISK_LIMIT_PERCENT = Decimal("1.00")
 MAX_EXPOSURE_PERCENT = Decimal("10.00")
@@ -29,15 +30,15 @@ def _ceil(value: Decimal, precision: Decimal) -> Decimal:
 
 
 def calculate_position_size(
-    request: RiskCheckRequest, *, equity: Decimal, existing_exposure: Decimal
+    request: RiskCheck, *, ledger_cash: Decimal, existing_exposure: Decimal
 ) -> RiskCheckResponse:
-    """Pure informational calculation using equity/exposure supplied by the trusted service layer."""
+    """Pure informational calculation using ledger cash and recorded position notional."""
     risk_per_unit = abs(request.entry_price - request.stop_price)
     cost_bps = request.round_trip_fee_bps + request.round_trip_spread_bps + request.round_trip_slippage_bps
     estimated_cost_per_unit = request.entry_price * cost_bps / BASIS_POINTS
     risk_and_cost_per_unit = risk_per_unit + estimated_cost_per_unit
-    risk_budget = _floor(equity * RISK_LIMIT_PERCENT / HUNDRED, MONEY_PRECISION)
-    max_notional = _floor(equity * MAX_EXPOSURE_PERCENT / HUNDRED, MONEY_PRECISION)
+    risk_budget = _floor(ledger_cash * RISK_LIMIT_PERCENT / HUNDRED, MONEY_PRECISION)
+    max_notional = _floor(ledger_cash * MAX_EXPOSURE_PERCENT / HUNDRED, MONEY_PRECISION)
     remaining_exposure = max(Decimal("0"), max_notional - existing_exposure)
     quantity_by_risk = _floor(risk_budget / risk_and_cost_per_unit, QUANTITY_PRECISION)
     max_quantity_by_exposure = _floor(remaining_exposure / request.entry_price, QUANTITY_PRECISION)
@@ -47,7 +48,9 @@ def calculate_position_size(
     estimated_total_cost = _ceil(suggested_quantity * estimated_cost_per_unit, MONEY_PRECISION)
     estimated_total_loss = _ceil(suggested_quantity * (risk_per_unit + estimated_cost_per_unit), MONEY_PRECISION)
     return RiskCheckResponse(
-        equity_used=equity,
+        ledger_cash_used=ledger_cash,
+        valuation_basis="LEDGER_CASH_ONLY",
+        exposure_basis="RECORDED_POSITION_NOTIONAL",
         risk_limit_percent=RISK_LIMIT_PERCENT,
         max_risk_amount=risk_budget,
         risk_per_unit=risk_per_unit,
@@ -62,7 +65,7 @@ def calculate_position_size(
         estimated_stop_loss=estimated_stop_loss,
         estimated_total_cost=estimated_total_cost,
         estimated_total_loss=estimated_total_loss,
-        message="Cálculo informativo basado en cartera y posiciones persistidas. No crea ni aprueba órdenes.",
+        message="Cálculo informativo basado solo en efectivo del ledger y nominal de posiciones registradas; no representa equity total ni autoriza órdenes.",
     )
 
 
@@ -72,7 +75,7 @@ class RiskAssessmentService:
             raise ValueError("session_factory es obligatorio para RiskAssessmentService.")
         self._session_factory = session_factory
 
-    def assess(self, request: RiskCheckRequest) -> RiskCheckResponse:
+    def assess(self, request: RiskCheck) -> RiskCheckResponse:
         assessment_id = uuid4()
         created_at = datetime.now(timezone.utc)
         with self._session_factory.begin() as session:
@@ -90,7 +93,7 @@ class RiskAssessmentService:
                     LedgerEntryModel.portfolio_id == portfolio.id
                 )
             )
-            equity = Decimal(str(balance or 0))
+            ledger_cash = Decimal(str(balance or 0))
             exposure_value = session.scalar(
                 select(func.coalesce(func.sum(PaperPositionModel.notional_usdt), 0)).where(
                     PaperPositionModel.portfolio_id == portfolio.id,
@@ -99,11 +102,18 @@ class RiskAssessmentService:
             )
             existing_exposure = Decimal(str(exposure_value or 0))
             result = calculate_position_size(
-                request, equity=equity, existing_exposure=existing_exposure
+                request, ledger_cash=ledger_cash, existing_exposure=existing_exposure
             )
             audit_request = {
-                **request.model_dump(mode="json"),
-                "equity_used": str(equity),
+                "side": request.side,
+                "entry_price": str(request.entry_price),
+                "stop_price": str(request.stop_price),
+                "round_trip_fee_bps": str(request.round_trip_fee_bps),
+                "round_trip_spread_bps": str(request.round_trip_spread_bps),
+                "round_trip_slippage_bps": str(request.round_trip_slippage_bps),
+                "ledger_cash_used": str(ledger_cash),
+                "valuation_basis": "LEDGER_CASH_ONLY",
+                "exposure_basis": "RECORDED_POSITION_NOTIONAL",
                 "existing_exposure": str(existing_exposure),
             }
             session.add(RiskAssessmentModel(

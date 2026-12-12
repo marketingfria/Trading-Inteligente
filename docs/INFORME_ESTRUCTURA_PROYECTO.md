@@ -4,7 +4,7 @@
 **Repositorio:** `marketingfria/Trading-Inteligente`  
 **Rama principal:** `main`  
 **Visibilidad:** público  
-**Estado verificado:** documentación de producto y arquitectura; todavía no hay código funcional de Android, backend o motor Python en el repositorio.
+**Documento de revisión histórica:** varias secciones reflejan una etapa inicial del repositorio y no deben tomarse como estado actual. Desde entonces se añadieron backend, motor Python, pruebas, runtime compartido y un prototipo Android Kotlin + Chaquopy. Para el estado vigente, consultar `docs/ESTADO_Y_CONTINUIDAD.md` y `docs/AUDITORIA_CONTINUIDAD_2026-12-09.md`.
 
 ---
 
@@ -39,7 +39,7 @@ Trading-Inteligente/
 | `docs/INFORME_MAESTRO_TRADING_INTELIGENTE.md` | Especificación de producto, arquitectura, datos, inteligencia, estrategias, riesgo, simulación, validación, seguridad, API y fases. |
 | `docs/CARACTERISTICAS_Y_EJEMPLOS.md` | Catálogo funcional de pantallas, características, estados y ejemplos de uso. |
 
-**Observación importante:** el repositorio todavía es una base documental. En esta revisión no se encontraron carpetas de aplicación Android, backend, motor Python, pruebas, infraestructura ni archivos de dependencias. Por tanto, no debe describirse como una aplicación ya implementada.
+**Observación de la revisión original (histórica):** en aquel momento el repositorio todavía era una base documental. Esa observación ya no describe el árbol actual. No utilizar esta sección para inferir el estado presente; comprobar la bitácora de continuidad.scribirse como una aplicación ya implementada.
 
 ## 3. Arquitectura lógica del producto
 

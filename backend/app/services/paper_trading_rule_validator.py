@@ -14,6 +14,10 @@ class TradingRulePriceTickError(TradingRuleValidationError):
     pass
 
 
+class TradingRulePriceBoundsError(TradingRuleValidationError):
+    pass
+
+
 class TradingRuleQuantityStepError(TradingRuleValidationError):
     pass
 
@@ -34,6 +38,8 @@ class TradingRulePercentPriceNotIntegratedError(TradingRuleValidationError):
 @dataclass(frozen=True)
 class TradingRuleValidationResult:
     symbol: str
+    base_asset: str
+    quote_asset: str
     rule_version: int
     quantity: Decimal
     limit_price: Decimal
@@ -49,12 +55,13 @@ class PaperTradingRuleValidator:
     ) -> TradingRuleValidationResult:
         if (
             order.side != "LONG"
+            or order.trade_action != "BUY"
             or order.order_type != "LIMIT"
-            or order.status != "AWAITING_PRICE"
             or order.limit_price is None
-            or not order.symbol.endswith("USDT")
             or order.symbol != rule.symbol
             or rule.quote_currency != "USDT"
+            or not rule.base_asset
+            or rule.base_asset == rule.quote_currency
             or rule.status != "APPROVED"
             or rule.validation_status != "VALIDATED"
         ):
@@ -81,6 +88,11 @@ class PaperTradingRuleValidator:
         ):
             raise TradingRuleValidationError("Cantidad y precio deben ser Decimal finitos y positivos.")
 
+        if rule.min_price is None or rule.max_price is None:
+            raise TradingRulePriceBoundsError("La regla no contiene límites PRICE_FILTER verificables.")
+        if (rule.min_price > 0 and price < rule.min_price) or (rule.max_price > 0 and price > rule.max_price):
+            raise TradingRulePriceBoundsError("El precio está fuera de min_price/max_price.")
+
         if quantity % rule.step_size != 0:
             raise TradingRuleQuantityStepError("La cantidad no respeta step_size.")
         if price % rule.tick_size != 0:
@@ -94,6 +106,8 @@ class PaperTradingRuleValidator:
 
         return TradingRuleValidationResult(
             symbol=order.symbol,
+            base_asset=rule.base_asset,
+            quote_asset=rule.quote_currency,
             rule_version=rule.version,
             quantity=quantity,
             limit_price=price,

@@ -11,12 +11,16 @@ from app.db.base import Base
 from app.db.models import (
     LedgerEntryModel,
     PaperOrderEvaluationModel,
+    PaperOrderLifecycleModel,
     PaperOrderModel,
     PaperPositionModel,
     PortfolioModel,
 )
 from app.services.market_data_service import MarketDataService
-from app.services.paper_order_evaluation_service import PaperOrderEvaluationService
+from app.services.paper_order_evaluation_service import (
+    EvaluationOrderLifecycleMissingError,
+    PaperOrderEvaluationService,
+)
 
 
 def test_evaluation_service_requires_explicit_session_factory():
@@ -47,10 +51,14 @@ def evaluation_context():
         ))
         session.add(PaperOrderModel(
             id=order_id, portfolio_id=portfolio_id, symbol="BTCUSDT",
-            side="LONG", order_type="MARKET", quantity=Decimal("0.001"),
+            side="LONG", trade_action="BUY", order_type="MARKET", quantity=Decimal("0.001"),
             limit_price=None, stop_price=Decimal("64000"),
             status="AWAITING_PRICE", idempotency_key="order-key-0001",
             created_at=now,
+        ))
+        session.add(PaperOrderLifecycleModel(
+            id=str(uuid4()), order_id=order_id, status="AWAITING_PRICE",
+            version=1, updated_at=now,
         ))
     market = MarketDataService(factory)
     service = PaperOrderEvaluationService(market, factory)
@@ -74,7 +82,7 @@ def test_market_long_uses_ask_and_is_blocked_without_approved_policy(evaluation_
     engine, factory, market, service, order_id, now = evaluation_context
     add_quote(market, now)
     result = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at=now, now=now
+        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
     )
     assert result["decision"] == "BLOCKED_RISK_POLICY"
     assert result["reference_price"] == "65001.00000000"
@@ -90,7 +98,7 @@ def test_market_long_uses_ask_and_is_blocked_without_approved_policy(evaluation_
         assert session.scalar(select(func.count()).select_from(LedgerEntryModel)) == 0
 
 
-def test_short_uses_bid_and_short_limit_is_not_met(evaluation_context):
+def test_short_is_blocked_and_never_uses_bid(evaluation_context):
     engine, factory, market, service, order_id, now = evaluation_context
     add_quote(market, now, bid="100", ask="101")
     with factory.begin() as session:
@@ -100,10 +108,42 @@ def test_short_uses_bid_and_short_limit_is_not_met(evaluation_context):
         order.limit_price = Decimal("101")
         order.stop_price = Decimal("102")
     result = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at=now, now=now
+        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
     )
-    assert result["decision"] == "LIMIT_NOT_MET"
-    assert result["reference_price"] == "100.00000000"
+    assert result["decision"] == "BLOCKED_RISK_POLICY"
+    assert "SHORT" in result["reason"]
+    assert result["reference_price"] is None
+
+
+def test_legacy_order_without_trade_action_is_blocked_without_market_price(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    add_quote(market, now)
+    with factory.begin() as session:
+        session.get(PaperOrderModel, order_id).trade_action = None
+    result = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
+    )
+    assert result["decision"] == "BLOCKED_RISK_POLICY"
+    assert "TRADE_ACTION_UNRESOLVED" in result["reason"]
+    assert result["reference_price"] is None
+    assert result["execution_authorized"] is False
+
+
+def test_sell_order_is_blocked_and_never_uses_bid(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    add_quote(market, now, bid="99", ask="100")
+    with factory.begin() as session:
+        order = session.get(PaperOrderModel, order_id)
+        order.trade_action = "SELL"
+    result = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
+    )
+    assert result["decision"] == "BLOCKED_RISK_POLICY"
+    assert "SELL" in result["reason"]
+    assert result["reference_price"] is None
+    assert result["execution_authorized"] is False
 
 
 def test_limit_long_met_is_still_blocked_by_risk_policy(evaluation_context):
@@ -114,7 +154,7 @@ def test_limit_long_met_is_still_blocked_by_risk_policy(evaluation_context):
         order.order_type = "LIMIT"
         order.limit_price = Decimal("100")
     result = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at=now, now=now
+        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
     )
     assert result["decision"] == "BLOCKED_RISK_POLICY"
     assert result["reference_price"] == "100.00000000"
@@ -138,10 +178,26 @@ def test_feed_or_price_unavailable_fails_closed(
         feed_enabled=enabled,
         feed_active=active,
         connected=connected,
-        last_message_at=now,
+        last_message_at_by_symbol={"BTCUSDT": now},
         now=now,
     )
     assert result["decision"] == expected
+    assert result["execution_authorized"] is False
+
+
+def test_other_symbol_message_cannot_freshen_order_symbol(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    add_quote(market, now)
+    result = service.evaluate(
+        order_id,
+        feed_enabled=True,
+        feed_active=True,
+        connected=True,
+        last_message_at_by_symbol={"ETHUSDT": now},
+        now=now,
+    )
+    assert result["decision"] == "WAITING_FOR_FEED"
+    assert result["feed_last_message_at"] is None
     assert result["execution_authorized"] is False
 
 
@@ -149,7 +205,12 @@ def test_connected_feed_without_message_fails_closed_even_with_recent_quote(eval
     engine, factory, market, service, order_id, now = evaluation_context
     add_quote(market, now)
     result = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, now=now
+        order_id,
+        feed_enabled=True,
+        feed_active=True,
+        connected=True,
+        last_message_at_by_symbol={},
+        now=now,
     )
     assert result["decision"] == "WAITING_FOR_FEED"
     assert result["market_symbol_health"] == "UNAVAILABLE"
@@ -164,7 +225,7 @@ def test_stale_feed_message_fails_closed_even_with_recent_quote(evaluation_conte
         feed_enabled=True,
         feed_active=True,
         connected=True,
-        last_message_at=now - timedelta(seconds=11),
+        last_message_at_by_symbol={"BTCUSDT": now - timedelta(seconds=11)},
         now=now,
     )
     assert result["decision"] == "WAITING_FOR_FEED"
@@ -179,7 +240,7 @@ def test_future_feed_message_outside_tolerance_fails_closed(evaluation_context):
         feed_enabled=True,
         feed_active=True,
         connected=True,
-        last_message_at=now + timedelta(seconds=3),
+        last_message_at_by_symbol={"BTCUSDT": now + timedelta(seconds=3)},
         now=now,
     )
     assert result["decision"] == "WAITING_FOR_FEED"
@@ -190,10 +251,10 @@ def test_same_order_and_quote_event_is_idempotent(evaluation_context):
     engine, factory, market, service, order_id, now = evaluation_context
     add_quote(market, now)
     first = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at=now, now=now
+        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
     )
     second = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at=now, now=now
+        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
     )
     assert first["evaluation_id"] == second["evaluation_id"]
     with factory() as session:
@@ -202,16 +263,114 @@ def test_same_order_and_quote_event_is_idempotent(evaluation_context):
         ) == 1
 
 
+def test_changed_feed_freshness_snapshot_creates_distinct_evaluation(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    add_quote(market, now)
+
+    first = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
+    )
+    second_feed_message = now + timedelta(seconds=1)
+    second = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at_by_symbol={"BTCUSDT": second_feed_message}, now=now,
+    )
+
+    assert first["decision"] == second["decision"] == "BLOCKED_RISK_POLICY"
+    assert first["evaluation_id"] != second["evaluation_id"]
+    assert first["feed_last_message_at"] == now.isoformat()
+    assert second["feed_last_message_at"] == second_feed_message.isoformat()
+    with factory() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperOrderEvaluationModel)
+        ) == 2
+
+
+def test_changed_order_snapshot_creates_distinct_evaluation(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    add_quote(market, now, bid="99", ask="100")
+
+    with factory.begin() as session:
+        order = session.get(PaperOrderModel, order_id)
+        order.order_type = "LIMIT"
+        order.limit_price = Decimal("101")
+        order.quantity = Decimal("0.001")
+        order.stop_price = Decimal("64000")
+
+    first = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
+    )
+
+    with factory.begin() as session:
+        order = session.get(PaperOrderModel, order_id)
+        order.limit_price = Decimal("102")
+        order.quantity = Decimal("0.002")
+        order.stop_price = Decimal("63000")
+
+    second = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
+    )
+
+    assert first["evaluation_id"] != second["evaluation_id"]
+    assert first["limit_price"] == "101.00000000"
+    assert first["quantity"] == "0.00100000"
+    assert first["stop_price"] == "64000.00000000"
+    assert second["limit_price"] == "102.00000000"
+    assert second["quantity"] == "0.00200000"
+    assert second["stop_price"] == "63000.00000000"
+    assert second["last_price"] == "65000.50000000"
+    assert second["quote_received_at"] == now.isoformat()
+    assert second["feed_state"] == {
+        "enabled": True, "active": True, "connected": True,
+    }
+    with factory() as session:
+        assert session.scalar(
+            select(func.count()).select_from(PaperOrderEvaluationModel)
+        ) == 2
+
+
 def test_cancelled_order_is_recorded_without_market_evaluation(evaluation_context):
     engine, factory, market, service, order_id, now = evaluation_context
     with factory.begin() as session:
-        session.get(PaperOrderModel, order_id).status = "CANCELLED"
+        session.scalar(select(PaperOrderLifecycleModel).where(PaperOrderLifecycleModel.order_id == order_id)).status = "CANCELLED"
+        session.get(PaperOrderModel, order_id).status = "AWAITING_PRICE"
     result = service.evaluate(
-        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at=now, now=now
+        order_id, feed_enabled=True, feed_active=True, connected=True, last_message_at_by_symbol={"BTCUSDT": now}, now=now
     )
     assert result["decision"] == "CANCELLED"
     assert result["execution_authorized"] is False
 
+
+
+def test_evaluation_ignores_legacy_cancelled_status_when_lifecycle_is_active(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    with factory.begin() as session:
+        session.get(PaperOrderModel, order_id).status = "CANCELLED"
+        session.scalar(select(PaperOrderLifecycleModel).where(PaperOrderLifecycleModel.order_id == order_id)).status = "AWAITING_PRICE"
+    result = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
+    )
+    assert result["decision"] != "CANCELLED"
+
+
+def test_evaluation_fails_closed_when_lifecycle_is_missing(evaluation_context):
+    engine, factory, market, service, order_id, now = evaluation_context
+    with factory.begin() as session:
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == order_id
+            )
+        )
+        session.delete(lifecycle)
+    with pytest.raises(EvaluationOrderLifecycleMissingError):
+        service.evaluate(
+            order_id, feed_enabled=True, feed_active=True, connected=True,
+            last_message_at_by_symbol={"BTCUSDT": now}, now=now,
+        )
 
 def _add_approved_percent_price_rule(factory, now, *, up="1.1", down="0.9", interval=0):
     from app.db.models import PaperTradingRuleModel
@@ -283,7 +442,7 @@ def test_limit_evaluation_records_accepted_percent_price_evidence(evaluation_con
 
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True,
-        last_message_at=now, now=now,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
     )
 
     assert result["decision"] == "BLOCKED_RISK_POLICY"
@@ -314,7 +473,7 @@ def test_limit_evaluation_blocks_percent_price_outside_dynamic_bounds(evaluation
 
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True,
-        last_message_at=now, now=now,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
     )
 
     assert result["decision"] == "BLOCKED_RISK_POLICY"
@@ -343,7 +502,7 @@ def test_limit_evaluation_fails_closed_when_percent_price_reference_is_unavailab
     )
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True,
-        last_message_at=now, now=now,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
     )
 
     assert result["decision"] == "BLOCKED_RISK_POLICY"
@@ -380,7 +539,7 @@ def test_newly_approved_percent_price_rule_during_evaluation_fails_closed(evalua
 
     result = service.evaluate(
         order_id, feed_enabled=True, feed_active=True, connected=True,
-        last_message_at=now, now=now,
+        last_message_at_by_symbol={"BTCUSDT": now}, now=now,
     )
 
     assert result["decision"] == "BLOCKED_RISK_POLICY"
@@ -388,6 +547,44 @@ def test_newly_approved_percent_price_rule_during_evaluation_fails_closed(evalua
     assert result["percent_price"]["accepted"] is False
     assert result["percent_price"]["reason"] == "RULE_CHANGED_DURING_EVALUATION"
     assert result["percent_price"]["rule_changed_during_evaluation"] is True
+    assert result["execution_authorized"] is False
+    assert result["fills_created"] is False
+    assert result["positions_changed"] is False
+    assert result["ledger_changed"] is False
+
+
+
+def test_slow_percent_reference_lookup_rechecks_feed_at_decision_time(
+    evaluation_context, monkeypatch
+):
+    import app.services.paper_order_evaluation_service as evaluation_module
+
+    engine, factory, market, _service, order_id, now = evaluation_context
+    add_quote(market, now)
+    _add_approved_percent_price_rule(factory, now)
+    selector = _FixedPercentPriceSelector(_percent_reference(now))
+
+    class AdvancingDateTime(datetime):
+        calls = 0
+
+        @classmethod
+        def now(cls, tz=None):
+            cls.calls += 1
+            value = now if cls.calls == 1 else now + timedelta(seconds=11)
+            return value if tz is None else value.astimezone(tz)
+
+    monkeypatch.setattr(evaluation_module, "datetime", AdvancingDateTime)
+    service = PaperOrderEvaluationService(
+        market, factory, percent_price_selector=selector
+    )
+
+    result = service.evaluate(
+        order_id, feed_enabled=True, feed_active=True, connected=True,
+        last_message_at_by_symbol={"BTCUSDT": now},
+    )
+
+    assert result["decision"] == "WAITING_FOR_FEED"
+    assert result["evaluated_at"] == (now + timedelta(seconds=11)).isoformat()
     assert result["execution_authorized"] is False
     assert result["fills_created"] is False
     assert result["positions_changed"] is False

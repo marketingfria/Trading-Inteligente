@@ -1,3 +1,4 @@
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
@@ -162,8 +163,10 @@ def test_retired_policy_cannot_be_reapproved(approval_state):
         {"symbol": "BTCUSDT", "quote_currency": "USDC"},
         {"fee_rate": Decimal("-0.01")},
         {"fee_rate": Decimal("1")},
+        {"fee_rate": Decimal("0.00000000001")},
         {"slippage_buffer_rate": Decimal("-0.01")},
         {"slippage_buffer_rate": Decimal("1")},
+        {"slippage_buffer_rate": Decimal("0.00000000001")},
     ],
 )
 def test_invalid_policy_inputs_are_rejected(values, approval_state):
@@ -177,3 +180,15 @@ def test_invalid_policy_inputs_are_rejected(values, approval_state):
     args.update(values)
     with pytest.raises(CostPolicyInputError):
         service.create_draft(**args)
+
+
+def test_cost_policy_approval_rejects_naive_timestamp(approval_state):
+    service = PaperCostPolicyApprovalService(approval_state)
+    draft = _draft(service, _market())
+    with pytest.raises(CostPolicyInputError, match="zona horaria"):
+        service.approve(
+            draft.id,
+            approved_by="operator",
+            approval_reason="Timestamp validation.",
+            now=datetime(2026, 12, 11, 12, 0, 0),
+        )

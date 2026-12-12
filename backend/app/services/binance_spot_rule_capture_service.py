@@ -132,6 +132,7 @@ class BinanceSpotRuleCaptureService:
             rule = self._approval_service.create_draft(
                 symbol=normalized,
                 quote_currency="USDT",
+                base_asset=symbol_row["baseAsset"],
                 provider="BINANCE_SPOT",
                 source_reference=source_reference,
                 captured_at=captured_at,
@@ -188,8 +189,17 @@ class BinanceSpotRuleCaptureService:
         row = matches[0]
         if row.get("status") != "TRADING":
             raise BinanceRuleSymbolUnavailableError("El símbolo no está en estado TRADING.")
-        if row.get("quoteAsset") != "USDT":
-            raise BinanceRuleSymbolUnavailableError("El símbolo no cotiza en USDT.")
+        base_asset = row.get("baseAsset")
+        quote_asset = row.get("quoteAsset")
+        if (
+            not isinstance(base_asset, str)
+            or not re.fullmatch(r"[A-Z0-9]{2,20}", base_asset)
+            or base_asset == "USDT"
+            or quote_asset != "USDT"
+        ):
+            raise BinanceRuleSymbolUnavailableError(
+                "exchangeInfo no proporciona una identidad base/quote válida para Spot USDT."
+            )
         if row.get("isSpotTradingAllowed") is False:
             raise BinanceRuleSymbolUnavailableError("Binance no permite Spot para este símbolo.")
         permissions = row.get("permissions")
@@ -230,6 +240,10 @@ class BinanceSpotRuleCaptureService:
         price = relevant["PRICE_FILTER"]
         lot = relevant["LOT_SIZE"]
         tick_size = cls._positive_decimal(price.get("tickSize"), "tickSize")
+        min_price = cls._positive_decimal(price.get("minPrice"), "minPrice", allow_zero=True)
+        max_price = cls._positive_decimal(price.get("maxPrice"), "maxPrice", allow_zero=True)
+        if max_price > 0 and min_price > max_price:
+            raise BinanceRuleSourceError("PRICE_FILTER contiene límites incoherentes.")
         step_size = cls._positive_decimal(lot.get("stepSize"), "stepSize")
         min_quantity = cls._positive_decimal(lot.get("minQty"), "minQty")
         max_quantity = cls._positive_decimal(lot.get("maxQty"), "maxQty")
@@ -250,7 +264,7 @@ class BinanceSpotRuleCaptureService:
                     "NOTIONAL.maxNotional no está representado por el modelo actual."
                 )
 
-        values = (tick_size, step_size, min_quantity, max_quantity, *minimums)
+        values = (tick_size, min_price, max_price, step_size, min_quantity, max_quantity, *minimums)
         if any(value.as_tuple().exponent < -8 for value in values):
             raise BinanceRuleSourceError("Un filtro supera la precisión decimal soportada (8 decimales).")
 
@@ -276,6 +290,8 @@ class BinanceSpotRuleCaptureService:
 
         return {
             "tick_size": tick_size,
+            "min_price": min_price,
+            "max_price": max_price,
             "step_size": step_size,
             "min_quantity": min_quantity,
             "max_quantity": max_quantity,

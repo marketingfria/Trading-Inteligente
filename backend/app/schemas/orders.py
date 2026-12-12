@@ -10,6 +10,7 @@ class CreatePaperOrderRequest(BaseModel):
 
     symbol: str = Field(min_length=2, max_length=32, pattern=r"^[A-Z0-9._-]+$")
     side: Literal["LONG", "SHORT"]
+    trade_action: Literal["BUY", "SELL"]
     order_type: Literal["MARKET", "LIMIT"]
     quantity: Decimal = Field(gt=0, max_digits=24, decimal_places=8)
     stop_price: Decimal = Field(gt=0, max_digits=24, decimal_places=8)
@@ -18,6 +19,8 @@ class CreatePaperOrderRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_order_prices(self):
+        if self.trade_action != "BUY" or self.side != "LONG":
+            raise ValueError("En esta fase Spot solo se admiten órdenes BUY + LONG.")
         if self.order_type == "LIMIT" and self.limit_price is None:
             raise ValueError("Una orden LIMIT requiere limit_price.")
         if self.order_type == "MARKET" and self.limit_price is not None:
@@ -42,11 +45,12 @@ class PaperOrderResponse(BaseModel):
     order_id: UUID
     symbol: str
     side: Literal["LONG", "SHORT"]
+    trade_action: Literal["BUY", "SELL"] | None = None
     order_type: Literal["MARKET", "LIMIT"]
     quantity: Decimal
     limit_price: Decimal | None
     stop_price: Decimal
-    status: Literal["AWAITING_PRICE", "CANCELLED"]
+    status: Literal["AWAITING_PRICE", "OPEN", "PARTIALLY_FILLED", "FILLED", "CANCELLED", "EXPIRED", "REJECTED"]
     risk_decision: Literal["NOT_EVALUATED"]
     created_at: datetime
     cancelled_at: datetime | None = None
