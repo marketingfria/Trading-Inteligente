@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var marketValue: TextView
     private lateinit var analysisValue: TextView
     private lateinit var technicalValue: TextView
+    private lateinit var sessionVwapValue: TextView
     private lateinit var ordersValue: TextView
     private lateinit var marketRulesValue: TextView
     private lateinit var costPolicyValue: TextView
@@ -82,6 +83,7 @@ class MainActivity : Activity() {
         marketValue = addSection("DATOS DE MERCADO · BTC/USDT", "Sin consulta")
         analysisValue = addSection("VALIDACIÓN DE MERCADO", "Inactivo")
         technicalValue = addSection("INDICADORES TÉCNICOS · BTC/USDT · 1m", "Sin análisis guardado")
+        sessionVwapValue = addSection("VWAP DE SESIÓN UTC · BTC/USDT", "Sin cálculo de sesión")
         ordersValue = addSection("ÓRDENES PAPER LOCALES", "Todavía no hay órdenes")
         marketRulesValue = addSection("REGLAS DE MERCADO · BTC/USDT", "Sin reglas capturadas")
         costPolicyValue = addSection("POLÍTICA DE COSTES · BTC/USDT", "Sin política configurada")
@@ -291,6 +293,7 @@ class MainActivity : Activity() {
         marketValue.text = "NO DISPONIBLE · cotización/feed sin verificar"
         analysisValue.text = "BLOQUEADO · snapshot local no validado"
         technicalValue.text = "NO DISPONIBLE · análisis sin verificar"
+        sessionVwapValue.text = "NO DISPONIBLE · VWAP sin verificar"
         ordersValue.text = "NO DISPONIBLE · órdenes sin verificar"
         marketRulesValue.text = "NO DISPONIBLE · reglas sin verificar"
         costPolicyValue.text = "NO DISPONIBLE · costes sin verificar"
@@ -322,6 +325,7 @@ class MainActivity : Activity() {
             else -> "Bloqueado · " + analysis.optString("message", "datos no disponibles")
         }
         renderTechnicalAnalysis(data.optJSONObject("technical_analysis"))
+        renderSessionVWAP(data.optJSONObject("session_vwap"))
         renderMarketRules(data.optJSONObject("market_rules"))
         renderCostPolicy(data.optJSONObject("cost_policy"))
         renderRiskPolicy(data.optJSONObject("risk_policy"))
@@ -852,6 +856,35 @@ class MainActivity : Activity() {
             append("\nÚltima vela: ").append(data.optString("last_closed_at"))
             append("\nCalculado: ").append(data.optString("calculated_at"))
             append("\nSin señal ni autorización de operaciones.")
+        }
+    }
+
+
+    private fun renderSessionVWAP(data: JSONObject?) {
+        if (data == null) {
+            sessionVwapValue.text = "VWAP no disponible · todavía no hay una sesión calculada."
+            return
+        }
+        val freshness = data.optString("freshness_status", "UNKNOWN")
+        val status = data.optString("status", "NOT_AVAILABLE")
+        sessionVwapValue.text = buildString {
+            append("Estado: ").append(freshness)
+            if (status == "READY" && freshness == "FRESH" && !data.isNull("value")) {
+                append("\\nVWAP: ").append(data.optString("value")).append(" USDT")
+            } else {
+                append("\\nValor no disponible; no se reutiliza un cálculo antiguo.")
+            }
+            append("\\nAnclaje: ").append(data.optString("session_start")).append(" UTC")
+            append("\\nÚltima vela cerrada: ").append(data.optString("last_candle_close"))
+            append("\\nVelas: ").append(data.optInt("candle_count"))
+                .append(" / ").append(data.optInt("expected_count"))
+            if (!data.isNull("base_volume")) {
+                append("\\nVolumen base acumulado: ").append(data.optString("base_volume"))
+            }
+            if (!data.isNull("error_code")) {
+                append("\\nCódigo: ").append(data.optString("error_code"))
+            }
+            append("\\nIndicador informativo; no genera señales ni órdenes.")
         }
     }
 
