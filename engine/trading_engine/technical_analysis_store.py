@@ -52,7 +52,7 @@ def _validate_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
         raise TechnicalAnalysisStoreError("Cantidad de velas fuera del límite.")
     indicators = snapshot.get("indicators")
     required = ("rsi_14", "ema_12", "ema_26", "macd_12_26", "macd_signal_9", "macd_histogram")
-    optional = ("ema_50", "ema_200", "atr_14", "di_plus_14", "di_minus_14", "dx_14", "adx_14", "bollinger_middle_20", "bollinger_upper_20_2", "bollinger_lower_20_2")
+    optional = ("ema_50", "ema_200", "atr_14", "di_plus_14", "di_minus_14", "dx_14", "adx_14", "bollinger_middle_20", "bollinger_upper_20_2", "bollinger_lower_20_2", "volume_base_last", "volume_base_sma20_previous", "relative_volume20", "range_high20", "range_low20")
     if not isinstance(indicators, dict):
         raise TechnicalAnalysisStoreError("Faltan indicadores.")
     values: dict[str, str | None] = {}
@@ -70,8 +70,8 @@ def _validate_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
             raise TechnicalAnalysisStoreError(f"Indicador {key} no válido.") from exc
         if not number.is_finite():
             raise TechnicalAnalysisStoreError(f"Indicador {key} no finito.")
-        if key == "atr_14" and number < 0:
-            raise TechnicalAnalysisStoreError("ATR no puede ser negativo.")
+        if key in {"atr_14", "volume_base_last", "volume_base_sma20_previous", "relative_volume20", "range_high20", "range_low20"} and number < 0:
+            raise TechnicalAnalysisStoreError(f"{key} no puede ser negativo.")
         if key in {"di_plus_14", "di_minus_14", "dx_14", "adx_14"} and not 0 <= number <= 100:
             raise TechnicalAnalysisStoreError(f"{key} debe estar entre 0 y 100.")
         values[key] = format(number, "f")
@@ -88,6 +88,33 @@ def _validate_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
         lower, middle, upper = (Decimal(value) for value in bands)
         if not (lower <= middle <= upper):
             raise TechnicalAnalysisStoreError("Las bandas Bollinger deben cumplir inferior <= central <= superior.")
+    volume_status = indicators.get("volume_status")
+    if volume_status is not None and volume_status not in {"READY", "INSUFFICIENT_HISTORY", "NO_BASELINE_VOLUME"}:
+        raise TechnicalAnalysisStoreError("Estado de volumen no válido.")
+    range_position = indicators.get("range_position")
+    if range_position is not None and range_position not in {
+        "INSIDE_PRIOR_RANGE", "CLOSE_ABOVE_PRIOR_RANGE",
+        "CLOSE_BELOW_PRIOR_RANGE", "INSUFFICIENT_HISTORY",
+    }:
+        raise TechnicalAnalysisStoreError("Posición de rango no válida.")
+    baseline = values["volume_base_sma20_previous"]
+    relative = values["relative_volume20"]
+    current_volume = values["volume_base_last"]
+    if volume_status == "READY" and (baseline is None or Decimal(baseline) <= 0 or relative is None or current_volume is None):
+        raise TechnicalAnalysisStoreError("El volumen READY requiere baseline y ratio.")
+    if volume_status == "NO_BASELINE_VOLUME" and (baseline is None or Decimal(baseline) != 0 or relative is not None):
+        raise TechnicalAnalysisStoreError("NO_BASELINE_VOLUME requiere baseline cero y ratio NULL.")
+    if volume_status == "INSUFFICIENT_HISTORY" and any(values[key] is not None for key in ("volume_base_last", "volume_base_sma20_previous", "relative_volume20")):
+        raise TechnicalAnalysisStoreError("El volumen insuficiente no debe contener métricas.")
+    range_high = values["range_high20"]
+    range_low = values["range_low20"]
+    if range_position == "INSUFFICIENT_HISTORY":
+        if range_high is not None or range_low is not None:
+            raise TechnicalAnalysisStoreError("El rango insuficiente no debe contener extremos.")
+    elif range_position is not None:
+        if range_high is None or range_low is None or Decimal(range_high) < Decimal(range_low):
+            raise TechnicalAnalysisStoreError("Los extremos del rango previo no son válidos.")
+
     last_close = snapshot.get("last_close")
     try:
         close = Decimal(last_close)
@@ -113,6 +140,8 @@ def _validate_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
         "last_closed_at": parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
         "last_close": format(close, "f"),
         **values,
+        "volume_status": volume_status,
+        "range_position": range_position,
         "calculated_at": _utc_now(),
     }
 
@@ -134,13 +163,17 @@ class SQLiteTechnicalAnalysisStore:
                     last_close, rsi_14, ema_12, ema_26, macd_12_26,
                     macd_signal_9, macd_histogram, ema_50, ema_200, atr_14,
                     di_plus_14, di_minus_14, dx_14, adx_14,
-                    bollinger_middle_20, bollinger_upper_20_2, bollinger_lower_20_2, calculated_at
+                    bollinger_middle_20, bollinger_upper_20_2, bollinger_lower_20_2,
+                    volume_base_last, volume_base_sma20_previous, relative_volume20,
+                    volume_status, range_high20, range_low20, range_position, calculated_at
                 ) VALUES (
                     :provider, :symbol, :interval, :status, :bar_count, :last_closed_at,
                     :last_close, :rsi_14, :ema_12, :ema_26, :macd_12_26,
                     :macd_signal_9, :macd_histogram, :ema_50, :ema_200, :atr_14,
                     :di_plus_14, :di_minus_14, :dx_14, :adx_14,
-                    :bollinger_middle_20, :bollinger_upper_20_2, :bollinger_lower_20_2, :calculated_at
+                    :bollinger_middle_20, :bollinger_upper_20_2, :bollinger_lower_20_2,
+                    :volume_base_last, :volume_base_sma20_previous, :relative_volume20,
+                    :volume_status, :range_high20, :range_low20, :range_position, :calculated_at
                 )
                 ON CONFLICT(provider, symbol, interval) DO UPDATE SET
                     status=excluded.status, bar_count=excluded.bar_count,
@@ -154,6 +187,13 @@ class SQLiteTechnicalAnalysisStore:
                     bollinger_middle_20=excluded.bollinger_middle_20,
                     bollinger_upper_20_2=excluded.bollinger_upper_20_2,
                     bollinger_lower_20_2=excluded.bollinger_lower_20_2,
+                    volume_base_last=excluded.volume_base_last,
+                    volume_base_sma20_previous=excluded.volume_base_sma20_previous,
+                    relative_volume20=excluded.relative_volume20,
+                    volume_status=excluded.volume_status,
+                    range_high20=excluded.range_high20,
+                    range_low20=excluded.range_low20,
+                    range_position=excluded.range_position,
                     calculated_at=excluded.calculated_at
                 WHERE excluded.last_closed_at > market_analysis_latest.last_closed_at""",
                 item,
@@ -183,7 +223,9 @@ class SQLiteTechnicalAnalysisStore:
                           last_close, rsi_14, ema_12, ema_26, macd_12_26,
                           macd_signal_9, macd_histogram, ema_50, ema_200, atr_14,
                           di_plus_14, di_minus_14, dx_14, adx_14,
-                          bollinger_middle_20, bollinger_upper_20_2, bollinger_lower_20_2, calculated_at
+                          bollinger_middle_20, bollinger_upper_20_2, bollinger_lower_20_2,
+                          volume_base_last, volume_base_sma20_previous, relative_volume20,
+                          volume_status, range_high20, range_low20, range_position, calculated_at
                    FROM market_analysis_latest
                    WHERE provider='BINANCE_SPOT' AND symbol=? AND interval=?""",
                 (symbol, interval),
@@ -198,7 +240,12 @@ class SQLiteTechnicalAnalysisStore:
                     "macd_histogram", "ema_50", "ema_200", "atr_14",
                     "di_plus_14", "di_minus_14", "dx_14", "adx_14",
                     "bollinger_middle_20", "bollinger_upper_20_2", "bollinger_lower_20_2",
+                    "volume_base_last", "volume_base_sma20_previous", "relative_volume20",
+                    "range_high20", "range_low20",
                 )
+            }
+            result["indicators"]["volume_status"] = result.pop("volume_status")
+            result["indicators"]["range_position"] = result.pop("range_position")
             }
             current_time = now or datetime.now(timezone.utc)
             if current_time.tzinfo is None or current_time.utcoffset() is None:
