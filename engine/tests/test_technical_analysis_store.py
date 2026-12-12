@@ -107,15 +107,15 @@ def test_rejects_invalid_or_unready_analysis(changes, tmp_path):
     assert store.snapshot("BTCUSDT", "1m") is None
 
 
-def test_database_schema_is_version_eleven_and_analysis_is_durable(tmp_path):
+def test_database_schema_is_version_twelve_and_analysis_is_durable(tmp_path):
     path = tmp_path / "paper.sqlite3"
     SQLiteTechnicalAnalysisStore(path).save(_analysis())
     import sqlite3
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 12
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 11
+        ).fetchone()[0] == 12
         assert connection.execute(
             "SELECT COUNT(*) FROM market_analysis_latest"
         ).fetchone()[0] == 1
