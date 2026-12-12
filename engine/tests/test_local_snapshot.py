@@ -396,10 +396,21 @@ def test_snapshot_exposes_persisted_ema50_ema200_and_atr14(tmp_path):
         "strategy_evaluation_enabled": False,
         "execution_authorized": False,
     }
-    SQLiteTechnicalAnalysisStore(path).save(analysis)
+    capture_time = datetime.now(timezone.utc)
+    analysis["last_closed_at"] = (capture_time - timedelta(seconds=30)).isoformat()
+    batch = tuple(
+        {**analysis, "interval": interval}
+        for interval in ("1m", "5m", "15m")
+    )
+    SQLiteTechnicalAnalysisStore(path).save_batch(
+        batch, capture_id="snapshot-coordinated-001", captured_at=capture_time.isoformat()
+    )
 
-    snapshot = read_local_snapshot(path, now=datetime.now(timezone.utc))
+    snapshot = read_local_snapshot(path, now=capture_time)
 
+    assert snapshot.technical_analysis_batch["status"] == "READY"
+    assert snapshot.technical_analysis_batch["capture_id"] == "snapshot-coordinated-001"
+    assert tuple(item["interval"] for item in snapshot.technical_analysis_batch["intervals"]) == ("1m", "5m", "15m")
     assert len(snapshot.technical_analysis) == 1
     stored = snapshot.technical_analysis[0]
     assert stored["freshness_status"] == "FRESH"
