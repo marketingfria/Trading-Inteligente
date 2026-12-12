@@ -526,6 +526,20 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
                  'CLOSE_BELOW_PRIOR_RANGE', 'INSUFFICIENT_HISTORY'))""",
         ),
     ),
+    SQLiteMigration(
+        version=14,
+        name="persist_descriptive_market_structure_metrics",
+        statements=(
+            "ALTER TABLE market_analysis_latest ADD COLUMN atr_percent TEXT",
+            "ALTER TABLE market_analysis_latest ADD COLUMN bollinger_bandwidth_percent TEXT",
+            """ALTER TABLE market_analysis_latest ADD COLUMN directional_structure TEXT
+            CHECK (directional_structure IS NULL OR directional_structure IN
+                ('UP', 'DOWN', 'MIXED', 'UNAVAILABLE'))""",
+            """ALTER TABLE market_analysis_latest ADD COLUMN directional_pressure TEXT
+            CHECK (directional_pressure IS NULL OR directional_pressure IN
+                ('UP', 'DOWN', 'NEUTRAL', 'UNAVAILABLE'))""",
+        ),
+    ),
 )
  
 def _utc_timestamp() -> str:
