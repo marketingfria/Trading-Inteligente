@@ -204,8 +204,10 @@ def _read_session_vwap(
             or not 0 <= data["candle_count"] <= data["expected_count"]
         ):
             raise ValueError
-        volume = Decimal(canonical_decimal(data["base_volume"]))
-        if volume < 0:
+        if not isinstance(data["base_volume"], str):
+            raise ValueError
+        volume = Decimal(data["base_volume"])
+        if not volume.is_finite() or volume < 0:
             raise ValueError
         last_close = None
         if data["last_candle_close"] is not None:
@@ -219,7 +221,9 @@ def _read_session_vwap(
                 raise ValueError
         value = None
         if data["value"] is not None:
-            value = Decimal(canonical_decimal(data["value"]))
+            if not isinstance(data["value"], str):
+                raise ValueError
+            value = Decimal(data["value"])
             if not value.is_finite() or value <= 0:
                 raise ValueError
         if data["status"] == "READY":
@@ -238,7 +242,15 @@ def _read_session_vwap(
             if data["candle_count"] >= data["expected_count"] or value is not None:
                 raise ValueError
         elif data["status"] == "NO_VOLUME":
-            if data["candle_count"] != data["expected_count"] or volume != 0 or value is not None:
+            expected_record_close = session_start + timedelta(
+                minutes=data["expected_count"], milliseconds=-1
+            )
+            if (
+                data["candle_count"] != data["expected_count"]
+                or last_close != expected_record_close
+                or volume != 0
+                or value is not None
+            ):
                 raise ValueError
         elif data["status"] == "ERROR":
             if value is not None or not data["error_code"]:
