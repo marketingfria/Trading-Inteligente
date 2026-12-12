@@ -53,9 +53,8 @@ def test_authenticated_walk_forward_plan_binds_manifest_dataset_and_windows():
     assert authenticated.plan.source_dataset_sha256 == authenticated.development_set.dataset.manifest.content_sha256
     assert authenticated.plan.source_bar_count == len(authenticated.development_set.dataset.bars)
     assert authenticated.plan.reserved_holdout_sha256 == authenticated.development_set.holdout_dataset_sha256
-    assert authenticated.plan.source_bar_open_times[-1] < authenticated.development_set.dataset.bars[-1].open_time + timedelta(minutes=1)
-    assert authenticated.plan.source_bar_open_times[-1] < authenticated.source_dataset.bars[-1].open_time
-    assert authenticated.development_set.dataset.bars[-1].close_time < authenticated.source_dataset.bars[-1].open_time
+    assert authenticated.plan.source_bar_open_times[-1] < authenticated.development_set.holdout_start
+    assert authenticated.development_set.dataset.bars[-1].close_time < authenticated.development_set.holdout_start
     assert authenticated.binding_sha256
 
 
