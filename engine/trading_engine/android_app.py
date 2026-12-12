@@ -136,6 +136,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
         _snapshot_json_value(snapshot.technical_analysis[0])
         if snapshot.technical_analysis else None
     )
+    latest_session_vwap = _snapshot_json_value(snapshot.session_vwap)
     market_rules = (
         _snapshot_json_value(max(snapshot.market_rules, key=lambda row: row["version"]))
         if snapshot.market_rules else None
@@ -240,6 +241,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             "analysis_status": analysis["status"],
             "analysis": analysis,
             "technical_analysis": latest_technical_analysis,
+            "session_vwap": latest_session_vwap,
             "market_rules": market_rules,
             "cost_policy": cost_policy,
             "risk_policy": risk_policy,
