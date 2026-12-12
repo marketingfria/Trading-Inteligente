@@ -11,8 +11,9 @@ from test_validation import make_dataset, make_development_set
 
 def test_walk_forward_plan_is_chronological_disjoint_and_reproducible():
     data = make_dataset(40)
+    development = make_development_set(data)
     plan = build_walk_forward_plan(
-        data,
+        development,
         train_bars=12,
         validation_bars=5,
         step_bars=8,
@@ -20,9 +21,10 @@ def test_walk_forward_plan_is_chronological_disjoint_and_reproducible():
         embargo_bars=2,
     )
     assert len(plan.windows) == 3
-    assert plan.source_dataset_sha256 == data.manifest.content_sha256
+    assert plan.source_dataset_sha256 == development.dataset.manifest.content_sha256
+    assert plan.reserved_holdout_sha256 == development.holdout_dataset_sha256
     assert plan.plan_sha256 == build_walk_forward_plan(
-        data,
+        development,
         train_bars=12,
         validation_bars=5,
         step_bars=8,
@@ -50,9 +52,9 @@ def test_walk_forward_rolling_windows_advance_by_configured_step():
         validation_bars=4,
         step_bars=5,
     )
-    assert len(plan.windows) == 4
-    assert [w.train_start_index for w in plan.windows] == [0, 5, 10, 15]
-    assert [w.validation_start_index for w in plan.windows] == [10, 15, 20, 25]
+    assert len(plan.windows) == 3
+    assert [w.train_start_index for w in plan.windows] == [0, 5, 10]
+    assert [w.validation_start_index for w in plan.windows] == [10, 15, 20]
 
 
 def test_walk_forward_can_limit_number_of_windows():
@@ -133,7 +135,7 @@ def test_walk_forward_plan_records_source_dataset_bar_count():
 def test_walk_forward_binds_train_and_validation_bars_to_source_fingerprints():
     dataset = make_dataset(30)
     plan = build_walk_forward_plan(
-        dataset,
+        make_development_set(dataset),
         train_bars=10,
         validation_bars=4,
         step_bars=4,
