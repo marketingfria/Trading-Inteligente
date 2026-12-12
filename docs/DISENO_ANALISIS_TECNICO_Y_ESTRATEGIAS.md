@@ -307,3 +307,14 @@ No se emitirá una etiqueta definitiva TRENDING/RANGING ni una etiqueta «ruptur
 - Prueba de regresión verifica que `123.123456789123456789` conserva su representación bajo precisión de contexto 6.
 - No cambia ninguna fórmula ni los datos históricos; se trata únicamente de preservar la precisión al convertir los resultados a texto.
 - Validación pendiente sobre el HEAD que incluye tanto la corrección como su test. No considerar CI superada hasta confirmar los dos workflows de ese commit.
+
+
+## 16. Métricas descriptivas derivadas de estructura — implementación v14
+
+- ATR porcentual: ATR(14) dividido por el último cierre y multiplicado por 100. Se calcula solo con precio de cierre positivo y ATR disponible.
+- Amplitud Bollinger porcentual: (banda superior − banda inferior) / banda media × 100. Queda NULL si la banda media no está disponible o no es positiva.
+- Estructura direccional: UP si cierre > EMA50 > EMA200; DOWN si cierre < EMA50 < EMA200; MIXED si ambas EMA existen y no se cumplen las relaciones estrictas; UNAVAILABLE durante calentamiento.
+- Presión direccional: UP si DI+ > DI−; DOWN si DI− > DI+; NEUTRAL si son iguales; UNAVAILABLE si faltan DI.
+- ADX permanece como valor numérico; no se inventa un umbral de tendencia. El régimen global permanece INDETERMINATE hasta calibración con backtesting cronológico y walk-forward.
+- Persistencia SQLite v14 aditiva con columnas de ATR%, amplitud Bollinger, estructura y presión. Las migraciones anteriores permanecen inmutables. Snapshot utiliza la misma conexión read-only y Android presenta los estados.
+- Estas métricas son descriptivas; no constituyen señales, recomendaciones, evaluación de estrategia ni autorización de ejecución.
