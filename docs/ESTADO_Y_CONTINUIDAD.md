@@ -1897,3 +1897,19 @@ No declarar el incremento validado hasta comprobar ambos workflows del commit ex
 - Alcance pendiente: conectar la adquisición puntual de la sesión Binance → cálculo → persistencia → refresco del panel. La adquisición y el cálculo puros ya existen, pero todavía no se ha conectado este recorrido de extremo a extremo a una acción Android.
 - Sin estrategias ni señales automáticas, sin reservas/fills/posiciones y sin autorización de ejecución. PAPER sigue siendo informativo; no se han usado claves privadas ni órdenes reales. No se instaló APK, no se tocó `.test2` ni sus datos, y PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
 - Siguiente paso: conectar el recorrido puntual de adquisición→cálculo→almacén→dashboard con metadatos de captura derivados del reloj del servidor Binance. Los fallos deben quedar explícitos y nunca guardar VWAP parcial ni presentar un valor antiguo como actual. No activar ejecución ni trabajo continuo en segundo plano.
+
+
+## 83. Flujo completo de actualización puntual de VWAP conectado — 2026-12-12
+
+- Se añadió `android_app.fetch_and_store_session_vwap(private_data_dir, symbol)`: descarga la sesión UTC completa mediante `fetch_public_ohlcv_session`, calcula el VWAP con `calculate_session_vwap` y persiste el resultado validado mediante `SQLiteSessionVWAPStore.save_result`.
+- Los metadatos de captura y el número esperado se derivan del manifiesto validado de la descarga; no se usan el reloj del teléfono ni valores inventados.
+- Ante fallo de red, página incompleta o cálculo inválido, la operación devuelve ERROR y no persiste un resultado parcial. No se escribe un ERROR/INCOMPLETE artificial cuando no existe un manifiesto de sesión fiable; el panel mantiene el registro previo, que el snapshot clasifica como STALE si ya no corresponde a la última vela cerrada actual.
+- Android incorpora el botón explícito **Calcular VWAP de sesión UTC**. Ejecuta la consulta puntual en el worker, persiste y vuelve a leer el snapshot coordinado. No se activa un proceso continuo ni una tarea de fondo.
+- Pruebas nuevas verifican el recorrido de fachada de Android hasta la persistencia, los metadatos UTC y que un fallo no cree una base ni guarde datos parciales.
+- Commit de conexión de adquisición/cálculo/persistencia: `70726f6b5d5309bde70e1b09ff21224d28f11e3d`. Pruebas de flujo: commit `6c0e60389092d97c03a12e7cf4984ecba8c76506`. Botón Android: commit final `21822ea17f430efba74f06c1cc17543eda3ef34c`.
+- CI del commit final:
+  - Python checks [run 48966287635 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966287635), incluidas pruebas PostgreSQL, Docker runtime y backup completo.
+  - Android prototype checks [run 48966287671 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966287671), compilación ARM64/ARMv7.
+- VWAP ya tiene recorrido funcional de actualización manual desde Android hasta SQLite y vuelta al panel. La actualización real contra Binance y la prueba física en el teléfono todavía no se han realizado en esta fase; no se pidió ni ejecutó una instalación APK.
+- Se mantiene PAPER informativo, sin señales automáticas, estrategias, reservas, fills, posiciones ni autorización de ejecución. No se usan claves privadas ni órdenes reales. No se tocó `.test2` ni sus datos; PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
+- Siguiente paso: auditar la respuesta y presentación Android para todos los resultados de la operación (READY, error de red, sesión UTC nueva, sesión antigua/stale) y comprobar que la UI no presente metadatos del día anterior como sesión actual. Después se podrá revisar el diseño de régimen/volumen/multitemporal, sin activar señales ni ejecución.
