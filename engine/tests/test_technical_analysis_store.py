@@ -211,7 +211,6 @@ def test_snapshot_rejects_naive_clock_for_freshness(tmp_path):
 
 
 def _batch_items(base_minute):
-    from datetime import timedelta
     intervals = (("1m", 1), ("5m", 5), ("15m", 15))
     result = []
     for interval, close_minute in intervals:
@@ -292,8 +291,8 @@ def test_batch_write_rolls_back_all_intervals_when_one_insert_fails(tmp_path):
     current = store.snapshot_batch(
         "BTCUSDT", now=datetime(2026, 1, 1, 0, 37, tzinfo=timezone.utc)
     )
-    assert current is not None
-    assert {item["capture_id"] for item in current} == {"first"}
+    assert current["status"] == "INCOMPLETE"
+    assert {item["capture_id"] for item in current["intervals"]} == {"first"}
 
 
 
