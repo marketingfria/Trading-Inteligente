@@ -2140,3 +2140,16 @@ La lógica de transición del store y el recorrido de fachada/dashboard tienen p
 ### Próximo diseño
 
 Definir un clasificador descriptivo de régimen como experimento offline versionado, con parámetros aprendidos solo en train, validación walk-forward y holdout final intacto. Comparar contra baseline pasivo y no operar; incluir costes y estabilidad por ventana. No exponer etiqueta como recomendación ni conectar el clasificador al evaluador PAPER hasta completar auditoría y evidencia suficiente. No activar ejecución.
+
+
+## 96. Límite de protección del holdout en walk-forward — 2026-12-12
+
+- Auditoría de `validation.py` y `walk_forward_runner.py`: el split cronológico devuelve train, validation y test separados; el plan walk-forward usa ventanas train/validation y documenta que el holdout debe reservarse fuera del plan.
+- El runner crea una estrategia nueva por ventana y llama `fit(window.train)`; luego simula exclusivamente `window.validation`. La interfaz de estrategia no recibe directamente el dataset de validación durante el ajuste.
+- Límite identificado: `build_walk_forward_plan(dataset, ...)` acepta cualquier `ValidatedDataset`. No puede demostrar que el caller le pasó exclusivamente el tramo de desarrollo y no el dataset original que también contiene el holdout. La separación es contractual, no estructural.
+- No se declara como bug de resultados existentes ni se modifica el runner en esta auditoría. Sin embargo, antes de calibrar un clasificador o seleccionar configuraciones, debe introducirse una frontera de tipos/API que derive el plan desde un objeto de desarrollo explícitamente separado del holdout, y pruebas que demuestren que el test final no puede entrar en el plan ni en el ajuste.
+- Mantener sin cambios la infraestructura de backtest actual hasta diseñar compatibilidad y migración de tests. No realizar selección de umbrales, calibración ni afirmaciones de rendimiento hasta cerrar este límite.
+
+### Próximo paso técnico obligatorio
+
+Diseñar un contrato explícito `DevelopmentSet` / `HoldoutSet` o equivalente, creado únicamente por el split cronológico validado. El constructor de walk-forward debe aceptar solo el conjunto de desarrollo; la evaluación final del holdout debe ser una operación separada, de una sola ejecución y sin realimentar la selección. Añadir pruebas de aislamiento, identidad/hash y rechazo de mezcla. Solo después iniciar el prototipo offline de clasificación de régimen.
