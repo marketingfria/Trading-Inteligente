@@ -516,3 +516,45 @@ def test_snapshot_rejects_corrupt_ready_vwap_value(tmp_path):
         read_local_snapshot(
             path, now=datetime(2026, 12, 11, 12, 0, 30, tzinfo=timezone.utc)
         )
+
+
+def test_snapshot_exposes_no_volume_state_without_zero_or_old_value(tmp_path):
+    path = _database(tmp_path)
+    record = SessionVWAPRecord(
+        symbol="BTCUSDT",
+        session_start=datetime(2026, 12, 11, tzinfo=timezone.utc),
+        status="NO_VOLUME",
+        captured_at=datetime(2026, 12, 11, 12, 0, 30, tzinfo=timezone.utc),
+        candle_count=720,
+        expected_count=720,
+        base_volume=Decimal("0"),
+        last_candle_close=datetime(
+            2026, 12, 11, 11, 59, 59, 999000, tzinfo=timezone.utc
+        ),
+        value=None,
+    )
+    SQLiteSessionVWAPStore(path).save(record)
+
+    snapshot = read_local_snapshot(
+        path, now=datetime(2026, 12, 11, 12, 0, 30, tzinfo=timezone.utc)
+    )
+
+    assert snapshot.session_vwap["status"] == "NO_VOLUME"
+    assert snapshot.session_vwap["freshness_status"] == "NO_VOLUME"
+    assert snapshot.session_vwap["value"] is None
+    assert snapshot.session_vwap["base_volume"] == "0"
+
+
+def test_snapshot_never_reuses_previous_utc_session_vwap_after_day_rollover(tmp_path):
+    path = _database(tmp_path)
+    SQLiteSessionVWAPStore(path).save(_vwap_record())
+
+    snapshot = read_local_snapshot(
+        path, now=datetime(2026, 12, 12, 0, 1, 30, tzinfo=timezone.utc)
+    )
+
+    assert snapshot.session_vwap["status"] == "NOT_AVAILABLE"
+    assert snapshot.session_vwap["freshness_status"] == "MISSING"
+    assert snapshot.session_vwap["session_start"] == "2026-12-12T00:00:00.000000Z"
+    assert snapshot.session_vwap["value"] is None
+    assert snapshot.session_vwap["last_candle_close"] is None
