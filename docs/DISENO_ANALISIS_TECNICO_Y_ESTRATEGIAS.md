@@ -1,6 +1,6 @@
 # Diseño de análisis técnico y estrategias — Trading Inteligente
 
-**Estado:** primera ampliación de indicadores implementada; diseño restante pendiente  
+**Estado:** indicadores técnicos y VWAP de sesión implementados; volumen descriptivo y contexto de régimen en diseño  
 **Alcance actual:** Android local + motor Python portable, solo PAPER informativo  
 **Principio:** primero validar datos, cálculos y persistencia; después evaluar estrategias; nunca inferir autorización de ejecución.
 
@@ -10,7 +10,7 @@ Ya implementado:
 - Adquisición pública y de solo lectura de velas Binance Spot OHLCV.
 - Validación estricta de esquema, precios/volumen, velas cerradas, tiempos, continuidad y ausencia de huecos.
 - Persistencia local del último análisis por proveedor, símbolo e intervalo.
-- Cálculo determinista con Decimal de RSI Wilder 14, EMA 12/26/50/200, MACD 12/26/9 e histograma, ATR Wilder 14 y ADX Wilder 14 con DI+/DI− y DX.
+- Cálculo determinista con Decimal de RSI Wilder 14, EMA 12/26/50/200, MACD 12/26/9 e histograma, ATR Wilder 14, ADX Wilder 14 con DI+/DI− y DX, y Bollinger 20/2.
 - EMA50/EMA200 usan semilla SMA y solo producen valor al completar su periodo; antes se persisten como NULL y Android los muestra como «Calentando».
 - ATR14 usa True Range y suavizado Wilder; requiere 15 cierres para formar sus 14 rangos iniciales.\n- ADX14 usa movimientos direccionales exclusivos (+DM/−DM), True Range, sumas suavizadas Wilder, DI+/DI−, DX y una semilla ADX como SMA de 14 valores DX; el primer ADX aparece con 28 velas cerradas.
 - El resultado no incluye recomendación y mantiene strategy_evaluation_enabled=False y execution_authorized=False.
@@ -249,3 +249,67 @@ La auditoría de la base v11 confirma que `market_analysis_latest` está diseña
 - La capa Android y el panel se conectarán solo después de superar estas pruebas y CI.
 
 La migración v12, el almacén SQLite, la lectura read-only coordinada y la presentación Android descritos en este apartado ya están implementados. La integración está cubierta por Python checks [run 48909852905 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48909852905) y Android prototype checks [run 48909852911 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48909852911). La suite Python posterior, incluidos los tests de fixtures completos y el paquete de backup, terminó en [run 48965841600 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48965841600).\n\nEl recorrido puntual de adquisición de sesión Binance → cálculo → persistencia → refresco del panel ya está conectado mediante `android_app.fetch_and_store_session_vwap` y el botón Android «Calcular VWAP de sesión UTC». El flujo toma captura/esperados del manifiesto validado, persiste únicamente resultados completos y vuelve a leer el snapshot coordinado. Ante fallo sin metadatos de sesión fiables, no persiste un estado ficticio ni un cálculo parcial; el registro previo se mostrará STALE si corresponde.\n\nCI del commit final `21822ea17f430efba74f06c1cc17543eda3ef34c`: Python checks [run 48966287635 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966287635) y Android prototype checks [run 48966287671 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966287671). La actualización real contra Binance y la prueba física en el teléfono quedan fuera de la validación automatizada. La auditoría posterior también verificó que el snapshot no reutiliza la sesión anterior tras el cambio de día UTC y que NO_VOLUME conserva estado explícito con valor NULL. Pruebas y compilación del commit de auditoría: Python checks [run 48966658958 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966658958) y Android prototype checks [run 48966658912 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966658912). VWAP sigue siendo informativo y no alimenta señales, estrategias, riesgo ni ejecución.
+
+
+## 15. Diseño de volumen descriptivo y contexto de régimen (sin señales)
+
+### 15.1 Fuente y semántica de volumen
+
+- La fuente es `OHLCVBar.volume`, que en el contrato Binance Spot corresponde a cantidad negociada del activo base. Se mantiene como `Decimal` finito y no negativo.
+- No se dispone actualmente de quote-volume ni número de operaciones en `OHLCVBar`; no se inferirán a partir del volumen base ni del precio.
+- Solo se usan velas cerradas del mismo símbolo, proveedor e intervalo. No se mezclan BTCUSDT con otros símbolos ni 1m con intervalos superiores.
+- Un volumen cero es un dato válido; no se sustituye por epsilon ni se transforma en volumen positivo.
+
+### 15.2 Volumen medio y relativo (ventana 20)
+
+Para la última vela cerrada (t):
+- Línea base: media aritmética del volumen base de las 20 velas anteriores, (t-20) a (t-1). La vela (t) queda excluida para evitar que se diluya su propia comparación.
+- Volumen actual: volumen base de la vela (t).
+- Volumen relativo: volumen actual dividido por la media de las 20 velas anteriores.
+- Se requieren 21 velas cerradas para el cálculo. Con menos datos, estado `INSUFFICIENT_HISTORY` y valores NULL.
+- Si la media previa es cero, el ratio es NULL con estado `NO_BASELINE_VOLUME`; no se divide entre cero ni se inventa una señal. Si la media es positiva y el volumen actual es cero, el ratio es cero.
+- Se conservan valores Decimal sin redondear para cálculo; la UI podrá formatear visualmente sin alterar el valor persistido.
+- Un ratio superior a 1 solo significa que el volumen de la última vela supera su media de referencia. No se llamará «volumen fuerte» ni «confirmación» hasta validar un umbral empírico.
+
+Campos propuestos: `volume_base_last`, `volume_base_sma20_previous`, `relative_volume20` y `volume_status`.
+
+### 15.3 Rango previo y ruptura candidata
+
+- Calcular `range_high20` como el máximo de high y `range_low20` como el mínimo de low de las 20 velas anteriores a (t), excluyendo siempre la vela evaluada.
+- Comparar el close de (t) con esos niveles: cierre estrictamente superior al máximo = `CLOSE_ABOVE_PRIOR_RANGE`; cierre estrictamente inferior al mínimo = `CLOSE_BELOW_PRIOR_RANGE`; en otro caso = `INSIDE_PRIOR_RANGE`.
+- El cierre, no un simple máximo/mínimo intravela, determina la condición. La condición solo se calcula después de confirmar que (t) está cerrada.
+- La salida es una observación histórica descriptiva, no una orden ni una señal. El volumen relativo se muestra por separado; no se etiqueta automáticamente como ruptura confirmada.
+
+### 15.4 Componentes del contexto de mercado
+
+La primera versión devolverá componentes independientes para evitar una clasificación opaca:
+
+- `directional_structure`: `UP` si close > EMA50 y EMA50 > EMA200; `DOWN` si close < EMA50 y EMA50 < EMA200; `MIXED` en los demás casos; `UNAVAILABLE` si falta EMA50/EMA200.
+- `directional_pressure`: `UP` si DI+ > DI−; `DOWN` si DI− > DI+; `NEUTRAL` si son iguales; `UNAVAILABLE` si DI no está disponible.
+- `adx14`: valor numérico existente, sin umbral de clasificación inicial.
+- `atr_percent`: ATR14 / último close × 100.
+- `bollinger_bandwidth_percent`: (banda superior − banda inferior) / banda media × 100, si las tres bandas existen y la media es positiva.
+- `range_position`: estado de cierre respecto al rango previo de 20 velas.
+- `relative_volume20`: relación cuantitativa definida en 15.2.
+
+No se emitirá una etiqueta definitiva TRENDING/RANGING ni una etiqueta «ruptura confirmada» hasta que los umbrales y reglas combinadas estén versionados y validados con backtesting cronológico y walk-forward. Mientras tanto, `market_regime` permanecerá `INDETERMINATE`; la app mostrará los componentes y los motivos de indisponibilidad.
+
+### 15.5 Persistencia y compatibilidad
+
+- Los nuevos campos pertenecen al análisis técnico de la misma ventana OHLCV (34–500 barras), no al dataset VWAP de sesión. Se mantendrá la clave actual proveedor/símbolo/intervalo.
+- Antes de implementar, se auditarán todas las columnas y consumidores de `market_analysis_latest`, `SQLiteTechnicalAnalysisStore`, snapshot Android y tests. La propuesta es una migración local v13 exclusivamente aditiva; no se reescriben migraciones 1–12.
+- Campos nullable hasta completar calentamiento o disponer de baseline. Estados de volumen explícitos evitan confundir cero real con dato ausente.
+- El snapshot leerá indicadores, volumen y contexto en la misma transacción read-only. No se almacenará una etiqueta de régimen derivada con datos stale.
+- No se alterará el contrato de evaluación PAPER, las órdenes, el ledger, riesgo, reservas, fills ni ejecución.
+
+### 15.6 Pruebas obligatorias
+
+- 20/21 velas: calentamiento y primera salida exacta.
+- Volumen previo cero, volumen actual cero, media positiva, ratio exacto y precisión Decimal.
+- Verificar que la vela evaluada no entra en su propia media ni en el rango previo.
+- Cierres iguales al high/low del rango no son ruptura; solo comparación estricta.
+- Símbolo/intervalo mezclados, vela abierta, gaps, datos stale y valores no finitos se rechazan.
+- EMA/DI/ADX/ATR/Bollinger insuficientes producen componentes UNAVAILABLE/INDETERMINATE, nunca defaults inventados.
+- Migración v12→v13 conserva todos los datos y la lectura de snapshots v8–v12 sigue siendo compatible.
+- Pruebas Android verifican que se muestran métricas descriptivas, nunca texto de compra/venta ni autorización.
+
