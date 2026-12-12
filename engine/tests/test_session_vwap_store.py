@@ -12,8 +12,8 @@ from trading_engine.session_vwap_store import (
 )
 
 START = datetime(2026, 12, 11, tzinfo=timezone.utc)
-CAPTURE = datetime(2026, 12, 11, 12, 1, tzinfo=timezone.utc)
-CLOSE = datetime(2026, 12, 11, 12, 0, 59, 999000, tzinfo=timezone.utc)
+CAPTURE = datetime(2026, 12, 11, 12, 0, 30, tzinfo=timezone.utc)
+CLOSE = datetime(2026, 12, 11, 11, 59, 59, 999000, tzinfo=timezone.utc)
 
 
 def ready_record(**changes):
@@ -118,9 +118,9 @@ def test_older_capture_cannot_replace_newer_record_and_equal_write_is_idempotent
     store.save(first)
     assert store.save(first)["value"] == "65432.12345678"
     with pytest.raises(SessionVWAPStoreError, match="anterior"):
-        store.save(ready_record(captured_at=datetime(2026, 12, 11, 12, 2, tzinfo=timezone.utc),
+        store.save(ready_record(captured_at=datetime(2026, 12, 11, 12, 0, 20, tzinfo=timezone.utc),
                                 value=Decimal("65000")))
-    newer = ready_record(captured_at=datetime(2026, 12, 11, 12, 3, tzinfo=timezone.utc),
+    newer = ready_record(captured_at=datetime(2026, 12, 11, 12, 1, 30, tzinfo=timezone.utc),
                          value=Decimal("65500"))
     store.save(newer)
     assert store.snapshot("BTCUSDT", START)["value"] == "65500"
