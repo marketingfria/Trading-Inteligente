@@ -37,6 +37,10 @@ def _analysis(**changes):
             "range_high20": "65200",
             "range_low20": "64800",
             "range_position": "INSIDE_PRIOR_RANGE",
+            "atr_percent": "0.1930769",
+            "bollinger_bandwidth_percent": "0.6153846",
+            "directional_structure": "UP",
+            "directional_pressure": "UP",
             "macd_12_26": "9.9",
             "macd_signal_9": "8.8",
             "macd_histogram": "1.1",
@@ -78,6 +82,10 @@ def test_saves_and_reopens_latest_analysis_from_local_sqlite(tmp_path):
     assert reopened["indicators"]["range_high20"] == "65200"
     assert reopened["indicators"]["range_low20"] == "64800"
     assert reopened["indicators"]["range_position"] == "INSIDE_PRIOR_RANGE"
+    assert reopened["indicators"]["atr_percent"] == "0.1930769"
+    assert reopened["indicators"]["bollinger_bandwidth_percent"] == "0.6153846"
+    assert reopened["indicators"]["directional_structure"] == "UP"
+    assert reopened["indicators"]["directional_pressure"] == "UP"
     assert reopened["recommendation"] is None
     assert reopened["execution_authorized"] is False
 
