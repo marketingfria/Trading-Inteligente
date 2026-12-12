@@ -82,7 +82,7 @@ def test_v11_database_migrates_to_v13_without_losing_existing_data(tmp_path):
         )
         connection.commit()
         assert migrate_database(connection) == 14
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
         assert connection.execute("SELECT amount FROM paper_ledger_entries").fetchone()[0] == "100"
         assert connection.execute("SELECT last FROM market_quote_latest").fetchone()[0] == "65000"
         assert connection.execute(
