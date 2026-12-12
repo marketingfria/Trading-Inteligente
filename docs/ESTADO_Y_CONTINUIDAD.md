@@ -2153,3 +2153,29 @@ Definir un clasificador descriptivo de régimen como experimento offline version
 ### Próximo paso técnico obligatorio
 
 Diseñar un contrato explícito `DevelopmentSet` / `HoldoutSet` o equivalente, creado únicamente por el split cronológico validado. El constructor de walk-forward debe aceptar solo el conjunto de desarrollo; la evaluación final del holdout debe ser una operación separada, de una sola ejecución y sin realimentar la selección. Añadir pruebas de aislamiento, identidad/hash y rechazo de mezcla. Solo después iniciar el prototipo offline de clasificación de régimen.
+
+
+## 97. Primera implementación del aislamiento DevelopmentSet/HoldoutSet — CI superada — 2026-12-12
+
+### Contrato implementado
+
+- `split_dataset_chronologically` emite ahora dos contratos diferenciados: `DevelopmentSet` y `HoldoutSet`, además de los segmentos descriptivos train/validation.
+- Ambos wrappers son inmutables y su constructor exige un token interno del módulo; no se construyen directamente desde un `ValidatedDataset` arbitrario.
+- `DevelopmentSet` contiene únicamente el prefijo de desarrollo anterior al inicio del holdout. Conserva hashes SHA-256 del dataset fuente, desarrollo, holdout y split, además de la frontera UTC del holdout.
+- `build_walk_forward_plan` acepta exclusivamente `DevelopmentSet`. Rechaza un `ValidatedDataset` completo y rechaza `HoldoutSet`.
+- `WalkForwardPlan` incorpora la identidad del split, hash del holdout reservado y timestamp UTC de inicio del holdout. La validación rechaza cualquier plan cuyas barras alcancen o crucen esa frontera.
+- Los constructores de walk-forward autenticado verifican el manifiesto firmado sobre el dataset fuente completo, generan el split y construyen ventanas únicamente desde DevelopmentSet. La validación posterior comprueba que el plan coincide con el desarrollo autenticado y con la frontera del holdout.
+- Los fixtures de investigación usan 70% de train nominal, 20% de validation nominal y reservan el tramo final restante como holdout; purge/embargo siguen siendo explícitos.
+
+### Pruebas y CI
+
+- Pruebas añadidas para construcción opaca de los tipos, separación temporal y hash compartido, rechazo de dataset arbitrario/holdout en el constructor walk-forward y frontera de holdout en planes autenticados.
+- Commit: `707eb7e55dd5d2ae804d952e79fdd6d57415ebca`.
+- Python checks [run 49003853362 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/49003853362).
+- Android prototype checks [run 49003853358 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/49003853358), ARM64 y ARMv7.
+
+### Límites pendientes
+
+- Esta etapa impide el uso accidental del dataset completo o del wrapper HoldoutSet al construir planes walk-forward. Python no es una frontera de seguridad contra código deliberadamente malicioso que acceda a atributos internos.
+- Todavía no existe un evaluador final separado de holdout con configuración congelada y consumo único persistente. No ejecutar evaluación final ni seleccionar estrategias con el holdout hasta implementar ese flujo y su protección anti-replay.
+- No se ha implementado clasificador de regímenes, no se han calibrado umbrales y no se han conectado resultados a Android/PAPER. No hay nuevas operaciones.
