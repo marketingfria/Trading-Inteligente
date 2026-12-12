@@ -6,7 +6,7 @@ import pytest
 from trading_engine.ohlcv import ohlcv_bar_sha256
 from trading_engine.validation import SplitError, build_walk_forward_plan, validate_walk_forward_plan
 
-from test_validation import make_dataset
+from test_validation import make_dataset, make_development_set
 
 
 def test_walk_forward_plan_is_chronological_disjoint_and_reproducible():
@@ -45,7 +45,7 @@ def test_walk_forward_plan_is_chronological_disjoint_and_reproducible():
 
 def test_walk_forward_rolling_windows_advance_by_configured_step():
     plan = build_walk_forward_plan(
-        make_dataset(30),
+        make_development_set(make_dataset(30)),
         train_bars=10,
         validation_bars=4,
         step_bars=5,
@@ -57,7 +57,7 @@ def test_walk_forward_rolling_windows_advance_by_configured_step():
 
 def test_walk_forward_can_limit_number_of_windows():
     plan = build_walk_forward_plan(
-        make_dataset(50),
+        make_development_set(make_dataset(50)),
         train_bars=10,
         validation_bars=5,
         step_bars=5,
@@ -79,13 +79,14 @@ def test_walk_forward_can_limit_number_of_windows():
 )
 def test_walk_forward_rejects_invalid_window_parameters(kwargs):
     with pytest.raises(SplitError):
-        build_walk_forward_plan(make_dataset(30), **kwargs)
+        build_walk_forward_plan(
+        make_development_set(make_dataset(30)), **kwargs)
 
 
 def test_walk_forward_rejects_insufficient_dataset():
     with pytest.raises(SplitError, match="insuficiente"):
         build_walk_forward_plan(
-            make_dataset(10),
+        make_development_set(make_dataset(10)),
             train_bars=8,
             validation_bars=4,
             step_bars=2,
@@ -95,7 +96,7 @@ def test_walk_forward_rejects_insufficient_dataset():
 
 def test_walk_forward_rejects_indices_outside_source_dataset_bounds():
     plan = build_walk_forward_plan(
-        make_dataset(30),
+        make_development_set(make_dataset(30)),
         train_bars=10,
         validation_bars=4,
         step_bars=4,
@@ -118,13 +119,13 @@ def test_walk_forward_rejects_indices_outside_source_dataset_bounds():
 def test_walk_forward_plan_records_source_dataset_bar_count():
     dataset = make_dataset(30)
     plan = build_walk_forward_plan(
-        dataset,
+        make_development_set(dataset),
         train_bars=10,
         validation_bars=4,
         step_bars=4,
     )
 
-    assert plan.source_bar_count == len(dataset.bars)
+    assert plan.source_bar_count == len(make_development_set(dataset).dataset.bars)
     validate_walk_forward_plan(plan)
 
 
@@ -139,8 +140,8 @@ def test_walk_forward_binds_train_and_validation_bars_to_source_fingerprints():
         max_windows=1,
     )
 
-    assert plan.source_bar_open_times == tuple(bar.open_time for bar in dataset.bars)
-    assert plan.source_bar_sha256 == tuple(ohlcv_bar_sha256(bar) for bar in dataset.bars)
+    assert plan.source_bar_open_times == tuple(bar.open_time for bar in make_development_set(dataset).dataset.bars)
+    assert plan.source_bar_sha256 == tuple(ohlcv_bar_sha256(bar) for bar in make_development_set(dataset).dataset.bars)
     validate_walk_forward_plan(plan)
 
     altered_fingerprints = list(plan.source_bar_sha256)
@@ -153,7 +154,7 @@ def test_walk_forward_binds_train_and_validation_bars_to_source_fingerprints():
 
 def test_walk_forward_binds_excluded_timestamps_to_source_indices():
     plan = build_walk_forward_plan(
-        make_dataset(30),
+        make_development_set(make_dataset(30)),
         train_bars=10,
         validation_bars=4,
         step_bars=4,
@@ -167,3 +168,19 @@ def test_walk_forward_binds_excluded_timestamps_to_source_indices():
 
     with pytest.raises(SplitError, match="no coinciden con sus índices en el dataset de origen"):
         validate_walk_forward_plan(altered)
+
+
+def test_walk_forward_rejects_raw_dataset_and_holdout():
+    from trading_engine.validation import split_dataset_chronologically
+
+    source = make_dataset(40)
+    split = split_dataset_chronologically(
+        source,
+        train_fraction=__import__("decimal").Decimal("0.6"),
+        validation_fraction=__import__("decimal").Decimal("0.2"),
+    )
+    kwargs = dict(train_bars=8, validation_bars=4, step_bars=4)
+    with pytest.raises(SplitError, match="requiere DevelopmentSet"):
+        build_walk_forward_plan(source, **kwargs)
+    with pytest.raises(SplitError, match="requiere DevelopmentSet"):
+        build_walk_forward_plan(split.holdout, **kwargs)
