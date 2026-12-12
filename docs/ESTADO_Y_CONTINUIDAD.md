@@ -1927,3 +1927,32 @@ No declarar el incremento validado hasta comprobar ambos workflows del commit ex
   - Android prototype checks [run 48966658912 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966658912), compilación ARM64/ARMv7.
 - No se instaló APK ni se hizo prueba de red real desde el teléfono. No se modificó .test2; PAPER continúa informativo, sin señales ni ejecución real. PR #3 permanece abierto/draft, sin fusionar.
 - Siguiente paso: revisión final del flujo de error y de la acción Android, y después pasar al diseño descriptivo de régimen de mercado y volumen antes de definir estrategias. No habilitar señales ni ejecución.
+
+
+## 85. Auditoría final VWAP y diseño de volumen/régimen — 2026-12-12
+
+### Auditoría de la acción Android y manejo de errores
+
+- Se revisaron `android_app.fetch_and_store_session_vwap`, `MainActivity.calculateSessionVWAP`, `renderSessionVWAP`, `handleDashboardSnapshotFailure` y `local_snapshot._read_session_vwap`.
+- Resultado: la acción se ejecuta en el worker, descarga y valida la sesión completa, calcula y guarda solo READY completo y después vuelve a leer el snapshot coordinado. El error no incluye detalles privados de red.
+- Si falla adquisición/cálculo/persistencia, no se escribe un resultado parcial. Android presenta el mensaje de error y vuelve a mostrar el snapshot anterior solo si sigue siendo válido para la sesión y la última vela cerrada; de lo contrario, el snapshot lo clasifica STALE y oculta el valor.
+- Si el snapshot falla, la pantalla invalida los datos visibles, marca los dominios NO DISPONIBLE y bloquea acciones dependientes del dashboard. El botón de actualización general sigue siendo la vía para recuperar la lectura.
+- El snapshot solo consulta la sesión UTC actual; tras medianoche no reutiliza la fila del día anterior. NO_VOLUME conserva estado explícito y valor NULL.
+- No se detectó un defecto reproducible que justifique cambiar el código. No se hicieron cambios de ejecución en esta auditoría.
+
+### Diseño acordado para el siguiente incremento (solo documentación)
+
+- Fuente de volumen: `OHLCVBar.volume`, volumen del activo base Binance Spot, Decimal finito no negativo. No se inferirá quote-volume ni número de operaciones porque el contrato actual no los expone.
+- Volumen relativo: volumen de la última vela cerrada dividido por la media de las 20 velas cerradas anteriores; la vela actual queda fuera de la línea base. Requiere 21 velas. Si la media previa es cero, ratio NULL + `NO_BASELINE_VOLUME`; volumen actual cero con baseline positivo produce ratio cero.
+- Rango previo: máximo high y mínimo low de las 20 velas anteriores, excluyendo la vela evaluada. Solo el cierre de la última vela cerrada puede quedar estrictamente por encima/debajo del rango para producir un estado de ruptura candidata.
+- Contexto de mercado: componentes separados para estructura EMA50/EMA200, presión DI+/DI−, ADX numérico, ATR porcentual, ancho Bollinger porcentual, rango previo y volumen relativo. No se fijan umbrales arbitrarios.
+- Hasta calibrar y validar reglas con backtesting cronológico/walk-forward, el régimen global será `INDETERMINATE`; no habrá etiquetas definitivas TRENDING/RANGING ni «ruptura confirmada».
+- Los campos corresponden a la ventana OHLCV general, no al VWAP diario. La propuesta de persistencia es migración local v13 aditiva tras auditar consumidores de `market_analysis_latest`; migraciones 1–12 no se reescriben.
+- Diseño completo en `docs/DISENO_ANALISIS_TECNICO_Y_ESTRATEGIAS.md`, sección 15. El inventario inicial del documento también fue corregido para reflejar ADX, Bollinger y VWAP ya implementados.
+
+### Límites y siguiente paso
+
+- No se modificó código de ejecución, SQLite, UI, APK ni configuración de operación.
+- PAPER sigue exclusivamente informativo: sin recomendaciones accionables, señales automáticas, reservas, fills, posiciones ni órdenes reales.
+- No se instaló APK, no se tocó `.test2` ni sus datos, y PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
+- Siguiente paso: auditar en detalle los consumidores actuales de `market_analysis_latest`, `SQLiteTechnicalAnalysisStore` y snapshot Android para preparar la migración v13 sin romper compatibilidad; solo después implementar volumen relativo y rango previo en un incremento pequeño con pruebas de límites.
