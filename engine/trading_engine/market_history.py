@@ -305,6 +305,18 @@ def fetch_public_ohlcv_multi_interval(
     ):
         raise PublicOHLCVError("Símbolo Binance Spot no válido.")
 
+    # Reject the complete request contract before making even the clock request.
+    # This keeps malformed caller input strictly offline.
+    if (
+        not isinstance(intervals, tuple)
+        or not intervals
+        or any(not isinstance(item, str) or item not in {"1m", "5m", "15m"} for item in intervals)
+        or len(set(intervals)) != len(intervals)
+    ):
+        raise PublicOHLCVError("Los intervalos deben ser únicos y pertenecer a 1m, 5m o 15m.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 34 <= limit <= 500:
+        raise PublicOHLCVError("La ventana debe contener entre 34 y 500 velas.")
+
     try:
         time_payload = json.loads(_get_json("/api/v3/time").decode("utf-8"))
         server_ms = time_payload.get("serverTime") if isinstance(time_payload, dict) else None
