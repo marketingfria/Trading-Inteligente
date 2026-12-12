@@ -24,17 +24,19 @@ class DevelopmentSet:
     dataset: ValidatedDataset
     source_dataset_sha256: str
     holdout_dataset_sha256: str
+    holdout_start: datetime
     split_sha256: str
 
     def __init__(
         self, dataset: ValidatedDataset, source_dataset_sha256: str,
-        holdout_dataset_sha256: str, split_sha256: str, *, _token=None,
+        holdout_dataset_sha256: str, holdout_start: datetime, split_sha256: str, *, _token=None,
     ):
         if _token is not _SPLIT_CONSTRUCTION_TOKEN:
             raise SplitError("DevelopmentSet solo puede proceder de un split cronológico validado.")
         object.__setattr__(self, "dataset", dataset)
         object.__setattr__(self, "source_dataset_sha256", source_dataset_sha256)
         object.__setattr__(self, "holdout_dataset_sha256", holdout_dataset_sha256)
+        object.__setattr__(self, "holdout_start", holdout_start)
         object.__setattr__(self, "split_sha256", split_sha256)
 
 
@@ -182,7 +184,7 @@ def split_dataset_chronologically(
     ).hexdigest()
     development = DevelopmentSet(
         development_data, dataset.manifest.content_sha256,
-        test_data.manifest.content_sha256, split_hash,
+        test_data.manifest.content_sha256, test_data.bars[0].open_time, split_hash,
         _token=_SPLIT_CONSTRUCTION_TOKEN,
     )
     holdout = HoldoutSet(
@@ -224,6 +226,7 @@ class WalkForwardPlan:
     source_dataset_sha256: str
     development_split_sha256: str
     reserved_holdout_sha256: str
+    reserved_holdout_start: datetime
     source_bar_count: int
     source_bar_open_times: tuple[datetime, ...]
     source_bar_sha256: tuple[str, ...]
@@ -330,6 +333,7 @@ def build_walk_forward_plan(
         "source_dataset_sha256": dataset.manifest.content_sha256,
         "development_split_sha256": development.split_sha256,
         "reserved_holdout_sha256": development.holdout_dataset_sha256,
+        "reserved_holdout_start": development.holdout_start.isoformat(),
         "source_bar_count": len(dataset.bars),
         "source_bar_open_times": [bar.open_time.isoformat() for bar in dataset.bars],
         "source_bar_sha256": [ohlcv_bar_sha256(bar) for bar in dataset.bars],
@@ -347,6 +351,7 @@ def build_walk_forward_plan(
         source_dataset_sha256=dataset.manifest.content_sha256,
         development_split_sha256=development.split_sha256,
         reserved_holdout_sha256=development.holdout_dataset_sha256,
+        reserved_holdout_start=development.holdout_start,
         source_bar_count=len(dataset.bars),
         source_bar_open_times=tuple(bar.open_time for bar in dataset.bars),
         source_bar_sha256=tuple(ohlcv_bar_sha256(bar) for bar in dataset.bars),
@@ -386,6 +391,12 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
     if not _is_sha256(plan.development_split_sha256) or not _is_sha256(plan.reserved_holdout_sha256):
         raise SplitError("La identidad del split y del holdout debe ser SHA-256 válido.")
     if (
+        not isinstance(plan.reserved_holdout_start, datetime)
+        or plan.reserved_holdout_start.tzinfo is None
+        or plan.reserved_holdout_start.utcoffset() != timedelta(0)
+    ):
+        raise SplitError("El inicio del holdout reservado debe ser datetime UTC.")
+    if (
         isinstance(plan.source_bar_count, bool)
         or not isinstance(plan.source_bar_count, int)
         or plan.source_bar_count < 1
@@ -412,6 +423,8 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
         raise SplitError("Los timestamps del índice de origen deben estar en orden estricto.")
     if any(not _is_sha256(value) for value in plan.source_bar_sha256):
         raise SplitError("Cada fingerprint del índice de origen debe ser SHA-256 válido.")
+    if plan.source_bar_open_times[-1] >= plan.reserved_holdout_start:
+        raise SplitError("El dataset del plan incluye barras del holdout reservado.")
 
     common_metadata = None
     window_hashes = []
@@ -563,6 +576,7 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
         "source_dataset_sha256": plan.source_dataset_sha256,
         "development_split_sha256": plan.development_split_sha256,
         "reserved_holdout_sha256": plan.reserved_holdout_sha256,
+        "reserved_holdout_start": plan.reserved_holdout_start.isoformat(),
         "source_bar_count": plan.source_bar_count,
         "source_bar_open_times": [value.isoformat() for value in plan.source_bar_open_times],
         "source_bar_sha256": list(plan.source_bar_sha256),
