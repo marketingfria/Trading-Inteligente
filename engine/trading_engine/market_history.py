@@ -278,3 +278,87 @@ def fetch_public_ohlcv(
         raise
     except Exception as exc:
         raise PublicOHLCVError("No se pudo validar el historial público de velas.") from exc
+
+
+def fetch_public_ohlcv_multi_interval(
+    symbol: str = "BTCUSDT",
+    *,
+    intervals: tuple[str, ...] = ("1m", "5m", "15m"),
+    limit: int = 500,
+) -> tuple[ValidatedDataset, ...]:
+    """Acquire a complete 1m/5m/15m batch using one shared Binance server time.
+
+    Each interval is downloaded and validated independently against its own
+    aligned closed-candle boundary. The tuple is returned only after every
+    requested interval has passed; failures never expose a partial batch.
+    """
+    from .coordinated_market_history import (
+        CoordinatedCaptureError,
+        build_coordinated_ohlcv_windows,
+    )
+
+    if (
+        not isinstance(symbol, str)
+        or not symbol.isascii()
+        or not symbol.isalnum()
+        or symbol != symbol.upper()
+        or not 5 <= len(symbol) <= 20
+    ):
+        raise PublicOHLCVError("Símbolo Binance Spot no válido.")
+
+    try:
+        time_payload = json.loads(_get_json("/api/v3/time").decode("utf-8"))
+        server_ms = time_payload.get("serverTime") if isinstance(time_payload, dict) else None
+        # The existing timestamp validator rejects booleans, strings and invalid ranges.
+        captured_at = _timestamp_ms(server_ms, "serverTime")
+        windows = build_coordinated_ohlcv_windows(
+            server_ms,
+            intervals=intervals,
+            limit=limit,
+        )
+        datasets: list[ValidatedDataset] = []
+        for window in windows:
+            params = build_binance_klines_params(
+                symbol=symbol,
+                interval=window.interval,
+                cursor=window.requested_start,
+                requested_end=window.requested_end,
+                limit=window.limit,
+            )
+            payload = _get_json("/api/v3/klines", params)
+            dataset = parse_binance_spot_klines(
+                payload,
+                symbol=symbol,
+                interval=window.interval,
+                requested_start=window.requested_start,
+                requested_end=window.requested_end,
+                captured_at=captured_at,
+            )
+            if len(dataset.bars) != window.limit:
+                raise PublicOHLCVError(
+                    f"La ventana {window.interval} no contiene todas las velas esperadas."
+                )
+            step = _INTERVAL_DURATION[window.interval]
+            expected_open = window.requested_start
+            for bar in dataset.bars:
+                if bar.open_time != expected_open:
+                    raise PublicOHLCVError(
+                        f"La ventana {window.interval} contiene velas ausentes, duplicadas o fuera de orden."
+                    )
+                expected_open += step
+            if expected_open != window.requested_end:
+                raise PublicOHLCVError(
+                    f"La ventana {window.interval} no cubre por completo el rango solicitado."
+                )
+            if dataset.manifest.captured_at != captured_at:
+                raise PublicOHLCVError("Los intervalos no comparten la misma hora de captura.")
+            datasets.append(dataset)
+        if len(datasets) != len(windows):
+            raise PublicOHLCVError("El lote multitemporal está incompleto.")
+        return tuple(datasets)
+    except PublicOHLCVError:
+        raise
+    except (CoordinatedCaptureError, Exception) as exc:
+        raise PublicOHLCVError(
+            "No se pudo adquirir y validar el lote multitemporal completo."
+        ) from exc
