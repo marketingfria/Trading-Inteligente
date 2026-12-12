@@ -450,6 +450,12 @@ def test_snapshot_exposes_only_fresh_current_session_vwap(tmp_path):
 
 def test_snapshot_reads_vwap_for_each_order_symbol(tmp_path):
     path = _database(tmp_path)
+    SQLitePaperStore(path).create_portfolio("1000", idempotency_key="snapshot-vwap-wallet")
+    SQLitePaperOrderStore(path).create(CreatePaperOrder(
+        symbol="ETHUSDT", side="LONG", trade_action="BUY", order_type="LIMIT",
+        quantity=Decimal("0.001"), stop_price=Decimal("1"), limit_price=Decimal("2"),
+        idempotency_key="snapshot-vwap-eth-order",
+    ))
     store = SQLiteSessionVWAPStore(path)
     store.save(_vwap_record())
     store.save(_vwap_record(symbol="ETHUSDT", value="3000"))
