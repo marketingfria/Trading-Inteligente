@@ -134,10 +134,10 @@ def test_database_schema_is_version_twelve_and_analysis_is_durable(tmp_path):
     SQLiteTechnicalAnalysisStore(path).save(_analysis())
     import sqlite3
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 13
+        ).fetchone()[0] == 14
         assert connection.execute(
             "SELECT COUNT(*) FROM market_analysis_latest"
         ).fetchone()[0] == 1
