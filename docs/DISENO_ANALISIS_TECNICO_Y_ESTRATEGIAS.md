@@ -299,3 +299,11 @@ No se emitirá una etiqueta definitiva TRENDING/RANGING ni una etiqueta «ruptur
 - Se corrigió el formateo Decimal para evitar redondeo accidental por `normalize()` bajo el contexto activo.
 - CI del commit `7ca6fc6e63d70dcbc905c4ca168ec74dabee1a4c`: Python [run 48977155990 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48977155990) y Android [run 48977155937 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48977155937), incluida compilación ARM64/ARMv7.
 - Siguiente incremento: auditoría de consistencia matemática y presentación de los componentes EMA, DI/ADX, ATR porcentual, amplitud Bollinger, volumen y rango. La etiqueta global de régimen seguirá `INDETERMINATE` hasta disponer de umbrales versionados y validación cronológica/walk-forward.
+
+
+### 15.8 Precisión de serialización Decimal
+
+- Se sustituyó `Decimal.normalize()` por `format(value, "f")` en la serialización de indicadores técnicos. `normalize()` puede redondear bajo el contexto decimal activo y alterar dígitos de salida.
+- Prueba de regresión verifica que `123.123456789123456789` conserva su representación bajo precisión de contexto 6.
+- No cambia ninguna fórmula ni los datos históricos; se trata únicamente de preservar la precisión al convertir los resultados a texto.
+- Validación pendiente sobre el HEAD que incluye tanto la corrección como su test. No considerar CI superada hasta confirmar los dos workflows de ese commit.
