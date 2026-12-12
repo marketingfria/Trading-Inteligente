@@ -152,7 +152,7 @@ def test_incomplete_and_no_volume_states_never_store_vwap(tmp_path):
     no_volume = SessionVWAPRecord(
         symbol="ETHUSDT", session_start=START, status="NO_VOLUME",
         captured_at=CAPTURE, candle_count=720, expected_count=720,
-        base_volume=Decimal("0"), value=None,
+        base_volume=Decimal("0"), last_candle_close=CLOSE, value=None,
     )
     assert store.save(incomplete)["value"] is None
     assert store.save(no_volume)["status"] == "NO_VOLUME"
