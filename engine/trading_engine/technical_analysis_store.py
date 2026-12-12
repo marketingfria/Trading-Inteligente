@@ -226,6 +226,150 @@ class SQLiteTechnicalAnalysisStore:
         finally:
             connection.close()
 
+
+    def save_batch(
+        self,
+        snapshots: tuple[dict[str, Any], ...] | list[dict[str, Any]],
+        *,
+        capture_id: str,
+        captured_at: str,
+    ) -> tuple[dict[str, Any], ...]:
+        """Atomically persist a coherent 1m/5m/15m capture or persist nothing."""
+        from datetime import datetime
+        if not isinstance(capture_id, str) or not capture_id.strip() or len(capture_id) > 128:
+            raise TechnicalAnalysisStoreError("Identificador de captura no válido.")
+        if not isinstance(captured_at, str):
+            raise TechnicalAnalysisStoreError("La fecha de captura del servidor no es válida.")
+        try:
+            parsed_capture = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise TechnicalAnalysisStoreError("La fecha de captura del servidor no es válida.") from exc
+        if parsed_capture.tzinfo is None or parsed_capture.utcoffset() is None:
+            raise TechnicalAnalysisStoreError("La fecha de captura debe incluir zona horaria.")
+        normalized_capture = (
+            parsed_capture.astimezone(timezone.utc)
+            .isoformat(timespec="microseconds").replace("+00:00", "Z")
+        )
+        if not isinstance(snapshots, (tuple, list)) or len(snapshots) != 3:
+            raise TechnicalAnalysisStoreError("El lote debe contener exactamente 1m, 5m y 15m.")
+        items = [_validate_snapshot(item) for item in snapshots]
+        expected = {"1m", "5m", "15m"}
+        if {item["interval"] for item in items} != expected:
+            raise TechnicalAnalysisStoreError("El lote debe contener intervalos únicos 1m, 5m y 15m.")
+        symbols = {item["symbol"] for item in items}
+        if len(symbols) != 1:
+            raise TechnicalAnalysisStoreError("Todos los intervalos deben pertenecer al mismo símbolo.")
+        items.sort(key=lambda item: ("1m", "5m", "15m").index(item["interval"]))
+
+        connection = connect_local_database(self.database_path, timeout_seconds=15.0)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            # Check every interval before writing any of them. A single stale member
+            # invalidates the entire capture, avoiding mixed-generation rows.
+            for item in items:
+                existing = connection.execute(
+                    """SELECT last_closed_at FROM market_analysis_latest
+                       WHERE provider='BINANCE_SPOT' AND symbol=? AND interval=?""",
+                    (item["symbol"], item["interval"]),
+                ).fetchone()
+                if existing is not None and item["last_closed_at"] <= existing["last_closed_at"]:
+                    raise TechnicalAnalysisStoreError(
+                        f"El lote es antiguo o duplicado para {item['interval']}; no se guardó ningún intervalo."
+                    )
+
+            for item in items:
+                item = {**item, "capture_id": capture_id, "captured_at": normalized_capture}
+                connection.execute(
+                    """INSERT INTO market_analysis_latest (
+                        provider, symbol, interval, status, bar_count, last_closed_at,
+                        last_close, rsi_14, ema_12, ema_26, macd_12_26,
+                        macd_signal_9, macd_histogram, ema_50, ema_200, atr_14,
+                        di_plus_14, di_minus_14, dx_14, adx_14,
+                        bollinger_middle_20, bollinger_upper_20_2, bollinger_lower_20_2,
+                        volume_base_last, volume_base_sma20_previous, relative_volume20,
+                        volume_status, range_high20, range_low20, range_position,
+                        atr_percent, bollinger_bandwidth_percent, directional_structure,
+                        directional_pressure, calculated_at, capture_id, captured_at
+                    ) VALUES (
+                        :provider, :symbol, :interval, :status, :bar_count, :last_closed_at,
+                        :last_close, :rsi_14, :ema_12, :ema_26, :macd_12_26,
+                        :macd_signal_9, :macd_histogram, :ema_50, :ema_200, :atr_14,
+                        :di_plus_14, :di_minus_14, :dx_14, :adx_14,
+                        :bollinger_middle_20, :bollinger_upper_20_2, :bollinger_lower_20_2,
+                        :volume_base_last, :volume_base_sma20_previous, :relative_volume20,
+                        :volume_status, :range_high20, :range_low20, :range_position,
+                        :atr_percent, :bollinger_bandwidth_percent, :directional_structure,
+                        :directional_pressure, :calculated_at, :capture_id, :captured_at
+                    )
+                    ON CONFLICT(provider, symbol, interval) DO UPDATE SET
+                        status=excluded.status, bar_count=excluded.bar_count,
+                        last_closed_at=excluded.last_closed_at, last_close=excluded.last_close,
+                        rsi_14=excluded.rsi_14, ema_12=excluded.ema_12, ema_26=excluded.ema_26,
+                        macd_12_26=excluded.macd_12_26, macd_signal_9=excluded.macd_signal_9,
+                        macd_histogram=excluded.macd_histogram, ema_50=excluded.ema_50,
+                        ema_200=excluded.ema_200, atr_14=excluded.atr_14,
+                        di_plus_14=excluded.di_plus_14, di_minus_14=excluded.di_minus_14,
+                        dx_14=excluded.dx_14, adx_14=excluded.adx_14,
+                        bollinger_middle_20=excluded.bollinger_middle_20,
+                        bollinger_upper_20_2=excluded.bollinger_upper_20_2,
+                        bollinger_lower_20_2=excluded.bollinger_lower_20_2,
+                        volume_base_last=excluded.volume_base_last,
+                        volume_base_sma20_previous=excluded.volume_base_sma20_previous,
+                        relative_volume20=excluded.relative_volume20,
+                        volume_status=excluded.volume_status,
+                        range_high20=excluded.range_high20,
+                        range_low20=excluded.range_low20,
+                        range_position=excluded.range_position,
+                        atr_percent=excluded.atr_percent,
+                        bollinger_bandwidth_percent=excluded.bollinger_bandwidth_percent,
+                        directional_structure=excluded.directional_structure,
+                        directional_pressure=excluded.directional_pressure,
+                        calculated_at=excluded.calculated_at,
+                        capture_id=excluded.capture_id, captured_at=excluded.captured_at
+                    WHERE excluded.last_closed_at > market_analysis_latest.last_closed_at""",
+                    item,
+                )
+            connection.commit()
+            return tuple(
+                self.snapshot(items[0]["symbol"], interval, connection=connection)
+                for interval in ("1m", "5m", "15m")
+            )
+        except Exception:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def snapshot_batch(
+        self, symbol: str, *, now: datetime | None = None
+    ) -> tuple[dict[str, Any], ...] | None:
+        """Read all three intervals in one SQLite read transaction; reject mixed captures."""
+        if not isinstance(symbol, str) or _SYMBOL.fullmatch(symbol) is None:
+            raise TechnicalAnalysisStoreError("Símbolo no válido.")
+        connection = connect_local_database(self.database_path, timeout_seconds=15.0)
+        try:
+            connection.execute("BEGIN")
+            results = tuple(
+                self.snapshot(symbol, interval, connection=connection, now=now)
+                for interval in ("1m", "5m", "15m")
+            )
+            if any(item is None for item in results):
+                connection.rollback()
+                return None
+            capture_ids = {item.get("capture_id") for item in results}
+            captured_times = {item.get("captured_at") for item in results}
+            if len(capture_ids) != 1 or None in capture_ids or len(captured_times) != 1 or None in captured_times:
+                raise TechnicalAnalysisStoreError("Los intervalos no pertenecen a una misma captura coordinada.")
+            connection.commit()
+            return results
+        except Exception:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def snapshot(
         self, symbol: str, interval: str, *, connection: sqlite3.Connection | None = None,
         now: datetime | None = None,
@@ -246,7 +390,7 @@ class SQLiteTechnicalAnalysisStore:
                           volume_base_last, volume_base_sma20_previous, relative_volume20,
                           volume_status, range_high20, range_low20, range_position,
                           atr_percent, bollinger_bandwidth_percent,
-                          directional_structure, directional_pressure, calculated_at
+                          directional_structure, directional_pressure, calculated_at, capture_id, captured_at
                    FROM market_analysis_latest
                    WHERE provider='BINANCE_SPOT' AND symbol=? AND interval=?""",
                 (symbol, interval),
