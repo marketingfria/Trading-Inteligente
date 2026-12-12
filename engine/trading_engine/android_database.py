@@ -540,6 +540,14 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
                 ('UP', 'DOWN', 'NEUTRAL', 'UNAVAILABLE'))""",
         ),
     ),
+    SQLiteMigration(
+        version=15,
+        name="persist_coordinated_multitimeframe_capture_identity",
+        statements=(
+            "ALTER TABLE market_analysis_latest ADD COLUMN capture_id TEXT",
+            "ALTER TABLE market_analysis_latest ADD COLUMN captured_at TEXT",
+        ),
+    ),
 )
  
 def _utc_timestamp() -> str:
