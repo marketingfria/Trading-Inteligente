@@ -374,3 +374,19 @@ La adquisición deberá exponer el instante común de captura como metadato veri
 - Android presenta los tres bloques y estados sin lenguaje de compra/venta ni autorización.
 
 Este apartado registra una auditoría y un diseño; **no implementa todavía adquisición multitemporal, cambios SQLite, snapshot ni UI**. El alcance operativo continúa PAPER informativo y sin ejecución real.
+
+
+## 18. Implementación de captura multitemporal coordinada y store v15
+
+La primera fase del diseño de la sección 17 ya está implementada:
+
+- `build_coordinated_ohlcv_windows` genera ventanas 1m/5m/15m alineadas desde un único timestamp del servidor. Cada intervalo conserva sus propias fronteras y su propio historial; no se resamplea 1m para fabricar 5m o 15m.
+- `fetch_public_ohlcv_multi_interval` obtiene una única hora de servidor y valida de forma independiente las tres respuestas. Exige cantidad completa, continuidad y cierre correcto de cada vela. Devuelve el lote completo o falla; nunca devuelve resultados parciales.
+- La migración local v15 incorpora `capture_id` y `captured_at` en `market_analysis_latest`, sin reescribir migraciones v1–v14.
+- `SQLiteTechnicalAnalysisStore.save_batch` exige 1m, 5m y 15m del mismo símbolo y captura UTC común; valida todo antes de escribir y persiste con una única transacción. Si una fila no puede actualizarse, el lote se revierte.
+- `snapshot_batch` lee las tres filas en una sola transacción y determina READY/INCOMPLETE según presencia, identidad de captura y frescura individual. Los registros anteriores a v15 sin metadatos de lote se consideran INCOMPLETE, no se agrupan por inferencia.
+- La operación individual `save` invalida los metadatos de lote del intervalo escrito para impedir falsas afirmaciones de coherencia.
+
+**CI del commit validado** `7c4a47b99564797564d5eb900e1513fc736a6258`: Python checks [run 48991438955 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48991438955) y Android prototype checks [run 48991438876 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48991438876).
+
+**Pendiente de integración:** la fachada `android_app.py` aún debe calcular los indicadores de cada dataset y guardar el lote con `save_batch`; el dashboard debe exponer el snapshot multitemporal y MainActivity debe mostrar 1m, 5m y 15m en bloques separados. Hasta completar y validar esas etapas, el análisis visible sigue siendo de un solo intervalo. No se habilitan score, señales, estrategias ni ejecución.
