@@ -1982,3 +1982,14 @@ No declarar el incremento validado hasta comprobar ambos workflows del commit ex
 - Código: commit `178162d3945716123ccccaeb0635d04a3b564bc5`; prueba: commit `88ecfede4a60eef597ef3b83c2a95a5bd5354ce8`.
 - Las ejecuciones disparadas automáticamente por el primer commit todavía no validan por sí solas el test añadido en el segundo commit. La validación final debe corresponder al HEAD actual que incluye ambos cambios; no declarar el fix completo hasta verificar Python y Android sobre ese HEAD.
 - Se mantiene PAPER informativo: no se añaden señales ni ejecución.
+
+
+## 88. Contexto descriptivo de estructura de mercado — migración SQLite v14
+
+- Se añadieron métricas derivadas sin señales: ATR porcentual (ATR14 / último cierre × 100), amplitud Bollinger porcentual ((banda superior − inferior) / media × 100), estructura direccional por cierre/EMA50/EMA200 y presión direccional comparando DI+ y DI−.
+- Estructura: UP solo si cierre > EMA50 > EMA200; DOWN solo si cierre < EMA50 < EMA200; MIXED en los demás casos con medias disponibles; UNAVAILABLE durante calentamiento.
+- Presión: UP si DI+ > DI−, DOWN si DI− > DI+, NEUTRAL si son iguales y UNAVAILABLE cuando faltan datos. No se asigna umbral al ADX.
+- Persistencia mediante migración SQLite local v14 aditiva; columnas anteriores y datos históricos se conservan. Snapshot sigue leyendo los campos en la misma transacción read-only y Android los presenta con el régimen global explícitamente INDETERMINATE.
+- Se mantiene PAPER informativo: no se crean señales, recomendaciones, selector de estrategia ni autorización de ejecución.
+- La precisión Decimal queda encapsulada en el cálculo; CI de la corrección anterior: Python run 48985079880 SUCCESS y Android run 48985079857 SUCCESS.
+- Los cambios de v14 están en validación. No declarar completos hasta que las pruebas Python y la compilación Android del HEAD actual terminen SUCCESS.
