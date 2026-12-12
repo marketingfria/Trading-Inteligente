@@ -236,10 +236,11 @@ def test_save_batch_persists_three_intervals_with_one_capture_identity(tmp_path)
     reopened = store.snapshot_batch(
         "BTCUSDT", now=datetime(2026, 1, 1, 0, 17, tzinfo=timezone.utc)
     )
-    assert reopened is not None
-    assert {item["capture_id"] for item in reopened} == {"capture-001"}
-    assert {item["captured_at"] for item in reopened} == {"2026-01-01T00:16:00.000000Z"}
-    assert tuple(item["interval"] for item in reopened) == ("1m", "5m", "15m")
+    assert reopened["status"] == "INCOMPLETE"
+    assert {item["capture_id"] for item in reopened["intervals"]} == {"capture-001"}
+    assert {item["captured_at"] for item in reopened["intervals"]} == {"2026-01-01T00:16:00.000000Z"}
+    assert tuple(item["interval"] for item in reopened["intervals"]) == ("1m", "5m", "15m")
+    assert set(reopened["stale_intervals"]) == {"1m", "5m"}
 
 
 def test_save_batch_rejects_mixed_symbols_or_missing_intervals_before_writing(tmp_path):
@@ -265,8 +266,8 @@ def test_stale_member_rejects_entire_batch_without_updating_other_intervals(tmp_
     current = store.snapshot_batch(
         "BTCUSDT", now=datetime(2026, 1, 1, 0, 32, tzinfo=timezone.utc)
     )
-    assert current is not None
-    assert {item["capture_id"] for item in current} == {"first"}
+    assert current["status"] == "INCOMPLETE"
+    assert {item["capture_id"] for item in current["intervals"]} == {"first"}
 
 
 def test_batch_write_rolls_back_all_intervals_when_one_insert_fails(tmp_path):
@@ -315,3 +316,14 @@ def test_batch_rejects_candle_closing_after_server_capture_time(tmp_path):
     with pytest.raises(TechnicalAnalysisStoreError, match="después de la captura"):
         store.save_batch(invalid, capture_id="late", captured_at="2026-01-01T00:16:00Z")
     assert store.snapshot("BTCUSDT", "1m") is None
+
+
+
+def test_snapshot_batch_marks_missing_intervals_incomplete(tmp_path):
+    store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
+    result = store.snapshot_batch(
+        "BTCUSDT", now=datetime(2026, 1, 1, 0, 17, tzinfo=timezone.utc)
+    )
+    assert result["status"] == "INCOMPLETE"
+    assert result["capture_id"] is None
+    assert result["missing_intervals"] == ("1m", "5m", "15m")
