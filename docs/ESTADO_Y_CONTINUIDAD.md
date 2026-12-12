@@ -2078,3 +2078,15 @@ Permanecen intactas las restricciones: PAPER informativo, sin claves privadas ni
 - El panel sigue siendo informativo: no se combinan intervalos en un score, no hay recomendaciones de compra/venta, estrategias activas, reservas, fills, posiciones ni ejecución.
 - No se tocó `.test2` ni sus datos. PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
 - Siguiente paso: auditar la respuesta de extremo a extremo y la presentación de errores/stale/incomplete en Android; después revisar cómo diseñar una clasificación de régimen validable con backtesting cronológico y walk-forward, sin activar señales ni ejecución.
+
+
+## 92. Auditoría de lote multitemporal y validación CI — 2026-12-12
+
+- El commit de pruebas `120603ea041f0512e26c514e9697b069dc56ca07` ajustó dos regresiones: la escritura individual de igual timestamp no sustituye la fila existente, y una mezcla legacy/coordinada solo se marca INCOMPLETE cuando la fila individual realmente es posterior y rompe la identidad del lote.
+- Python checks run [48996482995 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48996482995).
+- Android prototype checks run [48996482950 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48996482950), tras reintentar únicamente el job fallido. El primer intento no resolvió Chaquopy 17.2.0 desde los repositorios configurados; el reintento completó la compilación sin cambios de código ni de versión. No se ocultó ni se eliminó la dependencia Python.
+- No se ha hecho instalación ni prueba física del APK. No se modifica la rama base ni se fusiona PR #3.
+
+### Próximo paso
+
+Auditar de extremo a extremo el estado del feed y el lote multitemporal ante desconexión, quote stale, respuesta parcial, fallo de captura y reconexión. Verificar que la UI no presente valores anteriores como actuales, que un lote fallido no se muestre READY y que la recuperación requiera una captura nueva completa. Inspeccionar primero los contratos y consumidores existentes; añadir pruebas de regresión antes de cambiar implementación. Seguir sin señales combinadas, estrategias activas ni ejecución.
