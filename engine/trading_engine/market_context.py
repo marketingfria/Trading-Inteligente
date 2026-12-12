@@ -20,7 +20,7 @@ def _decimal_text(value: Decimal) -> str:
         raise MarketContextError("El contexto contiene un decimal no finito.")
     if value == 0:
         return "0"
-    return format(value.normalize(), "f")
+    return format(value, "f")
 
 
 def calculate_volume_and_range_context(
