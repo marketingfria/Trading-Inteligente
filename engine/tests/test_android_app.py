@@ -27,6 +27,8 @@ def test_dashboard_does_not_invent_wallet_balance(tmp_path):
     assert result["risk_policy"]["latest"] is None
     assert result["risk_policy"]["approved"] is None
     assert result["risk_policy"]["execution_authorized"] is False
+    assert result["multitimeframe_analysis"]["status"] == "INCOMPLETE"
+    assert result["multitimeframe_analysis"]["missing_intervals"] == ["1m", "5m", "15m"]
 
 
 def test_user_can_create_and_reopen_local_paper_wallet(tmp_path):
@@ -103,6 +105,72 @@ def test_android_market_fetch_persists_quote_and_records_failure(tmp_path, monke
     assert failed["latest_quote"]["last"] == "10.15"
     assert failed["feed_health"]["status"] == "ERROR"
     assert "network detail" not in json.dumps(failed)
+
+
+def test_android_facade_persists_coordinated_multitimeframe_batch(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    import trading_engine.android_app as android_app
+
+    captured_at = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+    datasets = tuple(
+        SimpleNamespace(manifest=SimpleNamespace(captured_at=captured_at), interval=interval)
+        for interval in ("1m", "5m", "15m")
+    )
+    calculated = []
+    saved_calls = []
+    monkeypatch.setattr(
+        android_app, "fetch_public_ohlcv_multi_interval",
+        lambda **kwargs: datasets,
+    )
+    def calculate(dataset):
+        result = {"symbol": "BTCUSDT", "interval": dataset.interval}
+        calculated.append(result)
+        return result
+    monkeypatch.setattr(android_app, "calculate_technical_indicators", calculate)
+    def save_batch(self, snapshots, *, capture_id, captured_at):
+        saved_calls.append((snapshots, capture_id, captured_at))
+        return tuple({**item, "capture_id": capture_id, "captured_at": captured_at} for item in snapshots)
+    monkeypatch.setattr(android_app.SQLiteTechnicalAnalysisStore, "save_batch", save_batch)
+
+    response = json.loads(android_app.fetch_and_analyze_market_history_multi_interval(str(tmp_path)))
+
+    assert response["status"] == "READY"
+    assert [item["interval"] for item in response["intervals"]] == ["1m", "5m", "15m"]
+    assert response["execution_authorized"] is False
+    assert len(saved_calls) == 1
+    assert [item["interval"] for item in saved_calls[0][0]] == ["1m", "5m", "15m"]
+    assert saved_calls[0][2] == "2026-12-12T12:00:00.000000Z"
+
+
+def test_android_facade_does_not_save_partial_multitimeframe_batch(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    import trading_engine.android_app as android_app
+
+    captured_at = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+    datasets = tuple(
+        SimpleNamespace(manifest=SimpleNamespace(captured_at=captured_at), interval=interval)
+        for interval in ("1m", "5m", "15m")
+    )
+    saved = []
+    monkeypatch.setattr(android_app, "fetch_public_ohlcv_multi_interval", lambda **kwargs: datasets)
+    def calculate(dataset):
+        if dataset.interval == "5m":
+            raise ValueError("calculation failed")
+        return {"symbol": "BTCUSDT", "interval": dataset.interval}
+    monkeypatch.setattr(android_app, "calculate_technical_indicators", calculate)
+    monkeypatch.setattr(
+        android_app.SQLiteTechnicalAnalysisStore, "save_batch",
+        lambda *args, **kwargs: saved.append(True),
+    )
+
+    response = json.loads(android_app.fetch_and_analyze_market_history_multi_interval(str(tmp_path)))
+
+    assert response["status"] == "ERROR"
+    assert response["batch"]["status"] == "INCOMPLETE"
+    assert saved == []
+    assert response["execution_authorized"] is False
 
 
 def test_android_facade_fetches_calculates_and_persists_technical_analysis(tmp_path, monkeypatch):
