@@ -158,6 +158,7 @@ def validate_authenticated_walk_forward_plan(
         or plan.source_dataset_sha256 != development.dataset.manifest.content_sha256
         or plan.development_split_sha256 != development.split_sha256
         or plan.reserved_holdout_sha256 != development.holdout_dataset_sha256
+        or plan.reserved_holdout_start != development.holdout_start
         or plan.source_bar_count != len(development.dataset.bars)
         or plan.source_bar_open_times != tuple(bar.open_time for bar in development.dataset.bars)
         or plan.source_bar_sha256 != tuple(ohlcv_bar_sha256(bar) for bar in development.dataset.bars)
