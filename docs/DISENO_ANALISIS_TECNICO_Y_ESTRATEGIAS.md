@@ -97,31 +97,29 @@ Mientras esta fase sea informativa:
 
 ## 7. Secuencia de implementación
 
-1. Auditar límites de adquisición, manifest, almacenamiento y migraciones para 200–500 velas.
-2. Diseñar y probar EMA 50/200 y ATR 14 como primer incremento pequeño.
-3. Diseñar ADX 14 con pruebas de calentamiento y casos límite.
-4. Extender persistencia SQLite mediante migración compatible y pruebas de lectura de versiones anteriores.
-5. Incorporar Bollinger, VWAP y volumen en incrementos separados.
-6. Implementar régimen descriptivo y luego confirmación multitemporal.
-7. Definir contratos de estrategia; empezar por tendencia y reversión a la media.
-8. Implementar backtesting y validación fuera de muestra antes de exponer resultados en la app.
+1. **Completado:** adquisición pública OHLCV, validación de velas cerradas y ventana técnica de hasta 500 barras.
+2. **Completado:** EMA50/EMA200 y ATR14, con calentamiento explícito.
+3. **Completado:** ADX14, DI+/DI− y DX, con casos límite.
+4. **Completado:** persistencia local aditiva v9–v11 para EMA/ATR, ADX y Bollinger; VWAP usa tabla separada v12.
+5. **Completado:** Bollinger 20/2 y VWAP de sesión UTC, incluido almacén, snapshot y acción manual Android.
+6. **En diseño:** volumen relativo, rango previo y contexto estructurado de régimen; propuesta de migración v13 aditiva.
+7. **Pendiente:** confirmación multitemporal, después de estabilizar métricas y contexto de régimen.
+8. **Pendiente:** contratos de estrategia, primero seguimiento de tendencia y reversión a la media.
+9. **Pendiente:** backtesting cronológico, walk-forward y validación fuera de muestra antes de exponer evaluación de estrategias.
 
-Cada incremento debe pasar pruebas Python, migraciones y compilación Android. No instalar otra APK sin autorización expresa.
+Cada incremento de código debe pasar pruebas Python, migraciones y compilación Android. No instalar otra APK sin autorización expresa.
 
+## 8. Auditoría actual de límites y puntos de integración
 
-## 8. Auditoría de límites y puntos de integración existentes
+La revisión de consumidores confirma el estado vigente:
+- `fetch_public_ohlcv` admite 34–500 velas cerradas; el parser de respuesta puede procesar páginas de hasta 1000. La adquisición técnica Android solicita 500 velas de 1m.
+- `calculate_technical_indicators` valida nuevamente el dataset, calcula indicadores con Decimal y conserva NULL cuando EMA50/EMA200, ADX o Bollinger no completan su calentamiento.
+- `market_analysis_latest` conserva una fila latest por proveedor/símbolo/intervalo. Las migraciones v9, v10 y v11 agregaron EMA50/EMA200/ATR14, ADX/DI/DX y Bollinger; v12 añadió la tabla independiente de VWAP de sesión.
+- `SQLiteTechnicalAnalysisStore` valida indicadores, persiste en transacción y no permite que una vela más antigua reemplace una más reciente. Su snapshot deriva FRESH/STALE usando el intervalo.
+- `local_snapshot.py` lee el análisis técnico a través de la misma conexión read-only/transacción que el resto del dashboard. Android presenta RSI, EMA, MACD, ATR, ADX/DI y Bollinger; el VWAP se presenta en su sección separada.
+- La propuesta de volumen y contexto pertenece a la misma ventana OHLCV técnica, no al dataset VWAP de sesión. Antes de programarla se debe revisar de nuevo cada consumidor y añadir migración local v13 exclusivamente aditiva, manteniendo compatibilidad con bases v12 y anteriores.
 
-La inspección del código confirma:
-- fetch_public_ohlcv acepta entre 34 y 500 velas; el parser de respuesta admite hasta 1000.
-- calculate_technical_indicators exige actualmente 34 velas por el calentamiento de MACD, sin EMA 200.
-- La tabla SQLite market_analysis_latest admite bar_count entre 34 y 500, pero solo tiene columnas para RSI 14, EMA 12/26 y MACD.
-- SQLite local está en migración v8. La ampliación de indicadores persistidos necesita una nueva migración aditiva (v9 o la siguiente disponible), sin reescribir migraciones ya aplicadas.
-- La función Python de Android tiene limit=100 por defecto y MainActivity.kt solicita explícitamente 100 velas y lo muestra en el botón. Para EMA 200, la integración Android deberá solicitar una ventana mayor, dentro del límite soportado, y reflejarla en el texto de UI.
-- La prueba actual de indicadores usa datasets de 33/40 velas; deberán añadirse casos 199/200 y 500, además de pruebas de migración desde bases v8 existentes.
-
-No se ha cambiado código de ejecución durante esta auditoría. El siguiente cambio de implementación debe coordinar cálculo, persistencia, migración y tamaño de ventana Android en un mismo incremento controlado; no basta con añadir la fórmula EMA 200 al módulo Python.
-
-
+No se modificó código de ejecución durante esta auditoría. El siguiente incremento de código debe limitarse a volumen relativo y rango previo, con cálculo Decimal, persistencia v13, snapshot y pruebas; la clasificación global del régimen permanecerá INDETERMINATE hasta validar umbrales.
 
 ## 9. Primera ampliación implementada: EMA50/EMA200 y ATR14
 
