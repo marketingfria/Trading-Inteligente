@@ -469,3 +469,23 @@ La auditoría confirma que los componentes necesarios existen, pero no hay todav
 7. Mantener el clasificador en investigación offline hasta que su reproducibilidad, estabilidad y evidencia fuera de muestra sean revisadas. No alimentar recomendaciones ni ejecución en esta etapa.
 
 No se implementa todavía la clasificación global ni se fijan umbrales. El estado permanece `INDETERMINATE`; la aplicación sigue PAPER informativa.
+
+
+## 24. Aislamiento estructural del holdout: hallazgo previo al clasificador
+
+La auditoría del flujo actual identifica una limitación relevante:
+
+- `split_dataset_chronologically` genera tres datasets separados: train, validation y test.
+- `build_walk_forward_plan` recibe un `ValidatedDataset` genérico. Su docstring indica que debe recibir solo el tramo de desarrollo, pero la firma no puede distinguirlo del dataset original completo.
+- `run_walk_forward_backtest` valida el plan, crea una instancia de estrategia nueva por ventana y ajusta con `fit(window.train)`; el backtest de cada ventana consume solo `window.validation`.
+- Por tanto, el ajuste dentro de cada ventana es temporalmente aislado, pero la API no impide que el caller construya el plan con barras del holdout final. La prevención del uso del holdout depende de disciplina del caller.
+
+### Corrección requerida antes de calibrar regímenes
+
+1. Introducir tipos/contratos diferenciados para el tramo de desarrollo y el holdout final, construidos por el split validado y ligados a identidad/hash de origen.
+2. Hacer que el constructor del plan walk-forward acepte únicamente el tramo de desarrollo, no un dataset arbitrario.
+3. Mantener el holdout fuera de la selección de parámetros, número de configuraciones, umbrales, reglas de clasificación y decisiones de diseño.
+4. Crear un evaluador final separado para el holdout, con una sola configuración congelada, identidad verificable y sin retorno de información al proceso de ajuste.
+5. Probar rechazo de mezcla, reutilización indebida, hashes incorrectos y cualquier intento de incluir las barras del holdout en ventanas de entrenamiento/validación.
+
+Este hallazgo no invalida automáticamente los backtests anteriores; delimita lo que la API puede garantizar. Hasta cerrar la frontera estructural, no se debe calibrar ni seleccionar un clasificador de régimen ni presentar métricas walk-forward como prueba independiente final.
