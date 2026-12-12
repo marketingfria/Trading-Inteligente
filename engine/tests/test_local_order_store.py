@@ -138,16 +138,16 @@ def test_order_events_are_append_only(tmp_path):
     assert store.list_orders()[0].order_id == created.order_id
 
 
-def test_local_order_schema_v5_remains_in_shared_migration_history_v13(tmp_path):
+def test_local_order_schema_v5_remains_in_shared_migration_history_v14(tmp_path):
     path, _store = _setup(tmp_path)
     with sqlite3.connect(path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
         assert connection.execute(
             "SELECT version, name FROM paper_schema_migrations WHERE version=5"
         ).fetchone() == (5, "persist_local_paper_order_intents_and_lifecycle")
         assert connection.execute(
             "SELECT version, name FROM paper_schema_migrations ORDER BY version"
-        ).fetchall()[-1] == (13, "persist_descriptive_volume_and_prior_range_context")
+        ).fetchall()[-1] == (14, "persist_descriptive_market_structure_metrics")
 
 
 
