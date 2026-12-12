@@ -21,7 +21,7 @@ def test_connect_creates_versioned_private_store_and_enables_safe_pragmas(tmp_pa
         assert str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 14
+        ).fetchone()[0] == 15
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='paper_store_metadata'"
         ).fetchone() is not None
@@ -39,7 +39,7 @@ def test_reopening_database_does_not_repeat_migrations(tmp_path):
         assert second.execute("PRAGMA user_version").fetchone()[0] == 15
         assert second.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 14
+        ).fetchone()[0] == 15
     finally:
         second.close()
 
@@ -98,7 +98,7 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 15
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 14
+        ).fetchone()[0] == 15
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='should_rollback'"
         ).fetchone() is None
@@ -451,7 +451,7 @@ def test_v10_database_migrates_to_v13_and_preserves_adx_fields(tmp_path):
     connection = sqlite3.connect(tmp_path / "legacy-v10.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-4]) == 10
+        assert migrate_database(connection, migrations=MIGRATIONS[:-5]) == 10
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
