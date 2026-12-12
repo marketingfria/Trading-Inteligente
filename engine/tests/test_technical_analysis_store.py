@@ -293,3 +293,25 @@ def test_batch_write_rolls_back_all_intervals_when_one_insert_fails(tmp_path):
     )
     assert current is not None
     assert {item["capture_id"] for item in current} == {"first"}
+
+
+
+def test_single_interval_save_invalidates_previous_batch_identity(tmp_path):
+    store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
+    store.save_batch(_batch_items(0), capture_id="first", captured_at="2026-01-01T00:16:00Z")
+    store.save(_analysis(last_closed_at="2026-01-01T00:02:00Z", last_close="66000"))
+    with pytest.raises(TechnicalAnalysisStoreError, match="misma captura coordinada"):
+        store.snapshot_batch(
+            "BTCUSDT", now=datetime(2026, 1, 1, 0, 17, tzinfo=timezone.utc)
+        )
+
+
+def test_batch_rejects_candle_closing_after_server_capture_time(tmp_path):
+    store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
+    invalid = _batch_items(0)
+    invalid[2] = _analysis(
+        interval="15m", last_closed_at="2026-01-01T00:17:00Z", last_close="66000"
+    )
+    with pytest.raises(TechnicalAnalysisStoreError, match="después de la captura"):
+        store.save_batch(invalid, capture_id="late", captured_at="2026-01-01T00:16:00Z")
+    assert store.snapshot("BTCUSDT", "1m") is None
