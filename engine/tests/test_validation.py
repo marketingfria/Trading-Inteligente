@@ -109,6 +109,6 @@ def test_development_and_holdout_contracts_cannot_be_constructed_directly():
 
     data = make_dataset(20)
     with pytest.raises(SplitError, match="solo puede proceder"):
-        DevelopmentSet(data, "0" * 64, "1" * 64, "2" * 64)
+        DevelopmentSet(data, "0" * 64, "1" * 64, START, "2" * 64)
     with pytest.raises(SplitError, match="solo puede proceder"):
         HoldoutSet(data, "0" * 64, "1" * 64, "2" * 64)
