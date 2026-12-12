@@ -8,6 +8,7 @@ from trading_engine.technical_indicators import (
     TechnicalIndicatorError,
     _adx_wilder,
     _bollinger_bands,
+    _decimal_text,
     calculate_technical_indicators,
 )
 
@@ -195,3 +196,10 @@ def test_bollinger_fields_are_included_without_enabling_strategy():
     assert result["strategy_evaluation_enabled"] is False
     assert result["execution_authorized"] is False
 
+
+
+def test_indicator_decimal_format_preserves_precision_under_low_context():
+    value = Decimal("123.123456789123456789")
+    with localcontext() as context:
+        context.prec = 6
+        assert _decimal_text(value) == "123.123456789123456789"
