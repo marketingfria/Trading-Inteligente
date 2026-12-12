@@ -98,7 +98,7 @@ def test_session_vwap_rejects_non_midnight_session_start():
         bars,
         requested_start=shifted_start,
         requested_end=shifted_start + timedelta(minutes=3),
-        captured_at=CAPTURED,
+        captured_at=START + timedelta(minutes=4, milliseconds=500),
     )
     with pytest.raises(SessionVWAPError, match="00:00 UTC"):
         calculate_session_vwap(dataset)
