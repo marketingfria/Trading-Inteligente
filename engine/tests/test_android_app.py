@@ -550,3 +550,64 @@ def test_startup_prepares_existing_v8_database_before_read_only_dashboard(tmp_pa
 def test_startup_does_not_create_a_missing_local_database(tmp_path):
     assert prepare_local_database(str(tmp_path)) is False
     assert not (tmp_path / "trading-inteligente" / "paper-wallet.sqlite3").exists()
+
+
+def test_android_session_vwap_flow_fetches_calculates_and_persists(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    import trading_engine.android_app as android_app
+    from trading_engine.session_vwap import SessionVWAPResult
+    from trading_engine.session_vwap_store import SQLiteSessionVWAPStore
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    captured = start + timedelta(minutes=3, milliseconds=500)
+    dataset = SimpleNamespace(
+        manifest=SimpleNamespace(
+            requested_start=start,
+            requested_end=start + timedelta(minutes=3),
+            captured_at=captured,
+        ),
+        bars=(object(), object(), object()),
+    )
+    calculated = SessionVWAPResult(
+        symbol="BTCUSDT",
+        session_start=start,
+        last_candle_close=start + timedelta(minutes=3, milliseconds=-1),
+        candle_count=3,
+        base_volume=Decimal("4"),
+        value=Decimal("11.25"),
+    )
+    monkeypatch.setattr(android_app, "fetch_public_ohlcv_session", lambda **kwargs: dataset)
+    monkeypatch.setattr(android_app, "calculate_session_vwap", lambda value: calculated)
+
+    response = json.loads(android_app.fetch_and_store_session_vwap(str(tmp_path)))
+
+    assert response["status"] == "READY"
+    assert response["execution_authorized"] is False
+    saved = SQLiteSessionVWAPStore(
+        tmp_path / "trading-inteligente" / "paper-wallet.sqlite3"
+    ).snapshot("BTCUSDT", start)
+    assert saved["status"] == "READY"
+    assert saved["value"] == "11.25"
+    assert saved["base_volume"] == "4"
+    assert saved["candle_count"] == 3
+    assert saved["expected_count"] == 3
+    assert saved["captured_at"] == "2026-01-01T00:03:00.500000Z"
+
+
+def test_failed_android_session_vwap_flow_does_not_persist_partial_data(tmp_path, monkeypatch):
+    import trading_engine.android_app as android_app
+
+    monkeypatch.setattr(
+        android_app,
+        "fetch_public_ohlcv_session",
+        lambda **kwargs: (_ for _ in ()).throw(TimeoutError("private network detail")),
+    )
+
+    response = json.loads(android_app.fetch_and_store_session_vwap(str(tmp_path)))
+
+    assert response["status"] == "ERROR"
+    assert response["session_vwap"] is None
+    assert response["execution_authorized"] is False
+    assert "private network detail" not in json.dumps(response)
+    assert not (tmp_path / "trading-inteligente" / "paper-wallet.sqlite3").exists()
