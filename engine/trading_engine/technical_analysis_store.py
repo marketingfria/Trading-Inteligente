@@ -11,7 +11,7 @@ import re
 import sqlite3
 from typing import Any
 
-from .android_database import connect_local_database
+from .android_database import connect_local_database, connect_local_database_readonly
 
 _SYMBOL = re.compile(r"^[A-Z0-9]{5,20}$")
 _SUPPORTED_INTERVALS_MS = {
@@ -350,17 +350,25 @@ class SQLiteTechnicalAnalysisStore:
             connection.close()
 
     def snapshot_batch(
-        self, symbol: str, *, now: datetime | None = None
+        self, symbol: str, *, now: datetime | None = None,
+        connection: sqlite3.Connection | None = None,
     ) -> dict[str, Any]:
-        """Read 1m/5m/15m in one transaction and explicitly report incomplete sets."""
+        """Read 1m/5m/15m in one read-only transaction and report incomplete sets."""
         if not isinstance(symbol, str) or _SYMBOL.fullmatch(symbol) is None:
             raise TechnicalAnalysisStoreError("Símbolo no válido.")
-        connection = connect_local_database(self.database_path, timeout_seconds=15.0)
+        owns_connection = connection is None
+        db = (
+            connect_local_database_readonly(self.database_path, timeout_seconds=15.0)
+            if owns_connection else connection
+        )
+        started_transaction = False
         try:
-            connection.execute("BEGIN")
+            if not db.in_transaction:
+                db.execute("BEGIN")
+                started_transaction = True
             intervals = ("1m", "5m", "15m")
             results = tuple(
-                self.snapshot(symbol, interval, connection=connection, now=now)
+                self.snapshot(symbol, interval, connection=db, now=now)
                 for interval in intervals
             )
             present = tuple(item for item in results if item is not None)
@@ -398,12 +406,19 @@ class SQLiteTechnicalAnalysisStore:
                         raise TechnicalAnalysisStoreError(
                             "La fecha de captura coordinada no incluye zona horaria."
                         )
+            uncorrelated = tuple(
+                item["interval"] for item in present if item.get("capture_id") is None
+            )
             stale = tuple(
                 item["interval"] for item in present
                 if item["freshness_status"] != "FRESH"
             )
-            status = "READY" if not missing and not stale else "INCOMPLETE"
-            connection.commit()
+            status = (
+                "READY" if not missing and not stale and not uncorrelated
+                else "INCOMPLETE"
+            )
+            if started_transaction:
+                db.commit()
             return {
                 "symbol": symbol,
                 "status": status,
@@ -412,13 +427,15 @@ class SQLiteTechnicalAnalysisStore:
                 "intervals": results,
                 "missing_intervals": missing,
                 "stale_intervals": stale,
+                "uncorrelated_intervals": uncorrelated,
             }
         except Exception:
-            if connection.in_transaction:
-                connection.rollback()
+            if started_transaction and db.in_transaction:
+                db.rollback()
             raise
         finally:
-            connection.close()
+            if owns_connection:
+                db.close()
 
     def snapshot(
         self, symbol: str, interval: str, *, connection: sqlite3.Connection | None = None,
