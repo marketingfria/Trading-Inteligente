@@ -489,3 +489,20 @@ La auditoría del flujo actual identifica una limitación relevante:
 5. Probar rechazo de mezcla, reutilización indebida, hashes incorrectos y cualquier intento de incluir las barras del holdout en ventanas de entrenamiento/validación.
 
 Este hallazgo no invalida automáticamente los backtests anteriores; delimita lo que la API puede garantizar. Hasta cerrar la frontera estructural, no se debe calibrar ni seleccionar un clasificador de régimen ni presentar métricas walk-forward como prueba independiente final.
+
+
+## 25. Contrato de separación DevelopmentSet/HoldoutSet — implementado
+
+La primera barrera de tipos quedó implementada en `validation.py`:
+
+1. `split_dataset_chronologically` genera `DevelopmentSet` y `HoldoutSet` diferenciados, con identidad del dataset fuente, hash del desarrollo, hash del holdout, hash del split y frontera UTC del holdout.
+2. Los wrappers son frozen y su construcción requiere el token interno del módulo. No se aceptan como sustituto objetos `ValidatedDataset` arbitrarios.
+3. `build_walk_forward_plan` exige `DevelopmentSet`; rechaza datasets completos y `HoldoutSet`.
+4. El plan conserva `development_split_sha256`, `reserved_holdout_sha256` y `reserved_holdout_start`. `validate_walk_forward_plan` rechaza timestamps de origen que alcancen o superen el inicio reservado.
+5. El flujo autenticado verifica el manifiesto sobre el dataset fuente, deriva el split y construye el plan únicamente con el tramo de desarrollo. En cada verificación posterior confirma hashes, identidad y frontera del holdout.
+
+La CI quedó verde en commit `707eb7e55dd5d2ae804d952e79fdd6d57415ebca`: Python [run 49003853362 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/49003853362) y Android [run 49003853358 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/49003853358).
+
+### Siguiente barrera: evaluación final de una sola ejecución
+
+El wrapper separado no debe tratarse todavía como una garantía de consumo único. Antes de usar holdout para cualquier conclusión se requiere un evaluador final que acepte exclusivamente `HoldoutSet` más una estrategia ya ajustada/configuración congelada, consuma un recibo persistente anti-replay ligado a split/hash/configuración, ejecute una sola vez y emita un informe inmutable sin exponer barras ni retornar datos al proceso de ajuste. La repetición debe fallar incluso tras reiniciar proceso. Hasta entonces el holdout permanece reservado y no se usa para selección.
