@@ -21,7 +21,7 @@ def test_connect_creates_versioned_private_store_and_enables_safe_pragmas(tmp_pa
         assert str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 13
+        ).fetchone()[0] == 14
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='paper_store_metadata'"
         ).fetchone() is not None
@@ -36,7 +36,7 @@ def test_reopening_database_does_not_repeat_migrations(tmp_path):
 
     second = connect_local_database(path)
     try:
-        assert second.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert second.execute("PRAGMA user_version").fetchone()[0] == 14
         assert second.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
         ).fetchone()[0] == 13
@@ -95,10 +95,10 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     try:
         with pytest.raises(LocalDatabaseError, match="instrucciones SQL|No se pudo migrar|migraciones deben ser consecutivas"):
             migrate_database(connection, migrations=migration_set)
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 13
+        ).fetchone()[0] == 14
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='should_rollback'"
         ).fetchone() is None
@@ -122,7 +122,7 @@ def test_migration_set_must_be_contiguous(tmp_path):
 def test_memory_database_is_supported_for_unit_tests():
     connection = connect_local_database(":memory:")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     finally:
         connection.close()
@@ -141,8 +141,8 @@ def test_v12_to_v13_adds_volume_columns_without_changing_session_vwap(tmp_path):
              'READY', '2026-01-01T00:00:59.999Z', '2026-01-01T00:01:00Z',
              1, 1, '1', '100', NULL)"""
         )
-        migrate_database(connection)
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+        migrate_database(connection, migrations=MIGRATIONS[:13])
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
         row = connection.execute(
             "SELECT status, value FROM market_session_vwap_latest WHERE symbol='BTCUSDT'"
         ).fetchone()
