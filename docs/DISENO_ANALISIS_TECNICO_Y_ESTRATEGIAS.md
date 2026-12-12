@@ -430,3 +430,18 @@ La auditoría del feed encontró que los contratos de persistencia y readiness y
 Commit `1d4b57a3b9c99710d3ee92a2f1fa4a96ccadad9c`: Android prototype checks [run 48998867014 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48998867014) y Python checks [run 48998867061 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48998867061).
 
 Esta corrección es de presentación; no cambia el modelo de datos ni sustituye las pruebas físicas de desconexión/reconexión. La siguiente etapa debe probar transiciones de feed y lote: error → cotización nueva válida, duplicado/fuera de orden, cruce del umbral de frescura y recuperación tras captura coordinada completa. No se habilitan señales, estrategias ni ejecución.
+
+
+## 22. Pruebas de transición de salud del feed
+
+La cobertura automatizada existente confirma:
+
+- `record_failure` conserva la última cotización aceptada, pero marca la salud como ERROR y bloquea readiness.
+- Un evento duplicado o fuera de orden no sustituye la cotización ni recupera el feed.
+- Una cotización posterior, válida y aceptada restaura FRESH, reinicia el contador de errores y devuelve readiness a DATA_READY.
+- La fachada Android y el dashboard se prueban ahora juntos: error de red → dashboard ERROR con el dato anterior conservado → cotización posterior → dashboard FRESH.
+- El lote multitemporal conserva sus propias pruebas de frescura por intervalo, miembros stale, lote incompleto, rollback y pérdida de identidad por escritura individual.
+
+Commit de integración `20b9af339156a8df2e3e26e0e9144ad2f1c47d81`: Python checks [run 48999607753 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48999607753) y Android prototype checks [run 48999607740 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48999607740).
+
+La cobertura no reemplaza la prueba física de red y render Android. No se instala APK ni se habilita ejecución. El próximo hito debe ser validar esos estados en el dispositivo cuando exista autorización expresa para una nueva instalación/prueba.
