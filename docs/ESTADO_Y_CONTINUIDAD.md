@@ -1854,3 +1854,19 @@ No declarar el incremento validado hasta comprobar ambos workflows del commit ex
 - Documentación de diseño actualizada en `docs/DISENO_ANALISIS_TECNICO_Y_ESTRATEGIAS.md`, apartado 12, commit `c2561c27be44a890f71a7e3fa8ed2c061860ae46`.
 - No se modificó código, migraciones, UI ni comportamiento; VWAP no está implementado ni habilitado. PAPER sigue siendo informativo, sin señales ni ejecución.
 - Siguiente paso: implementar adquisición paginada de sesión UTC y validador específico, con pruebas de continuidad y fallos antes de añadir fórmula/persistencia/UI. No reutilizar aggTrades ni cambiar los límites generales de OHLCV.
+
+
+## 80. VWAP de sesión UTC: adquisición y cálculo puro validados — 2026-12-11
+
+- Rama: `feature/platform-neutral-domain-contracts`.
+- Adquisición: `market_history.fetch_public_ohlcv_session(symbol)` consulta el reloj del servidor Binance Spot y obtiene la sesión 1m desde 00:00 UTC mediante paginación. Comprueba número esperado, continuidad, orden y cierre de las velas; rechaza páginas incompletas y fallos de página sin devolver un resultado parcial.
+- Límite correcto para la sesión actual: máximo 1439 velas cerradas. No se incluye la vela del minuto en curso mientras siga abierta.
+- Cálculo puro: `engine/trading_engine/session_vwap.py`, función `calculate_session_vwap`. Usa precio típico `(high + low + close) / 3` y volumen base, con Decimal. Retorna VWAP y metadatos de sesión (símbolo, inicio UTC, última vela, cantidad y volumen base acumulado).
+- Pruebas de cálculo cubren ponderación por volumen base, precio típico, precisión Decimal, volumen cero, sesión incompleta, huecos y origen distinto de medianoche.
+- Commit de cálculo validado: `a07575dc7ac44d576d927160309ce70ab01b1cf0`.
+- CI del commit exacto:
+  - Python checks [run 48903645488 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48903645488).
+  - Android prototype checks [run 48903645516 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48903645516).
+- Alcance: adquisición pública/read-only y cálculo puro. Todavía no hay persistencia VWAP en SQLite, migración v12, integración en snapshot ni presentación Android. Tampoco se generan señales, recomendaciones, evaluación de estrategia, órdenes, reservas, fills, posiciones ni autorización de ejecución.
+- Se mantiene PAPER informativo, sin claves privadas ni operaciones reales. No se instaló APK, no se tocó `.test2` ni sus datos, y PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
+- Siguiente paso: inspeccionar el esquema v11 y el contrato del snapshot para diseñar una migración local v12 aditiva que persista VWAP y metadatos verificables, con pruebas de migración v11→v12 y lectura coherente read-only. No conectar UI hasta que esa capa esté validada.
