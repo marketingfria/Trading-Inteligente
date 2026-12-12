@@ -1913,3 +1913,17 @@ No declarar el incremento validado hasta comprobar ambos workflows del commit ex
 - VWAP ya tiene recorrido funcional de actualización manual desde Android hasta SQLite y vuelta al panel. La actualización real contra Binance y la prueba física en el teléfono todavía no se han realizado en esta fase; no se pidió ni ejecutó una instalación APK.
 - Se mantiene PAPER informativo, sin señales automáticas, estrategias, reservas, fills, posiciones ni autorización de ejecución. No se usan claves privadas ni órdenes reales. No se tocó `.test2` ni sus datos; PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
 - Siguiente paso: auditar la respuesta y presentación Android para todos los resultados de la operación (READY, error de red, sesión UTC nueva, sesión antigua/stale) y comprobar que la UI no presente metadatos del día anterior como sesión actual. Después se podrá revisar el diseño de régimen/volumen/multitemporal, sin activar señales ni ejecución.
+
+
+## 84. Auditoría de estados VWAP en panel y cambio de día UTC — 2026-12-12
+
+- Se comprobó que el snapshot consulta exclusivamente la sesión UTC del día actual. Al cambiar de fecha no devuelve metadatos ni valor de la sesión anterior; la respuesta pasa a NOT_AVAILABLE/MISSING hasta que se calcule la nueva sesión.
+- Se añadió regresión para NO_VOLUME: el panel recibe el estado explícito, volumen base cero y valor NULL; no convierte el resultado en cero ni muestra el último VWAP válido.
+- La UI presenta freshness_status (FRESH, STALE, MISSING, INCOMPLETE, NO_VOLUME o ERROR) y muestra el valor únicamente para READY+FRESH. Los metadatos de sesión corresponden al día UTC consultado.
+- Pruebas nuevas: test_snapshot_exposes_no_volume_state_without_zero_or_old_value y test_snapshot_never_reuses_previous_utc_session_vwap_after_day_rollover.
+- Commit de auditoría/tests: a114e1d6e4b4f1b6da4cccee0dc5e56661980e7a.
+- CI del commit exacto:
+  - Python checks [run 48966658958 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966658958), con migraciones, PostgreSQL, suite completa, Docker runtime y backup.
+  - Android prototype checks [run 48966658912 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966658912), compilación ARM64/ARMv7.
+- No se instaló APK ni se hizo prueba de red real desde el teléfono. No se modificó .test2; PAPER continúa informativo, sin señales ni ejecución real. PR #3 permanece abierto/draft, sin fusionar.
+- Siguiente paso: revisión final del flujo de error y de la acción Android, y después pasar al diseño descriptivo de régimen de mercado y volumen antes de definir estrategias. No habilitar señales ni ejecución.
