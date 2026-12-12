@@ -107,7 +107,8 @@ def test_vwap_isolated_by_symbol_and_utc_session(tmp_path):
     store.save(ready_record())
     next_day = datetime(2026, 12, 12, tzinfo=timezone.utc)
     store.save(ready_record(symbol="ETHUSDT", value=Decimal("3000")))
-    store.save(ready_record(session_start=next_day, captured_at=next_day.replace(hour=1),\n                         last_candle_close=next_day.replace(hour=0, minute=59, second=59, microsecond=999000)))
+    store.save(ready_record(session_start=next_day, captured_at=next_day.replace(hour=1),
+                         last_candle_close=next_day.replace(hour=0, minute=59, second=59, microsecond=999000)))
     assert store.snapshot("BTCUSDT", START)["value"] == "65432.12345678"
     assert store.snapshot("ETHUSDT", START)["value"] == "3000"
     assert store.snapshot("BTCUSDT", next_day)["value"] == "65432.12345678"
