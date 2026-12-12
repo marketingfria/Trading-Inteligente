@@ -203,3 +203,15 @@ def test_indicator_decimal_format_preserves_precision_under_low_context():
     with localcontext() as context:
         context.prec = 6
         assert _decimal_text(value) == "123.123456789123456789"
+
+
+
+def test_all_technical_indicators_are_independent_of_callers_decimal_context():
+    dataset = _dataset([Decimal("100") + Decimal(index) / Decimal("7") for index in range(500)])
+    expected = calculate_technical_indicators(dataset)
+
+    with localcontext() as context:
+        context.prec = 6
+        actual = calculate_technical_indicators(dataset)
+
+    assert actual == expected
