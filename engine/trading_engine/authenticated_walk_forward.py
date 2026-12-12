@@ -81,7 +81,7 @@ def build_authenticated_walk_forward_plan(
     embargo_bars: int = 0,
     max_windows: int | None = None,
     raw_payload: bytes | None = None,
-    train_fraction: Decimal = Decimal("0.6"),
+    train_fraction: Decimal = Decimal("0.7"),
     validation_fraction: Decimal = Decimal("0.2"),
 ) -> AuthenticatedWalkForwardPlan:
     """Verify the signed source before deriving any walk-forward windows."""
@@ -215,7 +215,7 @@ def build_authenticated_walk_forward_plan_from_store(
     embargo_bars: int = 0,
     max_windows: int | None = None,
     raw_payload: bytes | None = None,
-    train_fraction: Decimal = Decimal("0.6"),
+    train_fraction: Decimal = Decimal("0.7"),
     validation_fraction: Decimal = Decimal("0.2"),
 ) -> AuthenticatedWalkForwardPlan:
     """Build a plan using only keys currently active in the configured store."""
