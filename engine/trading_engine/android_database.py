@@ -464,10 +464,53 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             "ALTER TABLE market_analysis_latest ADD COLUMN bollinger_lower_20_2 TEXT",
         ),
     ),
+    SQLiteMigration(
+        version=12,
+        name="persist_utc_session_vwap",
+        statements=(
+            """CREATE TABLE market_session_vwap_latest (
+                provider TEXT NOT NULL CHECK (provider = 'BINANCE_SPOT'),
+                symbol TEXT NOT NULL CHECK (length(symbol) BETWEEN 5 AND 20),
+                session_start TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (
+                    status IN ('READY', 'INCOMPLETE', 'NO_VOLUME', 'ERROR')
+                ),
+                last_candle_close TEXT,
+                captured_at TEXT NOT NULL,
+                candle_count INTEGER NOT NULL CHECK (candle_count BETWEEN 0 AND 1439),
+                expected_count INTEGER NOT NULL CHECK (expected_count BETWEEN 1 AND 1439),
+                base_volume TEXT NOT NULL CHECK (length(base_volume) BETWEEN 1 AND 64),
+                value TEXT,
+                error_code TEXT CHECK (
+                    error_code IS NULL OR length(error_code) BETWEEN 1 AND 64
+                ),
+                PRIMARY KEY (provider, symbol, session_start),
+                CHECK (candle_count <= expected_count),
+                CHECK (
+                    (status = 'READY' AND candle_count = expected_count
+                        AND last_candle_close IS NOT NULL
+                        AND value IS NOT NULL AND error_code IS NULL)
+                    OR
+                    (status = 'INCOMPLETE' AND candle_count < expected_count
+                        AND value IS NULL AND error_code IS NULL)
+                    OR
+                    (status = 'NO_VOLUME' AND candle_count = expected_count
+                        AND value IS NULL AND error_code IS NULL)
+                    OR
+                    (status = 'ERROR' AND value IS NULL
+                        AND error_code IS NOT NULL)
+                )
+            )""",
+            """CREATE INDEX market_session_vwap_latest_capture
+            ON market_session_vwap_latest(provider, symbol, captured_at)""",
+            """CREATE TRIGGER market_session_vwap_no_delete
+            BEFORE DELETE ON market_session_vwap_latest
+            BEGIN SELECT RAISE(ABORT, 'session VWAP history cannot be deleted'); END""",
+        ),
+    ),
 )
-
  
-def _utc_timestamp() -> str:
+ def _utc_timestamp() -> str:
     return (
         datetime.now(timezone.utc)
         .isoformat(timespec="microseconds")
