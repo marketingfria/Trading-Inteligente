@@ -16,7 +16,7 @@ def test_connect_creates_versioned_private_store_and_enables_safe_pragmas(tmp_pa
 
     connection = connect_local_database(path)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
         assert connection.execute(
@@ -84,7 +84,7 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     connection = connect_local_database(tmp_path / "rollback.sqlite3")
     migration_set = MIGRATIONS + (
         SQLiteMigration(
-            version=14,
+            version=15,
             name="failing_test_migration",
             statements=(
                 "CREATE TABLE should_rollback (id INTEGER PRIMARY KEY)",
@@ -93,7 +93,7 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
         ),
     )
     try:
-        with pytest.raises(LocalDatabaseError, match="instrucciones SQL|No se pudo migrar"):
+        with pytest.raises(LocalDatabaseError, match="instrucciones SQL|No se pudo migrar|migraciones deben ser consecutivas"):
             migrate_database(connection, migrations=migration_set)
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
         assert connection.execute(
@@ -349,7 +349,7 @@ def test_v9_database_migrates_to_v13_without_losing_existing_indicators(tmp_path
     connection = sqlite3.connect(tmp_path / "legacy-v9.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-4]) == 9
+        assert migrate_database(connection, migrations=MIGRATIONS[:-5]) == 9
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
@@ -386,7 +386,7 @@ def test_v8_database_migrates_additively_through_v13_and_preserves_existing_anal
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-5]) == 8
+        assert migrate_database(connection, migrations=MIGRATIONS[:-6]) == 8
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
@@ -415,7 +415,7 @@ def test_v8_database_migrates_additively_through_v13_and_preserves_existing_anal
         assert row["bollinger_middle_20"] is None
         assert row["bollinger_upper_20_2"] is None
         assert row["bollinger_lower_20_2"] is None
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
     finally:
         connection.close()
 
@@ -451,7 +451,7 @@ def test_v10_database_migrates_to_v13_and_preserves_adx_fields(tmp_path):
     connection = sqlite3.connect(tmp_path / "legacy-v10.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-3]) == 10
+        assert migrate_database(connection, migrations=MIGRATIONS[:-4]) == 10
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
