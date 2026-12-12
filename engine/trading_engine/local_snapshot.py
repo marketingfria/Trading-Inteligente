@@ -6,7 +6,7 @@ transaction. This module never updates feed health or any economic state.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import sqlite3
@@ -33,6 +33,7 @@ class LocalReadSnapshot:
     risk_policies: tuple[Mapping[str, Any], ...]
     orders: tuple[Mapping[str, Any], ...]
     technical_analysis: tuple[Mapping[str, Any], ...]
+    session_vwap: Mapping[str, Any]
     unavailable_domains: tuple[str, ...] = ("cash_reservations", "fills", "asset_inventory")
 
 
@@ -154,6 +155,119 @@ def _read_market_data(connection: sqlite3.Connection, symbol: str, now: datetime
     return _freeze({"latest_quote": quote_data, "feed_health": health_data})
 
 
+
+def _read_session_vwap(
+    connection: sqlite3.Connection, symbol: str, now: datetime
+) -> dict[str, Any]:
+    """Read the current UTC session VWAP and derive freshness without writes."""
+    session_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    session_start_text = session_start.isoformat(timespec="microseconds").replace("+00:00", "Z")
+    expected_last_close = now.replace(second=0, microsecond=0) - timedelta(milliseconds=1)
+    if expected_last_close < session_start:
+        return _freeze({
+            "provider": "BINANCE_SPOT", "symbol": symbol,
+            "session_start": session_start_text, "status": "NOT_AVAILABLE",
+            "freshness_status": "NO_CLOSED_CANDLES", "last_candle_close": None,
+            "captured_at": None, "candle_count": 0, "expected_count": 0,
+            "base_volume": None, "value": None, "error_code": None,
+        })
+    row = connection.execute(
+        """SELECT provider, symbol, session_start, status, last_candle_close,
+                  captured_at, candle_count, expected_count, base_volume, value, error_code
+           FROM market_session_vwap_latest
+           WHERE provider='BINANCE_SPOT' AND symbol=? AND session_start=?""",
+        (symbol, session_start_text),
+    ).fetchone()
+    if row is None:
+        return _freeze({
+            "provider": "BINANCE_SPOT", "symbol": symbol,
+            "session_start": session_start_text, "status": "NOT_AVAILABLE",
+            "freshness_status": "MISSING", "last_candle_close": None,
+            "captured_at": None, "candle_count": 0, "expected_count": 0,
+            "base_volume": None, "value": None, "error_code": None,
+        })
+
+    data = dict(row)
+    try:
+        captured_at = datetime.fromisoformat(data["captured_at"].replace("Z", "+00:00"))
+        if captured_at.tzinfo is None or captured_at.utcoffset() is None:
+            raise ValueError
+        captured_at = captured_at.astimezone(timezone.utc)
+        if captured_at < session_start or (captured_at - now).total_seconds() > 3:
+            raise ValueError
+        captured_expected = int((captured_at - session_start).total_seconds() // 60)
+        if not 1 <= captured_expected <= 1439 or data["expected_count"] != captured_expected:
+            raise ValueError
+        if (
+            isinstance(data["candle_count"], bool)
+            or not isinstance(data["candle_count"], int)
+            or not 0 <= data["candle_count"] <= data["expected_count"]
+        ):
+            raise ValueError
+        volume = Decimal(canonical_decimal(data["base_volume"]))
+        if volume < 0:
+            raise ValueError
+        last_close = None
+        if data["last_candle_close"] is not None:
+            last_close = datetime.fromisoformat(
+                data["last_candle_close"].replace("Z", "+00:00")
+            )
+            if last_close.tzinfo is None or last_close.utcoffset() is None:
+                raise ValueError
+            last_close = last_close.astimezone(timezone.utc)
+            if last_close > captured_at:
+                raise ValueError
+        value = None
+        if data["value"] is not None:
+            value = Decimal(canonical_decimal(data["value"]))
+            if not value.is_finite() or value <= 0:
+                raise ValueError
+        if data["status"] == "READY":
+            expected_record_close = session_start + timedelta(
+                minutes=data["expected_count"], milliseconds=-1
+            )
+            if (
+                data["candle_count"] != data["expected_count"]
+                or last_close != expected_record_close
+                or volume <= 0
+                or value is None
+                or data["error_code"] is not None
+            ):
+                raise ValueError
+        elif data["status"] == "INCOMPLETE":
+            if data["candle_count"] >= data["expected_count"] or value is not None:
+                raise ValueError
+        elif data["status"] == "NO_VOLUME":
+            if data["candle_count"] != data["expected_count"] or volume != 0 or value is not None:
+                raise ValueError
+        elif data["status"] == "ERROR":
+            if value is not None or not data["error_code"]:
+                raise ValueError
+        else:
+            raise ValueError
+    except (ValueError, TypeError, InvalidOperation, KeyError, AttributeError) as exc:
+        raise LocalSnapshotError("El registro VWAP de sesión persistido es inválido.") from exc
+
+    if data["status"] == "READY":
+        if last_close > expected_last_close:
+            if (last_close - expected_last_close).total_seconds() > 3:
+                raise LocalSnapshotError("El VWAP contiene una vela futura fuera de tolerancia.")
+            freshness = "FRESH"
+        elif last_close == expected_last_close:
+            freshness = "FRESH"
+        else:
+            freshness = "STALE"
+        if freshness == "STALE":
+            value = None
+    else:
+        freshness = data["status"]
+
+    data["freshness_status"] = freshness
+    data["value"] = None if freshness == "STALE" else (
+        None if value is None else format(value, "f")
+    )
+    return _freeze(data)
+
 def read_local_snapshot(
     database_path: str | Path,
     *,
@@ -202,12 +316,14 @@ def read_local_snapshot(
                 },
                 "market_rules": (),
                 "cost_policies": (),
+                "session_vwap": {"status": "NOT_AVAILABLE", "freshness_status": "MISSING", "value": None},
             }}),
             market_rules=(),
             cost_policies=(),
             risk_policies=(),
             orders=(),
             technical_analysis=(),
+            session_vwap=_freeze({"status": "NOT_AVAILABLE", "freshness_status": "MISSING", "value": None}),
         )
     connection = connect_local_database_readonly(database_file, timeout_seconds=timeout_seconds)
     try:
@@ -258,14 +374,17 @@ def read_local_snapshot(
                    WHERE symbol=? AND quote_currency='USDT' ORDER BY version""",
                 (market_symbol,),
             ).fetchall())
+            session_vwap_for_symbol = _read_session_vwap(connection, market_symbol, captured)
             symbol_data[market_symbol] = _freeze({
                 "market_data": market_data_for_symbol,
+                "session_vwap": session_vwap_for_symbol,
                 "market_rules": rules_for_symbol,
                 "cost_policies": costs_for_symbol,
             })
 
         primary = symbol_data[symbol]
         market_data = primary["market_data"]
+        primary_session_vwap = primary["session_vwap"]
         rules = primary["market_rules"]
         costs = primary["cost_policies"]
         approved_risks = [row for row in risks if row["status"] == "APPROVED"]
@@ -287,6 +406,7 @@ def read_local_snapshot(
             risk_policies=risks,
             orders=orders,
             technical_analysis=analysis,
+            session_vwap=primary_session_vwap,
         )
     except sqlite3.OperationalError as exc:
         if connection.in_transaction:
