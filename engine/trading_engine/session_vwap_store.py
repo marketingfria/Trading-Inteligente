@@ -6,7 +6,7 @@ fills, positions, or execution permissions.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import re
@@ -77,18 +77,43 @@ def _validate(record: SessionVWAPRecord) -> dict[str, object]:
     volume = _decimal(record.base_volume, "base_volume")
     value = None if record.value is None else _decimal(record.value, "value", positive=True)
     last_close = None if record.last_candle_close is None else _timestamp(record.last_candle_close, "last_candle_close")
+    last_close_dt = (
+        None if last_close is None
+        else datetime.fromisoformat(last_close.replace("Z", "+00:00"))
+    )
+    captured_dt = datetime.fromisoformat(captured.replace("Z", "+00:00"))
     error_code = record.error_code
     if error_code is not None and (not isinstance(error_code, str) or _ERROR_CODE.fullmatch(error_code) is None):
         raise SessionVWAPStoreError("Código de error no válido.")
 
     if record.status == "READY":
-        if record.candle_count != record.expected_count or last_close is None or value is None or Decimal(volume) <= 0 or error_code is not None:
+        expected_last_close = parsed_start + timedelta(
+            minutes=record.expected_count, milliseconds=-1
+        )
+        if (
+            record.candle_count != record.expected_count
+            or last_close_dt != expected_last_close
+            or last_close_dt >= captured_dt
+            or value is None
+            or Decimal(volume) <= 0
+            or error_code is not None
+        ):
             raise SessionVWAPStoreError("READY requiere sesión completa, volumen y VWAP positivos.")
     elif record.status == "INCOMPLETE":
         if record.candle_count >= record.expected_count or value is not None or error_code is not None:
             raise SessionVWAPStoreError("INCOMPLETE requiere velas faltantes y ningún VWAP.")
     elif record.status == "NO_VOLUME":
-        if record.candle_count != record.expected_count or Decimal(volume) != 0 or value is not None or error_code is not None:
+        expected_last_close = parsed_start + timedelta(
+            minutes=record.expected_count, milliseconds=-1
+        )
+        if (
+            record.candle_count != record.expected_count
+            or last_close_dt != expected_last_close
+            or last_close_dt >= captured_dt
+            or Decimal(volume) != 0
+            or value is not None
+            or error_code is not None
+        ):
             raise SessionVWAPStoreError("NO_VOLUME requiere sesión completa y volumen base cero.")
     elif record.status == "ERROR":
         if value is not None or error_code is None:
