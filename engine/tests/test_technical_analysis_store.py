@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import sqlite3
 
 import pytest
 
@@ -257,7 +258,7 @@ def test_stale_member_rejects_entire_batch_without_updating_other_intervals(tmp_
     store.save_batch(_batch_items(0), capture_id="first", captured_at="2026-01-01T00:16:00Z")
     incoming = _batch_items(10)
     incoming[1] = _analysis(
-        interval="5m", last_closed_at="2026-01-01T00:10:00Z", last_close="64000"
+        interval="5m", last_closed_at="2026-01-01T00:04:00Z", last_close="64000"
     )
     with pytest.raises(TechnicalAnalysisStoreError, match="antiguo o duplicado"):
         store.save_batch(incoming, capture_id="second", captured_at="2026-01-01T00:31:00Z")
