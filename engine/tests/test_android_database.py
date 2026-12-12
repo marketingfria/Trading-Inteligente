@@ -163,7 +163,7 @@ def test_v12_to_v13_adds_volume_columns_without_changing_session_vwap(tmp_path):
 def test_schema_v11_preserves_existing_policies_and_adds_risk_policy_table(tmp_path):
     connection = connect_local_database(tmp_path / "paper.sqlite3")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
         tables = {
             row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -294,7 +294,7 @@ def test_market_rule_validation_has_one_way_transition_and_then_allows_approval(
 def test_risk_policy_draft_can_be_incomplete_then_freezes_after_validation(tmp_path):
     connection = connect_local_database(tmp_path / "risk-policy.sqlite3")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
         connection.execute(
             """INSERT INTO paper_local_risk_policies
             (policy_id, scope, version, validation_status, status, created_at)
