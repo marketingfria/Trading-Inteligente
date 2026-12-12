@@ -56,6 +56,11 @@ def test_calculates_indicators_from_closed_contiguous_bars_without_signal():
     assert result["recommendation"] is None
     assert result["strategy_evaluation_enabled"] is False
     assert result["execution_authorized"] is False
+    assert result["indicators"]["volume_base_last"] == "1"
+    assert result["indicators"]["volume_base_sma20_previous"] == "1"
+    assert result["indicators"]["relative_volume20"] == "1"
+    assert result["indicators"]["volume_status"] == "READY"
+    assert result["indicators"]["range_position"] == "INSIDE_PRIOR_RANGE"
 
 
 def test_rsi_is_zero_for_a_strictly_falling_series():
