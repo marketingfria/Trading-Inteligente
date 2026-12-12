@@ -217,3 +217,35 @@ CI del commit de cálculo `a07575dc7ac44d576d927160309ce70ab01b1cf0`:
 - Android prototype checks [run 48903645516 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48903645516).
 
 La validación de CI cubre las pruebas automatizadas y la compilación Android; no significa que VWAP ya aparezca en la app. El siguiente paso separado será diseñar e implementar persistencia SQLite aditiva (v12) y lectura desde el snapshot coordinado, conservando compatibilidad con bases v11. La UI se conectará solo después de validar persistencia y snapshot.
+
+
+## 14. Diseño de persistencia VWAP local (migración v12; aún no implementado)
+
+La auditoría de la base v11 confirma que `market_analysis_latest` está diseñada para indicadores de ventanas OHLCV de 34–500 barras, con clave por proveedor/símbolo/intervalo. No debe reutilizarse para VWAP diario: su dataset de sesión puede contener hasta 1439 velas 1m y tiene una semántica distinta.
+
+### Persistencia separada
+
+- Añadir una tabla independiente, por ejemplo `market_session_vwap_latest`, con clave primaria `(provider, symbol, session_start)`; proveedor restringido a `BINANCE_SPOT`.
+- Guardar como mínimo: estado, inicio UTC de sesión, última vela cerrada, instante de captura, número de velas recibidas, número esperado de velas, volumen base acumulado, valor VWAP nullable y código de error acotado nullable.
+- Estados persistidos: `READY`, `INCOMPLETE`, `NO_VOLUME` y `ERROR`. `STALE` no se persiste: se deriva al leer comparando la última vela cerrada con el reloj de snapshot. Solo `READY` puede contener VWAP positivo y metadatos completos; los estados no válidos no deben conservar un valor anterior como si fuera el actual.
+- La escritura será transaccional y monotónica por sesión: un resultado más antiguo no puede reemplazar uno más reciente. No se almacenarán velas individuales ni se ampliará la tabla de análisis general.
+- Migración local v12 exclusivamente aditiva. No editar las migraciones 1–11 ni alterar datos históricos. La base v11 debe migrar sin perder cartera, ledger, cotizaciones, órdenes, políticas ni indicadores.
+
+### Lectura y flujo Android
+
+- El snapshot coordinado leerá la fila VWAP en la misma conexión read-only y transacción que cartera, feed, políticas, órdenes e indicadores. La lectura no ejecutará migraciones ni actualizará estados.
+- El VWAP se incorporará por símbolo dentro de los datos del snapshot; la frescura se calculará en memoria. Si la fila está ausente, se mostrará «Sin VWAP de sesión», nunca cero.
+- El flujo Android será explícito y puntual: solicitar sesión pública, validar dataset completo, calcular VWAP y persistir resultado/estado; después volver a leer el snapshot coordinado. No se añadirá trabajo continuo en segundo plano.
+- Un fallo de adquisición registrará `INCOMPLETE` o `ERROR` sin guardar un VWAP parcial. Una sesión completa con volumen base cero registrará `NO_VOLUME`. Un fallo nunca debe hacer pasar el último VWAP de otro día por actual.
+- La UI mostrará estado, valor solo si está READY y FRESH, anclaje 00:00 UTC, última vela, cantidad/esperadas y volumen base. `STALE`, `INCOMPLETE`, `NO_VOLUME` y `ERROR` tendrán mensajes diferenciados.
+
+### Pruebas necesarias antes de UI
+
+- Migración v11→v12 con conservación exacta de todos los datos y checksums previos; apertura de base v12 y rechazo de historial de migraciones manipulado.
+- Validación de restricciones de estado/columnas: READY completo y positivo; INCOMPLETE sin valor; NO_VOLUME con volumen cero; ERROR sin resultado parcial.
+- Escritura idempotente, no regresión temporal, separación por símbolo y sesión UTC.
+- Snapshot read-only: valor y metadatos proceden de una sola transacción; ausencia de fila no crea tablas ni base; cálculo de STALE en lectura sin escrituras.
+- Fallos SQLite, sesión anterior, cambio de día UTC, adquisición incompleta y volumen cero no pueden mostrar un valor previo como VWAP actual.
+- La capa Android y el panel se conectarán solo después de superar estas pruebas y CI.
+
+Este apartado es diseño; no introduce aún tabla, migración, escritura, snapshot ni controles Android. VWAP sigue siendo informativo y no alimenta señales, estrategia, riesgo ni ejecución.
