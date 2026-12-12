@@ -200,54 +200,33 @@ La inspección de la rama distingue dos mecanismos que no deben confundirse:
 Este apartado es una decisión de diseño/auditoría, no una implementación. No cambia código, migraciones, UI ni comportamiento. VWAP seguirá deshabilitado hasta que se implemente y valide la adquisición completa de sesión.
 
 
-## 13. VWAP de sesión UTC: adquisición y cálculo puro implementados
+## 13. VWAP de sesión UTC: adquisición y cálculo puro
 
-La adquisición y el cálculo de VWAP se implementaron como dos pasos independientes, todavía sin persistencia ni presentación Android.
+- `market_history.fetch_public_ohlcv_session(symbol)` obtiene hora de servidor Binance Spot y descarga las velas 1m cerradas desde medianoche UTC mediante paginación de hasta 1000 velas por página.
+- Exige sesión completa, continuidad, orden, ausencia de duplicados y cierre de todas las velas. La sesión en curso tiene como máximo 1439 velas cerradas.
+- `session_vwap.calculate_session_vwap(dataset)` consume el dataset validado y calcula precio típico `(high + low + close) / 3` ponderado por volumen base, usando Decimal. Rechaza huecos, sesión que no empieza a medianoche UTC, velas abiertas y volumen agregado no positivo.
+- La adquisición y el cálculo puros no escriben SQLite ni crean señales o recomendaciones.
 
-- `market_history.fetch_public_ohlcv_session(symbol)` obtiene una referencia temporal del servidor Binance Spot y solicita las velas 1m cerradas desde las 00:00 UTC. Usa paginación de hasta 1000 velas, exige continuidad y rechaza páginas incompletas, errores de la segunda página, duplicados, desorden y sesiones sin velas cerradas.
-- La sesión en curso puede contener como máximo 1439 velas cerradas: la vela del minuto actual todavía no ha cerrado. No se fuerza una sesión artificial de 1440 velas.
-- `session_vwap.calculate_session_vwap(dataset)` es una función pura que consume el dataset validado. Calcula el precio típico `(high + low + close) / 3`, ponderado por volumen base, con Decimal y precisión local controlada. Devuelve valor y metadatos: símbolo, inicio UTC, cierre de última vela, número de velas y volumen base acumulado.
-- Rechaza sesión que no empieza a medianoche UTC, intervalo distinto de 1m, huecos, cantidad de velas incompleta, barras fuera de orden/abiertas y volumen base agregado no positivo.
-- La adquisición y el cálculo no escriben SQLite, no crean señales ni recomendaciones, no evalúan estrategias y no autorizan operaciones.
-
-CI del commit de cálculo `a07575dc7ac44d576d927160309ce70ab01b1cf0`:
+CI del cálculo puro:
 - Python checks [run 48903645488 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48903645488).
 - Android prototype checks [run 48903645516 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48903645516).
 
-La validación de CI cubre las pruebas automatizadas y la compilación Android; no significa que VWAP ya aparezca en la app. El siguiente paso separado será diseñar e implementar persistencia SQLite aditiva (v12) y lectura desde el snapshot coordinado, conservando compatibilidad con bases v11. La UI se conectará solo después de validar persistencia y snapshot.
+## 14. Persistencia VWAP local v12, snapshot y acción Android
 
+- La migración local v12 creó `market_session_vwap_latest`, separada de `market_analysis_latest`; las migraciones 1–11 permanecen intactas.
+- `SQLiteSessionVWAPStore` valida estados READY, INCOMPLETE, NO_VOLUME y ERROR, metadatos de sesión, cantidades, volumen y valor. Las escrituras son transaccionales, idempotentes y monotónicas por sesión.
+- `local_snapshot.py` consulta solo la sesión UTC actual en la misma conexión read-only/transacción que el resto del dashboard. STALE se deriva al leer; no se persiste ni se escribe durante la lectura. Una base ausente no se crea.
+- `android_app.fetch_and_store_session_vwap` conecta descarga, cálculo y persistencia. Captura y número esperado proceden del manifiesto validado del servidor; si falla adquisición/cálculo, no se guarda un resultado parcial ni un estado de error con metadatos inventados.
+- MainActivity incorpora «Calcular VWAP de sesión UTC». La acción se ejecuta en worker, persiste el resultado completo y vuelve a leer el snapshot. No hay actualización continua en segundo plano.
+- El valor solo se muestra si el registro está READY y FRESH. NO_VOLUME conserva valor NULL; sesión anterior no se presenta tras medianoche UTC. Si la actualización falla, el snapshot anterior solo se muestra si todavía corresponde a la última vela cerrada actual.
+- Si falla el snapshot, Android invalida los datos visibles y bloquea acciones dependientes del dashboard.
 
-## 14. Persistencia VWAP local (migración v12), snapshot y UI Android
+CI de persistencia, snapshot y UI:
+- Python checks [run 48965841600 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48965841600), incluidas pruebas de persistencia, snapshot, PostgreSQL, Docker y backup.
+- Python checks [run 48966287635 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966287635) y Android prototype checks [run 48966287671 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966287671), para el recorrido manual completo.
+- Auditoría de estados y cambio de día: Python checks [run 48966658958 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966658958) y Android prototype checks [run 48966658912 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966658912).
 
-La auditoría de la base v11 confirma que `market_analysis_latest` está diseñada para indicadores de ventanas OHLCV de 34–500 barras, con clave por proveedor/símbolo/intervalo. No debe reutilizarse para VWAP diario: su dataset de sesión puede contener hasta 1439 velas 1m y tiene una semántica distinta.
-
-### Persistencia separada
-
-- Añadir una tabla independiente, por ejemplo `market_session_vwap_latest`, con clave primaria `(provider, symbol, session_start)`; proveedor restringido a `BINANCE_SPOT`.
-- Guardar como mínimo: estado, inicio UTC de sesión, última vela cerrada, instante de captura, número de velas recibidas, número esperado de velas, volumen base acumulado, valor VWAP nullable y código de error acotado nullable.
-- Estados persistidos: `READY`, `INCOMPLETE`, `NO_VOLUME` y `ERROR`. `STALE` no se persiste: se deriva al leer comparando la última vela cerrada con el reloj de snapshot. Solo `READY` puede contener VWAP positivo y metadatos completos; los estados no válidos no deben conservar un valor anterior como si fuera el actual.
-- La escritura será transaccional y monotónica por sesión: un resultado más antiguo no puede reemplazar uno más reciente. No se almacenarán velas individuales ni se ampliará la tabla de análisis general.
-- Migración local v12 exclusivamente aditiva. No editar las migraciones 1–11 ni alterar datos históricos. La base v11 debe migrar sin perder cartera, ledger, cotizaciones, órdenes, políticas ni indicadores.
-
-### Lectura y flujo Android
-
-- El snapshot coordinado leerá la fila VWAP en la misma conexión read-only y transacción que cartera, feed, políticas, órdenes e indicadores. La lectura no ejecutará migraciones ni actualizará estados.
-- El VWAP se incorporará por símbolo dentro de los datos del snapshot; la frescura se calculará en memoria. Si la fila está ausente, se mostrará «Sin VWAP de sesión», nunca cero.
-- El flujo Android será explícito y puntual: solicitar sesión pública, validar dataset completo, calcular VWAP y persistir resultado/estado; después volver a leer el snapshot coordinado. No se añadirá trabajo continuo en segundo plano.
-- Un fallo de adquisición registrará `INCOMPLETE` o `ERROR` sin guardar un VWAP parcial. Una sesión completa con volumen base cero registrará `NO_VOLUME`. Un fallo nunca debe hacer pasar el último VWAP de otro día por actual.
-- La UI mostrará estado, valor solo si está READY y FRESH, anclaje 00:00 UTC, última vela, cantidad/esperadas y volumen base. `STALE`, `INCOMPLETE`, `NO_VOLUME` y `ERROR` tendrán mensajes diferenciados.
-
-### Pruebas necesarias antes de UI
-
-- Migración v11→v12 con conservación exacta de todos los datos y checksums previos; apertura de base v12 y rechazo de historial de migraciones manipulado.
-- Validación de restricciones de estado/columnas: READY completo y positivo; INCOMPLETE sin valor; NO_VOLUME con volumen cero; ERROR sin resultado parcial.
-- Escritura idempotente, no regresión temporal, separación por símbolo y sesión UTC.
-- Snapshot read-only: valor y metadatos proceden de una sola transacción; ausencia de fila no crea tablas ni base; cálculo de STALE en lectura sin escrituras.
-- Fallos SQLite, sesión anterior, cambio de día UTC, adquisición incompleta y volumen cero no pueden mostrar un valor previo como VWAP actual.
-- La capa Android y el panel se conectarán solo después de superar estas pruebas y CI.
-
-La migración v12, el almacén SQLite, la lectura read-only coordinada y la presentación Android descritos en este apartado ya están implementados. La integración está cubierta por Python checks [run 48909852905 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48909852905) y Android prototype checks [run 48909852911 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48909852911). La suite Python posterior, incluidos los tests de fixtures completos y el paquete de backup, terminó en [run 48965841600 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48965841600).\n\nEl recorrido puntual de adquisición de sesión Binance → cálculo → persistencia → refresco del panel ya está conectado mediante `android_app.fetch_and_store_session_vwap` y el botón Android «Calcular VWAP de sesión UTC». El flujo toma captura/esperados del manifiesto validado, persiste únicamente resultados completos y vuelve a leer el snapshot coordinado. Ante fallo sin metadatos de sesión fiables, no persiste un estado ficticio ni un cálculo parcial; el registro previo se mostrará STALE si corresponde.\n\nCI del commit final `21822ea17f430efba74f06c1cc17543eda3ef34c`: Python checks [run 48966287635 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966287635) y Android prototype checks [run 48966287671 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966287671). La actualización real contra Binance y la prueba física en el teléfono quedan fuera de la validación automatizada. La auditoría posterior también verificó que el snapshot no reutiliza la sesión anterior tras el cambio de día UTC y que NO_VOLUME conserva estado explícito con valor NULL. Pruebas y compilación del commit de auditoría: Python checks [run 48966658958 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966658958) y Android prototype checks [run 48966658912 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48966658912). VWAP sigue siendo informativo y no alimenta señales, estrategias, riesgo ni ejecución.
-
+La actualización real contra Binance desde el teléfono y la prueba física de la nueva acción aún no se han realizado. VWAP sigue siendo informativo: no alimenta señales, estrategias, riesgo ni ejecución.
 
 ## 15. Diseño de volumen descriptivo y contexto de régimen (sin señales)
 
