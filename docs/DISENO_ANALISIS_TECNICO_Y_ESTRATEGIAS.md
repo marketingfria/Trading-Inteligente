@@ -219,7 +219,7 @@ CI del commit de cálculo `a07575dc7ac44d576d927160309ce70ab01b1cf0`:
 La validación de CI cubre las pruebas automatizadas y la compilación Android; no significa que VWAP ya aparezca en la app. El siguiente paso separado será diseñar e implementar persistencia SQLite aditiva (v12) y lectura desde el snapshot coordinado, conservando compatibilidad con bases v11. La UI se conectará solo después de validar persistencia y snapshot.
 
 
-## 14. Diseño de persistencia VWAP local (migración v12; aún no implementado)
+## 14. Persistencia VWAP local (migración v12), snapshot y UI Android
 
 La auditoría de la base v11 confirma que `market_analysis_latest` está diseñada para indicadores de ventanas OHLCV de 34–500 barras, con clave por proveedor/símbolo/intervalo. No debe reutilizarse para VWAP diario: su dataset de sesión puede contener hasta 1439 velas 1m y tiene una semántica distinta.
 
@@ -248,4 +248,4 @@ La auditoría de la base v11 confirma que `market_analysis_latest` está diseña
 - Fallos SQLite, sesión anterior, cambio de día UTC, adquisición incompleta y volumen cero no pueden mostrar un valor previo como VWAP actual.
 - La capa Android y el panel se conectarán solo después de superar estas pruebas y CI.
 
-Este apartado es diseño; no introduce aún tabla, migración, escritura, snapshot ni controles Android. VWAP sigue siendo informativo y no alimenta señales, estrategia, riesgo ni ejecución.
+La migración v12, el almacén SQLite, la lectura read-only coordinada y la presentación Android descritos en este apartado ya están implementados. La integración está cubierta por Python checks [run 48909852905 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48909852905) y Android prototype checks [run 48909852911 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48909852911). La suite Python posterior, incluidos los tests de fixtures completos y el paquete de backup, terminó en [run 48965841600 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48965841600).\n\nSigue pendiente conectar el recorrido puntual de adquisición de sesión Binance → cálculo → persistencia → refresco del panel. Hasta completar esa integración, VWAP solo puede mostrarse si existe un registro válido y fresco previamente persistido. Sigue siendo informativo y no alimenta señales, estrategias, riesgo ni ejecución.
