@@ -212,8 +212,8 @@ def test_local_store_uses_shared_versioned_migration_history(tmp_path):
         versions = connection.execute(
             "SELECT version FROM paper_schema_migrations ORDER BY version"
         ).fetchall()
-        assert versions == [(1,), (2,), (3,), (4,), (5,), (6,), (7,), (8,), (9,), (10,), (11,), (12,), (13,)]
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
+        assert versions == [(1,), (2,), (3,), (4,), (5,), (6,), (7,), (8,), (9,), (10,), (11,), (12,), (13,), (14,)]
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
         ).fetchone() is None
