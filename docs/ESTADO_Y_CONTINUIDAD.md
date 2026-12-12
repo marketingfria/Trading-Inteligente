@@ -1956,3 +1956,19 @@ No declarar el incremento validado hasta comprobar ambos workflows del commit ex
 - PAPER sigue exclusivamente informativo: sin recomendaciones accionables, señales automáticas, reservas, fills, posiciones ni órdenes reales.
 - No se instaló APK, no se tocó `.test2` ni sus datos, y PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
 - Siguiente paso: auditar en detalle los consumidores actuales de `market_analysis_latest`, `SQLiteTechnicalAnalysisStore` y snapshot Android para preparar la migración v13 sin romper compatibilidad; solo después implementar volumen relativo y rango previo en un incremento pequeño con pruebas de límites.
+
+
+## 86. Volumen relativo y rango previo implementados; CI completa superada — 2026-12-12
+
+- Se incorporó `engine/trading_engine/market_context.py` para calcular contexto descriptivo de la última vela cerrada: volumen base, media de las 20 velas anteriores, volumen relativo, máximo/mínimo del rango previo de 20 velas y posición del cierre respecto a ese rango.
+- La vela evaluada queda excluida tanto de la media de volumen como del rango de referencia. Se requieren 21 velas para disponer de 20 velas previas más la actual. Se conservan estados explícitos `INSUFFICIENT_HISTORY` y `NO_BASELINE_VOLUME`; volumen cero sigue siendo un dato válido y no se sustituye por epsilon.
+- La integración se realiza en `technical_indicators.py`, `technical_analysis_store.py`, snapshot coordinado y panel Android. SQLite local v13 agrega columnas a `market_analysis_latest`; las migraciones 1–12 no se reescribieron. Los datos históricos v12 se conservan y los campos nuevos quedan NULL/estado no disponible hasta disponer de cálculo.
+- La precisión Decimal se conserva sin normalización que pueda redondear según el contexto decimal. El rango usa high/low de las 20 velas previas y compara estrictamente el close de la vela evaluada; un cierre igual al límite no se considera ruptura.
+- Se actualizaron pruebas de indicadores, store, snapshot, migraciones y smoke Android para esquema v13. Los fallos iniciales detectados correspondían a fixtures y expectativas de tests que todavía asumían schema v12; se corrigieron esas expectativas sin relajar validaciones.
+- Commit de código validado: `7ca6fc6e63d70dcbc905c4ca168ec74dabee1a4c`.
+- CI exacta del commit:
+  - Python checks [run 48977155990 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48977155990).
+  - Android prototype checks [run 48977155937 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48977155937), compilación ARM64/ARMv7.
+- El resultado es exclusivamente descriptivo. No hay umbrales de volumen aprobados, clasificación definitiva TRENDING/RANGING, señales de compra/venta, estrategias activas ni autorización de ejecución. VWAP de sesión permanece como componente separado.
+- No se instaló APK, no se tocó `.test2` ni sus datos, no se habilitó operación real y PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
+- Siguiente paso: auditar la coherencia matemática y visual de los componentes del contexto (EMA50/EMA200, DI+/DI−, ADX14, ATR%, amplitud Bollinger, rango y volumen), especialmente calentamiento, datos ausentes y denominadores cero. Después diseñar una clasificación de régimen calibrable; no fijar umbrales arbitrarios ni generar señales.
