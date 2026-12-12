@@ -351,26 +351,63 @@ class SQLiteTechnicalAnalysisStore:
 
     def snapshot_batch(
         self, symbol: str, *, now: datetime | None = None
-    ) -> tuple[dict[str, Any], ...] | None:
-        """Read all three intervals in one SQLite read transaction; reject mixed captures."""
+    ) -> dict[str, Any]:
+        """Read 1m/5m/15m in one transaction and explicitly report incomplete sets."""
         if not isinstance(symbol, str) or _SYMBOL.fullmatch(symbol) is None:
             raise TechnicalAnalysisStoreError("Símbolo no válido.")
         connection = connect_local_database(self.database_path, timeout_seconds=15.0)
         try:
             connection.execute("BEGIN")
+            intervals = ("1m", "5m", "15m")
             results = tuple(
                 self.snapshot(symbol, interval, connection=connection, now=now)
-                for interval in ("1m", "5m", "15m")
+                for interval in intervals
             )
-            if any(item is None for item in results):
-                connection.rollback()
-                return None
-            capture_ids = {item.get("capture_id") for item in results}
-            captured_times = {item.get("captured_at") for item in results}
-            if len(capture_ids) != 1 or None in capture_ids or len(captured_times) != 1 or None in captured_times:
-                raise TechnicalAnalysisStoreError("Los intervalos no pertenecen a una misma captura coordinada.")
+            present = tuple(item for item in results if item is not None)
+            missing = tuple(interval for interval, item in zip(intervals, results) if item is None)
+            capture_id = None
+            captured_at = None
+            if present:
+                capture_ids = {item.get("capture_id") for item in present}
+                captured_times = {item.get("captured_at") for item in present}
+                if len(capture_ids) != 1 or len(captured_times) != 1:
+                    raise TechnicalAnalysisStoreError(
+                        "Los intervalos no pertenecen a una misma captura coordinada."
+                    )
+                capture_id = next(iter(capture_ids))
+                captured_at = next(iter(captured_times))
+                if (
+                    not isinstance(capture_id, str) or not capture_id.strip()
+                    or len(capture_id) > 128 or not isinstance(captured_at, str)
+                ):
+                    raise TechnicalAnalysisStoreError(
+                        "La identidad de captura coordinada está ausente o dañada."
+                    )
+                try:
+                    parsed = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise TechnicalAnalysisStoreError(
+                        "La fecha de captura coordinada está dañada."
+                    ) from exc
+                if parsed.tzinfo is None or parsed.utcoffset() is None:
+                    raise TechnicalAnalysisStoreError(
+                        "La fecha de captura coordinada no incluye zona horaria."
+                    )
+            stale = tuple(
+                item["interval"] for item in present
+                if item["freshness_status"] != "FRESH"
+            )
+            status = "READY" if not missing and not stale else "INCOMPLETE"
             connection.commit()
-            return results
+            return {
+                "symbol": symbol,
+                "status": status,
+                "capture_id": capture_id,
+                "captured_at": captured_at,
+                "intervals": results,
+                "missing_intervals": missing,
+                "stale_intervals": stale,
+            }
         except Exception:
             if connection.in_transaction:
                 connection.rollback()
