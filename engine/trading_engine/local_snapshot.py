@@ -33,6 +33,7 @@ class LocalReadSnapshot:
     risk_policies: tuple[Mapping[str, Any], ...]
     orders: tuple[Mapping[str, Any], ...]
     technical_analysis: tuple[Mapping[str, Any], ...]
+    technical_analysis_batch: Mapping[str, Any]
     session_vwap: Mapping[str, Any]
     unavailable_domains: tuple[str, ...] = ("cash_reservations", "fills", "asset_inventory")
 
@@ -335,6 +336,12 @@ def read_local_snapshot(
             risk_policies=(),
             orders=(),
             technical_analysis=(),
+            technical_analysis_batch=_freeze({
+                "symbol": symbol, "status": "INCOMPLETE", "capture_id": None,
+                "captured_at": None, "intervals": (None, None, None),
+                "missing_intervals": ("1m", "5m", "15m"), "stale_intervals": (),
+                "uncorrelated_intervals": (),
+            }),
             session_vwap=_freeze({"status": "NOT_AVAILABLE", "freshness_status": "MISSING", "value": None}),
         )
     connection = connect_local_database_readonly(database_file, timeout_seconds=timeout_seconds)
@@ -407,6 +414,9 @@ def read_local_snapshot(
             symbol, interval, connection=connection, now=captured
         )
         analysis = (_freeze(technical),) if technical is not None else ()
+        technical_batch = technical_store.snapshot_batch(
+            symbol, connection=connection, now=captured
+        )
         connection.commit()
         return LocalReadSnapshot(
             captured_at=captured_text,
@@ -418,6 +428,7 @@ def read_local_snapshot(
             risk_policies=risks,
             orders=orders,
             technical_analysis=analysis,
+            technical_analysis_batch=_freeze(technical_batch),
             session_vwap=primary_session_vwap,
         )
     except sqlite3.OperationalError as exc:
