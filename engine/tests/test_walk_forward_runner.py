@@ -9,7 +9,7 @@ from trading_engine.validation import build_walk_forward_plan
 from trading_engine.ohlcv import validate_ohlcv_dataset
 from trading_engine.walk_forward_runner import run_walk_forward_backtest
 
-from test_validation import make_dataset
+from test_validation import make_dataset, make_development_set
 from test_backtest import CAPTURED, START, bar
 
 
@@ -38,7 +38,7 @@ class AlternatingStrategy:
 
 def make_plan():
     return build_walk_forward_plan(
-        make_dataset(30),
+        make_development_set(make_dataset(30)),
         train_bars=10,
         validation_bars=4,
         step_bars=4,
@@ -263,7 +263,7 @@ def test_runner_rejects_window_index_metadata_tampering():
 
 def make_plan_with_purge_and_embargo():
     return build_walk_forward_plan(
-        make_dataset(40),
+        make_development_set(make_dataset(40)),
         train_bars=10,
         validation_bars=4,
         step_bars=4,
@@ -337,7 +337,7 @@ def test_runner_accepts_aligned_source_dataset_with_declared_gaps():
         allow_gaps=True,
     )
     plan = build_walk_forward_plan(
-        dataset,
+        make_development_set(dataset),
         train_bars=10,
         validation_bars=4,
         step_bars=4,
