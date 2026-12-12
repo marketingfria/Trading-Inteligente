@@ -356,6 +356,17 @@ class SQLiteTechnicalAnalysisStore:
         """Read 1m/5m/15m in one read-only transaction and report incomplete sets."""
         if not isinstance(symbol, str) or _SYMBOL.fullmatch(symbol) is None:
             raise TechnicalAnalysisStoreError("Símbolo no válido.")
+        if connection is None and not Path(self.database_path).is_file():
+            return {
+                "symbol": symbol,
+                "status": "INCOMPLETE",
+                "capture_id": None,
+                "captured_at": None,
+                "intervals": (None, None, None),
+                "missing_intervals": ("1m", "5m", "15m"),
+                "stale_intervals": (),
+                "uncorrelated_intervals": (),
+            }
         owns_connection = connection is None
         db = (
             connect_local_database_readonly(self.database_path, timeout_seconds=15.0)
