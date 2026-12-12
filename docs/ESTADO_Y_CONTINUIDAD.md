@@ -1870,3 +1870,15 @@ No declarar el incremento validado hasta comprobar ambos workflows del commit ex
 - Alcance: adquisición pública/read-only y cálculo puro. Todavía no hay persistencia VWAP en SQLite, migración v12, integración en snapshot ni presentación Android. Tampoco se generan señales, recomendaciones, evaluación de estrategia, órdenes, reservas, fills, posiciones ni autorización de ejecución.
 - Se mantiene PAPER informativo, sin claves privadas ni operaciones reales. No se instaló APK, no se tocó `.test2` ni sus datos, y PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
 - Siguiente paso: inspeccionar el esquema v11 y el contrato del snapshot para diseñar una migración local v12 aditiva que persista VWAP y metadatos verificables, con pruebas de migración v11→v12 y lectura coherente read-only. No conectar UI hasta que esa capa esté validada.
+
+
+## 81. Auditoría de persistencia VWAP y diseño de migración v12 — 2026-12-11
+
+- Se inspeccionaron `android_database.py`, `local_snapshot.py`, `technical_analysis_store.py`, `android_app.py` y `MainActivity.kt` en la rama `feature/platform-neutral-domain-contracts`.
+- El esquema local actual es v11. `market_analysis_latest` guarda indicadores por proveedor/símbolo/intervalo y limita `bar_count` a 500. No es correcto insertar ahí VWAP de sesión, cuyo dataset 1m puede alcanzar 1439 velas.
+- Decisión: tabla separada para VWAP de sesión, clave por proveedor/símbolo/inicio UTC, con estado, última vela, captura, cantidad real/esperada, volumen base, valor nullable y código de error acotado. Migración v12 será aditiva; no se modifican migraciones 1–11.
+- Estados previstos: READY, INCOMPLETE, NO_VOLUME y ERROR persistidos; STALE se deriva durante la lectura, sin escritura. Un resultado inválido no conserva un valor anterior como si fuera actual.
+- El snapshot leerá VWAP en la misma conexión read-only/transacción que el resto de dominios, por símbolo. Android hará una consulta puntual y mostrará valor solo cuando esté READY y FRESH; no habrá proceso continuo en segundo plano.
+- Documentación de diseño: apartado 14 de `docs/DISENO_ANALISIS_TECNICO_Y_ESTRATEGIAS.md`.
+- No se modificó código, base, migraciones ni UI en esta auditoría. No se instaló APK, no se tocó `.test2` ni sus datos; PR #3 permanece abierto/draft, sin fusionar y con su rama base intacta.
+- Siguiente paso: implementar primero migración v12 y almacén SQLite aislado con pruebas de integridad, estados, idempotencia y migración v11→v12. Después integrar lectura read-only en snapshot; solo entonces conectar Android.
