@@ -25,10 +25,8 @@ class OHLCVWindow:
     limit: int
 
 
-def _epoch_milliseconds(value: datetime) -> int:
-    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    delta = value - epoch
-    return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
+def _datetime_from_epoch_ms(value: int) -> datetime:
+    return datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=value)
 
 
 def build_coordinated_ohlcv_windows(
@@ -46,7 +44,7 @@ def build_coordinated_ohlcv_windows(
         raise CoordinatedCaptureError("La ventana debe contener entre 34 y 500 velas.")
 
     try:
-        captured_at = datetime.fromtimestamp(server_time_ms / 1000, tz=timezone.utc)
+        captured_at = _datetime_from_epoch_ms(server_time_ms)
     except (OverflowError, OSError, ValueError) as exc:
         raise CoordinatedCaptureError("La hora del servidor está fuera de rango.") from exc
 
@@ -59,8 +57,8 @@ def build_coordinated_ohlcv_windows(
         start_ms = end_ms - (duration_ms * limit)
         if start_ms < 0:
             raise CoordinatedCaptureError("No existe historial suficiente para construir la ventana.")
-        start = datetime.fromtimestamp(start_ms / 1000, tz=timezone.utc)
-        end = datetime.fromtimestamp(end_ms / 1000, tz=timezone.utc)
+        start = _datetime_from_epoch_ms(start_ms)
+        end = _datetime_from_epoch_ms(end_ms)
         if end <= start or end > captured_at:
             raise CoordinatedCaptureError("La ventana temporal calculada no es válida.")
         windows.append(OHLCVWindow(
