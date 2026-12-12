@@ -2126,3 +2126,17 @@ Auditar y probar los casos de transición: error persistido → nueva cotizació
 ### Pendiente real
 
 La lógica de transición del store y el recorrido de fachada/dashboard tienen pruebas automatizadas. Falta prueba física de desconexión/reconexión en el dispositivo y comprobar el render visual de los estados; no se debe confundir CI de compilación con validación real de red/Android. No instalar APK sin autorización expresa. Mantener PAPER y no habilitar señales ni ejecución.
+
+
+## 95. Auditoría previa a clasificación de régimen — 2026-12-12
+
+- `market_context.py` confirma expresamente que sus salidas son observaciones descriptivas y que no clasifica regímenes. EMA, DI/ADX, ATR%, Bollinger bandwidth, volumen relativo y rango previo siguen siendo componentes independientes.
+- No existe todavía un clasificador global de régimen en `trading_engine`; `market_regime` permanece `INDETERMINATE`. No añadir umbrales de ADX/ATR%/Bollinger/volumen por intuición.
+- La infraestructura de investigación offline ya incluye backtest causal: señal al cierre de barra y ejecución como pronto en apertura siguiente, rechazo de huecos y modelo explícito de comisión, spread y slippage.
+- Existe partición cronológica train/validation/test con purge/embargo y plan walk-forward rolling; el runner ajusta una instancia nueva exclusivamente con train y evalúa validation. El holdout final debe reservarse fuera del plan.
+- Las métricas incluyen retorno, drawdown, Sharpe/Sortino con mínimos de muestra, profit factor, win rate y dispersión entre ventanas. El evaluador reconstruye resultados para comprobar integridad.
+- `reference_strategies.py` contiene una estrategia media de entrenamiento de referencia, útil como baseline de investigación; no es una estrategia aprobada ni está conectada a Android/PAPER.
+
+### Próximo diseño
+
+Definir un clasificador descriptivo de régimen como experimento offline versionado, con parámetros aprendidos solo en train, validación walk-forward y holdout final intacto. Comparar contra baseline pasivo y no operar; incluir costes y estabilidad por ventana. No exponer etiqueta como recomendación ni conectar el clasificador al evaluador PAPER hasta completar auditoría y evidencia suficiente. No activar ejecución.
