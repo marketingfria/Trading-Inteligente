@@ -39,7 +39,7 @@ def test_reopening_database_does_not_repeat_migrations(tmp_path):
         assert second.execute("PRAGMA user_version").fetchone()[0] == 14
         assert second.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 13
+        ).fetchone()[0] == 14
     finally:
         second.close()
 
@@ -142,7 +142,7 @@ def test_v12_to_v13_adds_volume_columns_without_changing_session_vwap(tmp_path):
              1, 1, '1', '100', NULL)"""
         )
         migrate_database(connection, migrations=MIGRATIONS[:13])
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 14
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
         row = connection.execute(
             "SELECT status, value FROM market_session_vwap_latest WHERE symbol='BTCUSDT'"
         ).fetchone()
