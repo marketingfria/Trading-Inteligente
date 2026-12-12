@@ -390,3 +390,18 @@ La primera fase del diseño de la sección 17 ya está implementada:
 **CI del commit validado** `7c4a47b99564797564d5eb900e1513fc736a6258`: Python checks [run 48991438955 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48991438955) y Android prototype checks [run 48991438876 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48991438876).
 
 **Pendiente de integración:** la fachada `android_app.py` aún debe calcular los indicadores de cada dataset y guardar el lote con `save_batch`; el dashboard debe exponer el snapshot multitemporal y MainActivity debe mostrar 1m, 5m y 15m en bloques separados. Hasta completar y validar esas etapas, el análisis visible sigue siendo de un solo intervalo. No se habilitan score, señales, estrategias ni ejecución.
+
+
+## 19. Integración del lote multitemporal en Android
+
+La captura coordinada de la sección 18 ya está conectada al flujo de la aplicación:
+
+- La fachada Android adquiere los tres datasets con una sola captura de reloj de servidor, calcula cada intervalo por separado y llama una única vez a `SQLiteTechnicalAnalysisStore.save_batch`.
+- La fachada no persiste nada si falla una descarga, validación o cálculo. El store conserva la atomicidad y rechaza intervalos antiguos/duplicados como lote completo.
+- El dashboard lee `technical_analysis_batch` dentro del mismo snapshot read-only y transacción WAL que el resto de los dominios. Un primer arranque sin archivo devuelve un lote vacío INCOMPLETE sin crear la base.
+- La ausencia de identidad de captura común impide READY aunque existan tres filas frescas heredadas de escrituras individuales.
+- MainActivity ofrece una acción separada para capturar 1m/5m/15m y presenta cada intervalo en su propio bloque. Se muestran frescura, último cierre, RSI, EMA50/EMA200, ADX, estructura y presión; no se combinan los valores ni se crea un score.
+
+CI del commit `ca2c0dabdc378ad17020bb6f05c57bbbdf46cb71`: Python checks [run 48994719050 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48994719050) y Android prototype checks [run 48994719005 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48994719005).
+
+La validación de CI no sustituye una prueba real de red ni una prueba física en el teléfono. No se ha instalado APK. La aplicación continúa PAPER informativa, sin señales ni ejecución. El siguiente trabajo es auditar estados READY/INCOMPLETE/STALE y errores en el panel antes de diseñar una clasificación de régimen con validación cronológica.
