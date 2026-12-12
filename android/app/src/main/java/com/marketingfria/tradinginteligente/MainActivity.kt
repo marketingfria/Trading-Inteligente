@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var marketValue: TextView
     private lateinit var analysisValue: TextView
     private lateinit var technicalValue: TextView
+    private lateinit var multiTimeframeValue: TextView
     private lateinit var sessionVwapValue: TextView
     private lateinit var ordersValue: TextView
     private lateinit var marketRulesValue: TextView
@@ -43,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var costPolicyApprovalButton: Button
     private var latestCostPolicyId: String? = null
     private lateinit var technicalButton: Button
+    private lateinit var multiTimeframeButton: Button
     private lateinit var sessionVwapButton: Button
     private lateinit var orderButton: Button
     private lateinit var cancelOrderButton: Button
@@ -84,6 +86,7 @@ class MainActivity : Activity() {
         marketValue = addSection("DATOS DE MERCADO · BTC/USDT", "Sin consulta")
         analysisValue = addSection("VALIDACIÓN DE MERCADO", "Inactivo")
         technicalValue = addSection("INDICADORES TÉCNICOS · BTC/USDT · 1m", "Sin análisis guardado")
+        multiTimeframeValue = addSection("ANÁLISIS MULTITEMPORAL · BTC/USDT", "Sin captura coordinada 1m / 5m / 15m")
         sessionVwapValue = addSection("VWAP DE SESIÓN UTC · BTC/USDT", "Sin cálculo de sesión")
         ordersValue = addSection("ÓRDENES PAPER LOCALES", "Todavía no hay órdenes")
         marketRulesValue = addSection("REGLAS DE MERCADO · BTC/USDT", "Sin reglas capturadas")
@@ -134,6 +137,12 @@ class MainActivity : Activity() {
             setOnClickListener { analyzeMarketHistory() }
         }
         content.addView(technicalButton)
+
+        multiTimeframeButton = Button(this).apply {
+            text = "Analizar 1m / 5m / 15m coordinados"
+            setOnClickListener { analyzeMultiTimeframeMarketHistory() }
+        }
+        content.addView(multiTimeframeButton)
 
         sessionVwapButton = Button(this).apply {
             text = "Calcular VWAP de sesión UTC"
@@ -300,6 +309,7 @@ class MainActivity : Activity() {
         marketValue.text = "NO DISPONIBLE · cotización/feed sin verificar"
         analysisValue.text = "BLOQUEADO · snapshot local no validado"
         technicalValue.text = "NO DISPONIBLE · análisis sin verificar"
+        multiTimeframeValue.text = "NO DISPONIBLE · captura multitemporal sin verificar"
         sessionVwapValue.text = "NO DISPONIBLE · VWAP sin verificar"
         ordersValue.text = "NO DISPONIBLE · órdenes sin verificar"
         marketRulesValue.text = "NO DISPONIBLE · reglas sin verificar"
@@ -332,6 +342,7 @@ class MainActivity : Activity() {
             else -> "Bloqueado · " + analysis.optString("message", "datos no disponibles")
         }
         renderTechnicalAnalysis(data.optJSONObject("technical_analysis"))
+        renderMultiTimeframeAnalysis(data.optJSONObject("multitimeframe_analysis"))
         renderSessionVWAP(data.optJSONObject("session_vwap"))
         renderMarketRules(data.optJSONObject("market_rules"))
         renderCostPolicy(data.optJSONObject("cost_policy"))
@@ -833,6 +844,46 @@ class MainActivity : Activity() {
     }
 
 
+    private fun analyzeMultiTimeframeMarketHistory() {
+        setBusy(true)
+        multiTimeframeValue.text = "Descargando y validando 500 velas cerradas por intervalo…"
+        worker.execute {
+            val result = runCatching {
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val response = JSONObject(
+                    module.callAttr(
+                        "fetch_and_analyze_market_history_multi_interval",
+                        filesDir.absolutePath,
+                        "BTCUSDT",
+                        500
+                    ).toString()
+                )
+                val dashboard = readDashboardSnapshot {
+                    JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                }
+                Pair(response, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (response, dashboard) ->
+                    renderDashboard(dashboard)
+                    messageValue.text = response.optString("message")
+                    if (response.optString("status") != "READY") {
+                        Toast.makeText(this, "Captura multitemporal incompleta; no se guardó un lote parcial", Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { error ->
+                    handleDashboardSnapshotFailure(error)
+                    if (error !is DashboardSnapshotUnavailableException) {
+                        multiTimeframeValue.text = "No se pudo completar la captura multitemporal."
+                        messageValue.text = error.message ?: "Análisis multitemporal no disponible."
+                    }
+                    Toast.makeText(this, "Análisis multitemporal no disponible", Toast.LENGTH_SHORT).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
     private fun calculateSessionVWAP() {
         setBusy(true)
         sessionVwapValue.text = "Descargando y validando todas las velas cerradas de la sesión UTC…"
@@ -868,6 +919,53 @@ class MainActivity : Activity() {
                 }
                 setBusy(false)
             }
+        }
+    }
+
+    private fun renderMultiTimeframeAnalysis(data: JSONObject?) {
+        if (data == null) {
+            multiTimeframeValue.text = "Sin captura coordinada guardada. Pulsa Analizar 1m / 5m / 15m."
+            return
+        }
+        val intervals = data.optJSONArray("intervals") ?: org.json.JSONArray()
+        multiTimeframeValue.text = buildString {
+            append("Estado del conjunto: ").append(data.optString("status", "INCOMPLETE"))
+            append("\\nSímbolo: ").append(data.optString("symbol", "BTCUSDT"))
+            if (!data.isNull("capture_id")) {
+                append("\\nCaptura: ").append(data.optString("capture_id"))
+                append("\\nHora común del servidor: ").append(data.optString("captured_at"))
+            }
+            val missing = data.optJSONArray("missing_intervals")
+            val stale = data.optJSONArray("stale_intervals")
+            val uncorrelated = data.optJSONArray("uncorrelated_intervals")
+            if (missing != null && missing.length() > 0) {
+                append("\\nFaltan: ").append((0 until missing.length()).joinToString { missing.optString(it) })
+            }
+            if (stale != null && stale.length() > 0) {
+                append("\\nDesactualizados: ").append((0 until stale.length()).joinToString { stale.optString(it) })
+            }
+            if (uncorrelated != null && uncorrelated.length() > 0) {
+                append("\\nSin captura común: ").append((0 until uncorrelated.length()).joinToString { uncorrelated.optString(it) })
+            }
+            for (index in 0 until intervals.length()) {
+                val item = intervals.optJSONObject(index)
+                append("\\n\\n— ").append(item?.optString("interval") ?: listOf("1m", "5m", "15m").getOrElse(index) { "Intervalo" }).append(" —")
+                if (item == null) {
+                    append("\\nSin datos guardados.")
+                    continue
+                }
+                val indicators = item.optJSONObject("indicators") ?: JSONObject()
+                append("\\nEstado: ").append(item.optString("freshness_status", "UNKNOWN"))
+                append(" · antigüedad: ").append(item.optLong("age_ms")).append(" ms")
+                append("\\nÚltimo cierre: ").append(item.optString("last_close")).append(" USDT")
+                append("\\nRSI(14): ").append(indicators.optString("rsi_14", "No disponible"))
+                append("\\nEMA50 / EMA200: ").append(indicators.optString("ema_50", "Calentando"))
+                append(" / ").append(indicators.optString("ema_200", "Calentando"))
+                append("\\nADX(14): ").append(indicators.optString("adx_14", "Calentando"))
+                append("\\nEstructura / presión: ").append(indicators.optString("directional_structure", "NO CALCULADA"))
+                append(" / ").append(indicators.optString("directional_pressure", "NO CALCULADA"))
+            }
+            append("\\n\\nLos intervalos se muestran por separado. No hay señal combinada ni estrategia activa.")
         }
     }
 
@@ -1180,6 +1278,7 @@ class MainActivity : Activity() {
         costPolicyButton.isEnabled = !busy && dashboardAvailable
         costPolicyApprovalButton.isEnabled = !busy && dashboardAvailable
         technicalButton.isEnabled = !busy && dashboardAvailable
+        multiTimeframeButton.isEnabled = !busy && dashboardAvailable
         sessionVwapButton.isEnabled = !busy && dashboardAvailable
         orderButton.isEnabled = !busy && dashboardAvailable
         cancelOrderButton.isEnabled = !busy && dashboardAvailable && cancelOrderButton.isEnabled
