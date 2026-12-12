@@ -345,11 +345,11 @@ def test_risk_policy_draft_can_be_incomplete_then_freezes_after_validation(tmp_p
 
 
 
-def test_v9_database_migrates_to_v12_without_losing_existing_indicators(tmp_path):
+def test_v9_database_migrates_to_v13_without_losing_existing_indicators(tmp_path):
     connection = sqlite3.connect(tmp_path / "legacy-v9.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-3]) == 9
+        assert migrate_database(connection, migrations=MIGRATIONS[:-4]) == 9
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
@@ -381,12 +381,12 @@ def test_v9_database_migrates_to_v12_without_losing_existing_indicators(tmp_path
     finally:
         connection.close()
 
-def test_v8_database_migrates_additively_through_v12_and_preserves_existing_analysis(tmp_path):
+def test_v8_database_migrates_additively_through_v13_and_preserves_existing_analysis(tmp_path):
     path = tmp_path / "legacy-v8.sqlite3"
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-4]) == 8
+        assert migrate_database(connection, migrations=MIGRATIONS[:-5]) == 8
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
@@ -419,11 +419,11 @@ def test_v8_database_migrates_additively_through_v12_and_preserves_existing_anal
     finally:
         connection.close()
 
-def test_v10_database_migrates_to_v12_and_preserves_adx_fields(tmp_path):
+def test_v10_database_migrates_to_v13_and_preserves_adx_fields(tmp_path):
     connection = sqlite3.connect(tmp_path / "legacy-v10.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-2]) == 10
+        assert migrate_database(connection, migrations=MIGRATIONS[:-3]) == 10
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
