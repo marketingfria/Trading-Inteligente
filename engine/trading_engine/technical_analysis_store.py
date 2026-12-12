@@ -376,23 +376,28 @@ class SQLiteTechnicalAnalysisStore:
                     )
                 capture_id = next(iter(capture_ids))
                 captured_at = next(iter(captured_times))
-                if (
-                    not isinstance(capture_id, str) or not capture_id.strip()
-                    or len(capture_id) > 128 or not isinstance(captured_at, str)
-                ):
+                if (capture_id is None) != (captured_at is None):
                     raise TechnicalAnalysisStoreError(
-                        "La identidad de captura coordinada está ausente o dañada."
+                        "La identidad de captura coordinada está incompleta."
                     )
-                try:
-                    parsed = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
-                except ValueError as exc:
-                    raise TechnicalAnalysisStoreError(
-                        "La fecha de captura coordinada está dañada."
-                    ) from exc
-                if parsed.tzinfo is None or parsed.utcoffset() is None:
-                    raise TechnicalAnalysisStoreError(
-                        "La fecha de captura coordinada no incluye zona horaria."
-                    )
+                if capture_id is not None:
+                    if (
+                        not isinstance(capture_id, str) or not capture_id.strip()
+                        or len(capture_id) > 128 or not isinstance(captured_at, str)
+                    ):
+                        raise TechnicalAnalysisStoreError(
+                            "La identidad de captura coordinada está dañada."
+                        )
+                    try:
+                        parsed = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+                    except ValueError as exc:
+                        raise TechnicalAnalysisStoreError(
+                            "La fecha de captura coordinada está dañada."
+                        ) from exc
+                    if parsed.tzinfo is None or parsed.utcoffset() is None:
+                        raise TechnicalAnalysisStoreError(
+                            "La fecha de captura coordinada no incluye zona horaria."
+                        )
             stale = tuple(
                 item["interval"] for item in present
                 if item["freshness_status"] != "FRESH"
