@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from uuid import uuid4
 from decimal import Decimal
 from pathlib import Path
 
@@ -22,7 +23,9 @@ from trading_engine.local_order_store import SQLitePaperOrderStore
 from trading_engine.market_data import fetch_public_ticker_json
 from trading_engine.market_data_store import SQLiteMarketDataStore
 from trading_engine.market_analysis import evaluate_market_data_readiness
-from trading_engine.market_history import fetch_public_ohlcv, fetch_public_ohlcv_session
+from trading_engine.market_history import (
+    fetch_public_ohlcv, fetch_public_ohlcv_session, fetch_public_ohlcv_multi_interval,
+)
 from trading_engine.technical_indicators import calculate_technical_indicators
 from trading_engine.technical_analysis_store import SQLiteTechnicalAnalysisStore
 from trading_engine.session_vwap import calculate_session_vwap
@@ -138,6 +141,15 @@ def dashboard_snapshot(private_data_dir: str) -> str:
         _snapshot_json_value(snapshot.technical_analysis[0])
         if snapshot.technical_analysis else None
     )
+    database_path = _store_path(private_data_dir)
+    multitimeframe_analysis = (
+        _snapshot_json_value(SQLiteTechnicalAnalysisStore(database_path).snapshot_batch("BTCUSDT"))
+        if database_path.exists() else {
+            "symbol": "BTCUSDT", "status": "INCOMPLETE", "capture_id": None,
+            "captured_at": None, "intervals": (None, None, None),
+            "missing_intervals": ("1m", "5m", "15m"), "stale_intervals": (),
+        }
+    )
     latest_session_vwap = _snapshot_json_value(snapshot.session_vwap)
     market_rules = (
         _snapshot_json_value(max(snapshot.market_rules, key=lambda row: row["version"]))
@@ -243,6 +255,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             "analysis_status": analysis["status"],
             "analysis": analysis,
             "technical_analysis": latest_technical_analysis,
+            "multitimeframe_analysis": multitimeframe_analysis,
             "session_vwap": latest_session_vwap,
             "market_rules": market_rules,
             "cost_policy": cost_policy,
@@ -406,6 +419,61 @@ def fetch_and_analyze_market_history(
             sort_keys=True,
         )
 
+
+
+def fetch_and_analyze_market_history_multi_interval(
+    private_data_dir: str,
+    symbol: str = "BTCUSDT",
+    limit: int = 500,
+) -> str:
+    """Fetch, calculate and atomically persist one coordinated 1m/5m/15m PAPER batch."""
+    store = SQLiteTechnicalAnalysisStore(_store_path(private_data_dir))
+    try:
+        datasets = fetch_public_ohlcv_multi_interval(
+            symbol=symbol, intervals=("1m", "5m", "15m"), limit=limit
+        )
+        if len(datasets) != 3:
+            raise ValueError("La captura multitemporal está incompleta.")
+        captured_at = datasets[0].manifest.captured_at
+        if any(dataset.manifest.captured_at != captured_at for dataset in datasets):
+            raise ValueError("Los intervalos no comparten la misma captura.")
+        snapshots = tuple(calculate_technical_indicators(dataset) for dataset in datasets)
+        captured_at_text = captured_at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        saved = store.save_batch(
+            snapshots,
+            capture_id=uuid4().hex,
+            captured_at=captured_at_text,
+        )
+        return json.dumps(
+            {
+                "status": "READY",
+                "symbol": symbol,
+                "capture_id": saved[0]["capture_id"],
+                "captured_at": saved[0]["captured_at"],
+                "intervals": saved,
+                "execution_authorized": False,
+                "message": "Los tres intervalos se calcularon y guardaron como un único lote PAPER.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    except Exception as exc:
+        previous = store.snapshot_batch(symbol) if _store_path(private_data_dir).exists() else {
+            "symbol": symbol, "status": "INCOMPLETE", "capture_id": None,
+            "captured_at": None, "intervals": (None, None, None),
+            "missing_intervals": ("1m", "5m", "15m"), "stale_intervals": (),
+        }
+        return json.dumps(
+            {
+                "status": "ERROR",
+                "batch": _snapshot_json_value(previous),
+                "error_code": type(exc).__name__,
+                "execution_authorized": False,
+                "message": "No se pudo completar la captura multitemporal; no se guardó ningún lote parcial.",
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
 
 
 def fetch_and_store_session_vwap(private_data_dir: str, symbol: str = "BTCUSDT") -> str:
