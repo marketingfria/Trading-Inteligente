@@ -167,7 +167,7 @@ def _bollinger_bands(
         return mean, mean + width, mean - width
 
 
-def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, object]:
+def _calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, object]:
     """Calculate RSI, EMA, MACD, ATR and Wilder ADX(14) from closed candles."""
     if not isinstance(dataset, ValidatedDataset) or not dataset.bars:
         raise TechnicalIndicatorError("Se requiere un dataset OHLCV validado.")
@@ -238,3 +238,11 @@ def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, objec
         "execution_authorized": False,
         "message": "Indicadores calculados sobre velas cerradas; no constituyen una señal de compra o venta.",
     }
+
+
+
+def calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, object]:
+    """Calculate indicators under a fixed Decimal precision, independent of callers."""
+    with localcontext() as context:
+        context.prec = 28
+        return _calculate_technical_indicators(dataset)
