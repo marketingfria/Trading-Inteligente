@@ -318,6 +318,21 @@ def test_batch_rejects_candle_closing_after_server_capture_time(tmp_path):
 
 
 
+def test_snapshot_batch_rejects_three_legacy_rows_without_shared_capture(tmp_path):
+    store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
+    closed_at = "2026-01-01T00:29:00+00:00"
+    for interval in ("1m", "5m", "15m"):
+        store.save(_analysis(interval=interval, last_closed_at=closed_at))
+
+    result = store.snapshot_batch(
+        "BTCUSDT", now=datetime(2026, 1, 1, 0, 29, 30, tzinfo=timezone.utc)
+    )
+
+    assert result["status"] == "INCOMPLETE"
+    assert result["capture_id"] is None
+    assert result["uncorrelated_intervals"] == ("1m", "5m", "15m")
+
+
 def test_snapshot_batch_marks_missing_intervals_incomplete(tmp_path):
     store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
     result = store.snapshot_batch(
