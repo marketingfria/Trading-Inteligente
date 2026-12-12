@@ -206,6 +206,28 @@ def _calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, obje
         raise TechnicalIndicatorError("El MACD todavía no completó su periodo de calentamiento.")
 
     volume_context = calculate_volume_and_range_context(bars)
+    last_close = closes[-1]
+    atr_value = _atr_wilder(bars)
+    atr_percent = (atr_value / last_close) * Decimal("100")
+    bollinger_bandwidth = None
+    if bollinger_middle is not None and bollinger_middle > 0:
+        bollinger_bandwidth = ((bollinger_upper - bollinger_lower) / bollinger_middle) * Decimal("100")
+    if ema50[-1] is None or ema200[-1] is None:
+        directional_structure = "UNAVAILABLE"
+    elif last_close > ema50[-1] and ema50[-1] > ema200[-1]:
+        directional_structure = "UP"
+    elif last_close < ema50[-1] and ema50[-1] < ema200[-1]:
+        directional_structure = "DOWN"
+    else:
+        directional_structure = "MIXED"
+    if di_plus is None or di_minus is None:
+        directional_pressure = "UNAVAILABLE"
+    elif di_plus > di_minus:
+        directional_pressure = "UP"
+    elif di_minus > di_plus:
+        directional_pressure = "DOWN"
+    else:
+        directional_pressure = "NEUTRAL"
 
     return {
         "status": "READY",
@@ -220,7 +242,11 @@ def _calculate_technical_indicators(dataset: ValidatedDataset) -> dict[str, obje
             "ema_26": _decimal_text(ema26[-1]),  # type: ignore[arg-type]
             "ema_50": _decimal_text(ema50[-1]) if ema50[-1] is not None else None,
             "ema_200": _decimal_text(ema200[-1]) if ema200[-1] is not None else None,
-            "atr_14": _decimal_text(_atr_wilder(bars)),
+            "atr_14": _decimal_text(atr_value),
+            "atr_percent": _decimal_text(atr_percent),
+            "bollinger_bandwidth_percent": _decimal_text(bollinger_bandwidth) if bollinger_bandwidth is not None else None,
+            "directional_structure": directional_structure,
+            "directional_pressure": directional_pressure,
             "di_plus_14": _decimal_text(di_plus) if di_plus is not None else None,
             "di_minus_14": _decimal_text(di_minus) if di_minus is not None else None,
             "dx_14": _decimal_text(dx) if dx is not None else None,
