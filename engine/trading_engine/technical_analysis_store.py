@@ -386,39 +386,39 @@ class SQLiteTechnicalAnalysisStore:
             missing = tuple(interval for interval, item in zip(intervals, results) if item is None)
             capture_id = None
             captured_at = None
+            identity_mismatch = False
             if present:
                 capture_ids = {item.get("capture_id") for item in present}
                 captured_times = {item.get("captured_at") for item in present}
-                if len(capture_ids) != 1 or len(captured_times) != 1:
-                    raise TechnicalAnalysisStoreError(
-                        "Los intervalos no pertenecen a una misma captura coordinada."
-                    )
-                capture_id = next(iter(capture_ids))
-                captured_at = next(iter(captured_times))
-                if (capture_id is None) != (captured_at is None):
-                    raise TechnicalAnalysisStoreError(
-                        "La identidad de captura coordinada está incompleta."
-                    )
-                if capture_id is not None:
-                    if (
-                        not isinstance(capture_id, str) or not capture_id.strip()
-                        or len(capture_id) > 128 or not isinstance(captured_at, str)
-                    ):
+                identity_mismatch = len(capture_ids) != 1 or len(captured_times) != 1
+                if not identity_mismatch:
+                    capture_id = next(iter(capture_ids))
+                    captured_at = next(iter(captured_times))
+                    if (capture_id is None) != (captured_at is None):
                         raise TechnicalAnalysisStoreError(
-                            "La identidad de captura coordinada está dañada."
+                            "La identidad de captura coordinada está incompleta."
                         )
-                    try:
-                        parsed = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
-                    except ValueError as exc:
-                        raise TechnicalAnalysisStoreError(
-                            "La fecha de captura coordinada está dañada."
-                        ) from exc
-                    if parsed.tzinfo is None or parsed.utcoffset() is None:
-                        raise TechnicalAnalysisStoreError(
-                            "La fecha de captura coordinada no incluye zona horaria."
-                        )
+                    if capture_id is not None:
+                        if (
+                            not isinstance(capture_id, str) or not capture_id.strip()
+                            or len(capture_id) > 128 or not isinstance(captured_at, str)
+                        ):
+                            raise TechnicalAnalysisStoreError(
+                                "La identidad de captura coordinada está dañada."
+                            )
+                        try:
+                            parsed = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+                        except ValueError as exc:
+                            raise TechnicalAnalysisStoreError(
+                                "La fecha de captura coordinada está dañada."
+                            ) from exc
+                        if parsed.tzinfo is None or parsed.utcoffset() is None:
+                            raise TechnicalAnalysisStoreError(
+                                "La fecha de captura coordinada no incluye zona horaria."
+                            )
             uncorrelated = tuple(
-                item["interval"] for item in present if item.get("capture_id") is None
+                item["interval"] for item in present
+                if identity_mismatch or item.get("capture_id") is None
             )
             stale = tuple(
                 item["interval"] for item in present
