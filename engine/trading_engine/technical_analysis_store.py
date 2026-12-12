@@ -52,7 +52,7 @@ def _validate_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
         raise TechnicalAnalysisStoreError("Cantidad de velas fuera del límite.")
     indicators = snapshot.get("indicators")
     required = ("rsi_14", "ema_12", "ema_26", "macd_12_26", "macd_signal_9", "macd_histogram")
-    optional = ("ema_50", "ema_200", "atr_14", "di_plus_14", "di_minus_14", "dx_14", "adx_14", "bollinger_middle_20", "bollinger_upper_20_2", "bollinger_lower_20_2", "volume_base_last", "volume_base_sma20_previous", "relative_volume20", "range_high20", "range_low20")
+    optional = ("ema_50", "ema_200", "atr_14", "di_plus_14", "di_minus_14", "dx_14", "adx_14", "bollinger_middle_20", "bollinger_upper_20_2", "bollinger_lower_20_2", "volume_base_last", "volume_base_sma20_previous", "relative_volume20", "range_high20", "range_low20", "atr_percent", "bollinger_bandwidth_percent")
     if not isinstance(indicators, dict):
         raise TechnicalAnalysisStoreError("Faltan indicadores.")
     values: dict[str, str | None] = {}
@@ -88,6 +88,15 @@ def _validate_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
         lower, middle, upper = (Decimal(value) for value in bands)
         if not (lower <= middle <= upper):
             raise TechnicalAnalysisStoreError("Las bandas Bollinger deben cumplir inferior <= central <= superior.")
+    for key in ("atr_percent", "bollinger_bandwidth_percent"):
+        if values[key] is not None and Decimal(values[key]) < 0:
+            raise TechnicalAnalysisStoreError(f"{key} no puede ser negativo.")
+    structure = indicators.get("directional_structure")
+    pressure = indicators.get("directional_pressure")
+    if structure is not None and structure not in {"UP", "DOWN", "MIXED", "UNAVAILABLE"}:
+        raise TechnicalAnalysisStoreError("Estructura direccional no válida.")
+    if pressure is not None and pressure not in {"UP", "DOWN", "NEUTRAL", "UNAVAILABLE"}:
+        raise TechnicalAnalysisStoreError("Presión direccional no válida.")
     volume_status = indicators.get("volume_status")
     if volume_status is not None and volume_status not in {"READY", "INSUFFICIENT_HISTORY", "NO_BASELINE_VOLUME"}:
         raise TechnicalAnalysisStoreError("Estado de volumen no válido.")
@@ -142,6 +151,8 @@ def _validate_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
         **values,
         "volume_status": volume_status,
         "range_position": range_position,
+        "directional_structure": structure,
+        "directional_pressure": pressure,
         "calculated_at": _utc_now(),
     }
 
@@ -165,7 +176,9 @@ class SQLiteTechnicalAnalysisStore:
                     di_plus_14, di_minus_14, dx_14, adx_14,
                     bollinger_middle_20, bollinger_upper_20_2, bollinger_lower_20_2,
                     volume_base_last, volume_base_sma20_previous, relative_volume20,
-                    volume_status, range_high20, range_low20, range_position, calculated_at
+                    volume_status, range_high20, range_low20, range_position,
+                    atr_percent, bollinger_bandwidth_percent, directional_structure,
+                    directional_pressure, calculated_at
                 ) VALUES (
                     :provider, :symbol, :interval, :status, :bar_count, :last_closed_at,
                     :last_close, :rsi_14, :ema_12, :ema_26, :macd_12_26,
@@ -173,7 +186,9 @@ class SQLiteTechnicalAnalysisStore:
                     :di_plus_14, :di_minus_14, :dx_14, :adx_14,
                     :bollinger_middle_20, :bollinger_upper_20_2, :bollinger_lower_20_2,
                     :volume_base_last, :volume_base_sma20_previous, :relative_volume20,
-                    :volume_status, :range_high20, :range_low20, :range_position, :calculated_at
+                    :volume_status, :range_high20, :range_low20, :range_position,
+                    :atr_percent, :bollinger_bandwidth_percent, :directional_structure,
+                    :directional_pressure, :calculated_at
                 )
                 ON CONFLICT(provider, symbol, interval) DO UPDATE SET
                     status=excluded.status, bar_count=excluded.bar_count,
@@ -194,6 +209,10 @@ class SQLiteTechnicalAnalysisStore:
                     range_high20=excluded.range_high20,
                     range_low20=excluded.range_low20,
                     range_position=excluded.range_position,
+                    atr_percent=excluded.atr_percent,
+                    bollinger_bandwidth_percent=excluded.bollinger_bandwidth_percent,
+                    directional_structure=excluded.directional_structure,
+                    directional_pressure=excluded.directional_pressure,
                     calculated_at=excluded.calculated_at
                 WHERE excluded.last_closed_at > market_analysis_latest.last_closed_at""",
                 item,
@@ -225,7 +244,9 @@ class SQLiteTechnicalAnalysisStore:
                           di_plus_14, di_minus_14, dx_14, adx_14,
                           bollinger_middle_20, bollinger_upper_20_2, bollinger_lower_20_2,
                           volume_base_last, volume_base_sma20_previous, relative_volume20,
-                          volume_status, range_high20, range_low20, range_position, calculated_at
+                          volume_status, range_high20, range_low20, range_position,
+                          atr_percent, bollinger_bandwidth_percent,
+                          directional_structure, directional_pressure, calculated_at
                    FROM market_analysis_latest
                    WHERE provider='BINANCE_SPOT' AND symbol=? AND interval=?""",
                 (symbol, interval),
@@ -241,11 +262,14 @@ class SQLiteTechnicalAnalysisStore:
                     "di_plus_14", "di_minus_14", "dx_14", "adx_14",
                     "bollinger_middle_20", "bollinger_upper_20_2", "bollinger_lower_20_2",
                     "volume_base_last", "volume_base_sma20_previous", "relative_volume20",
-                    "range_high20", "range_low20",
+                    "range_high20", "range_low20", "atr_percent",
+                    "bollinger_bandwidth_percent",
                 )
             }
             result["indicators"]["volume_status"] = result.pop("volume_status")
             result["indicators"]["range_position"] = result.pop("range_position")
+            result["indicators"]["directional_structure"] = result.pop("directional_structure")
+            result["indicators"]["directional_pressure"] = result.pop("directional_pressure")
             current_time = now or datetime.now(timezone.utc)
             if current_time.tzinfo is None or current_time.utcoffset() is None:
                 raise TechnicalAnalysisStoreError("La hora de lectura debe incluir zona horaria.")
