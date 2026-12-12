@@ -508,6 +508,24 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             BEGIN SELECT RAISE(ABORT, 'session VWAP history cannot be deleted'); END""",
         ),
     ),
+    SQLiteMigration(
+        version=13,
+        name="persist_descriptive_volume_and_prior_range_context",
+        statements=(
+            "ALTER TABLE market_analysis_latest ADD COLUMN volume_base_last TEXT",
+            "ALTER TABLE market_analysis_latest ADD COLUMN volume_base_sma20_previous TEXT",
+            "ALTER TABLE market_analysis_latest ADD COLUMN relative_volume20 TEXT",
+            """ALTER TABLE market_analysis_latest ADD COLUMN volume_status TEXT
+            CHECK (volume_status IS NULL OR volume_status IN
+                ('READY', 'INSUFFICIENT_HISTORY', 'NO_BASELINE_VOLUME'))""",
+            "ALTER TABLE market_analysis_latest ADD COLUMN range_high20 TEXT",
+            "ALTER TABLE market_analysis_latest ADD COLUMN range_low20 TEXT",
+            """ALTER TABLE market_analysis_latest ADD COLUMN range_position TEXT
+            CHECK (range_position IS NULL OR range_position IN
+                ('INSIDE_PRIOR_RANGE', 'CLOSE_ABOVE_PRIOR_RANGE',
+                 'CLOSE_BELOW_PRIOR_RANGE', 'INSUFFICIENT_HISTORY'))""",
+        ),
+    ),
 )
  
 def _utc_timestamp() -> str:
