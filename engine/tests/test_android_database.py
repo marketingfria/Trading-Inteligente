@@ -16,12 +16,12 @@ def test_connect_creates_versioned_private_store_and_enables_safe_pragmas(tmp_pa
 
     connection = connect_local_database(path)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 12
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         assert str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 11
+        ).fetchone()[0] == 12
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='paper_store_metadata'"
         ).fetchone() is not None
@@ -36,10 +36,10 @@ def test_reopening_database_does_not_repeat_migrations(tmp_path):
 
     second = connect_local_database(path)
     try:
-        assert second.execute("PRAGMA user_version").fetchone()[0] == 11
+        assert second.execute("PRAGMA user_version").fetchone()[0] == 12
         assert second.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 11
+        ).fetchone()[0] == 12
     finally:
         second.close()
 
@@ -84,7 +84,7 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     connection = connect_local_database(tmp_path / "rollback.sqlite3")
     migration_set = MIGRATIONS + (
         SQLiteMigration(
-            version=12,
+            version=13,
             name="failing_test_migration",
             statements=(
                 "CREATE TABLE should_rollback (id INTEGER PRIMARY KEY)",
@@ -95,10 +95,10 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     try:
         with pytest.raises(LocalDatabaseError, match="instrucciones SQL|No se pudo migrar"):
             migrate_database(connection, migrations=migration_set)
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 12
         assert connection.execute(
             "SELECT COUNT(*) FROM paper_schema_migrations"
-        ).fetchone()[0] == 11
+        ).fetchone()[0] == 12
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='should_rollback'"
         ).fetchone() is None
@@ -122,7 +122,7 @@ def test_migration_set_must_be_contiguous(tmp_path):
 def test_memory_database_is_supported_for_unit_tests():
     connection = connect_local_database(":memory:")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 12
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     finally:
         connection.close()
@@ -131,7 +131,7 @@ def test_memory_database_is_supported_for_unit_tests():
 def test_schema_v11_preserves_existing_policies_and_adds_risk_policy_table(tmp_path):
     connection = connect_local_database(tmp_path / "paper.sqlite3")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 12
         tables = {
             row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
@@ -262,7 +262,7 @@ def test_market_rule_validation_has_one_way_transition_and_then_allows_approval(
 def test_risk_policy_draft_can_be_incomplete_then_freezes_after_validation(tmp_path):
     connection = connect_local_database(tmp_path / "risk-policy.sqlite3")
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 12
         connection.execute(
             """INSERT INTO paper_local_risk_policies
             (policy_id, scope, version, validation_status, status, created_at)
@@ -313,11 +313,11 @@ def test_risk_policy_draft_can_be_incomplete_then_freezes_after_validation(tmp_p
 
 
 
-def test_v9_database_migrates_to_v11_without_losing_existing_indicators(tmp_path):
+def test_v9_database_migrates_to_v12_without_losing_existing_indicators(tmp_path):
     connection = sqlite3.connect(tmp_path / "legacy-v9.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-2]) == 9
+        assert migrate_database(connection, migrations=MIGRATIONS[:-3]) == 9
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
@@ -332,7 +332,7 @@ def test_v9_database_migrates_to_v11_without_losing_existing_indicators(tmp_path
             )"""
         )
         connection.commit()
-        assert migrate_database(connection) == 11
+        assert migrate_database(connection) == 12
         row = connection.execute(
             "SELECT * FROM market_analysis_latest WHERE symbol='BTCUSDT'"
         ).fetchone()
@@ -349,12 +349,12 @@ def test_v9_database_migrates_to_v11_without_losing_existing_indicators(tmp_path
     finally:
         connection.close()
 
-def test_v8_database_migrates_additively_through_v11_and_preserves_existing_analysis(tmp_path):
+def test_v8_database_migrates_additively_through_v12_and_preserves_existing_analysis(tmp_path):
     path = tmp_path / "legacy-v8.sqlite3"
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-3]) == 8
+        assert migrate_database(connection, migrations=MIGRATIONS[:-4]) == 8
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
@@ -367,7 +367,7 @@ def test_v8_database_migrates_additively_through_v11_and_preserves_existing_anal
             )"""
         )
         connection.commit()
-        assert migrate_database(connection) == 11
+        assert migrate_database(connection) == 12
         row = connection.execute(
             "SELECT * FROM market_analysis_latest WHERE symbol='BTCUSDT'"
         ).fetchone()
@@ -383,15 +383,15 @@ def test_v8_database_migrates_additively_through_v11_and_preserves_existing_anal
         assert row["bollinger_middle_20"] is None
         assert row["bollinger_upper_20_2"] is None
         assert row["bollinger_lower_20_2"] is None
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 11
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 12
     finally:
         connection.close()
 
-def test_v10_database_migrates_to_v11_and_preserves_adx_fields(tmp_path):
+def test_v10_database_migrates_to_v12_and_preserves_adx_fields(tmp_path):
     connection = sqlite3.connect(tmp_path / "legacy-v10.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-1]) == 10
+        assert migrate_database(connection, migrations=MIGRATIONS[:-2]) == 10
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
@@ -406,7 +406,7 @@ def test_v10_database_migrates_to_v11_and_preserves_adx_fields(tmp_path):
             )"""
         )
         connection.commit()
-        assert migrate_database(connection) == 11
+        assert migrate_database(connection) == 12
         row = connection.execute(
             "SELECT * FROM market_analysis_latest WHERE symbol='BTCUSDT'"
         ).fetchone()
