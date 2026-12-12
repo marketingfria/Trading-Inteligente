@@ -141,15 +141,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
         _snapshot_json_value(snapshot.technical_analysis[0])
         if snapshot.technical_analysis else None
     )
-    database_path = _store_path(private_data_dir)
-    multitimeframe_analysis = (
-        _snapshot_json_value(SQLiteTechnicalAnalysisStore(database_path).snapshot_batch("BTCUSDT"))
-        if database_path.exists() else {
-            "symbol": "BTCUSDT", "status": "INCOMPLETE", "capture_id": None,
-            "captured_at": None, "intervals": (None, None, None),
-            "missing_intervals": ("1m", "5m", "15m"), "stale_intervals": (),
-        }
-    )
+    multitimeframe_analysis = _snapshot_json_value(snapshot.technical_analysis_batch)
     latest_session_vwap = _snapshot_json_value(snapshot.session_vwap)
     market_rules = (
         _snapshot_json_value(max(snapshot.market_rules, key=lambda row: row["version"]))
