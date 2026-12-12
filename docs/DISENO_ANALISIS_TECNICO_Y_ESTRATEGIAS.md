@@ -12,12 +12,14 @@ Ya implementado:
 - Persistencia local del último análisis por proveedor, símbolo e intervalo.
 - Cálculo determinista con Decimal de RSI Wilder 14, EMA 12/26/50/200, MACD 12/26/9 e histograma, ATR Wilder 14, ADX Wilder 14 con DI+/DI− y DX, y Bollinger 20/2.
 - EMA50/EMA200 usan semilla SMA y solo producen valor al completar su periodo; antes se persisten como NULL y Android los muestra como «Calentando».
-- ATR14 usa True Range y suavizado Wilder; requiere 15 cierres para formar sus 14 rangos iniciales.\n- ADX14 usa movimientos direccionales exclusivos (+DM/−DM), True Range, sumas suavizadas Wilder, DI+/DI−, DX y una semilla ADX como SMA de 14 valores DX; el primer ADX aparece con 28 velas cerradas.
+- ATR14 usa True Range y suavizado Wilder; requiere 15 cierres para formar sus 14 rangos iniciales.
+- ADX14 usa movimientos direccionales exclusivos (+DM/−DM), True Range, sumas suavizadas Wilder, DI+/DI−, DX y una semilla ADX como SMA de 14 valores DX; el primer ADX aparece con 28 velas cerradas.
+- VWAP técnico de sesión UTC se calcula con precio típico y volumen base, desde medianoche UTC hasta la última vela cerrada, en un dataset independiente de hasta 1439 velas. Su adquisición manual, persistencia v12 y presentación Android están conectadas.
 - El resultado no incluye recomendación y mantiene strategy_evaluation_enabled=False y execution_authorized=False.
 
 Todavía no implementado:
-- ADX, Bandas de Bollinger y VWAP.
-- Métricas de volumen/ruptura y clasificación de régimen.
+- Métricas de volumen relativo y rango/ruptura.
+- Contexto estructurado y clasificación descriptiva de régimen de mercado.
 - Confirmación multitemporal.
 - Selector y evaluación de estrategias.
 - Backtesting y validación fuera de muestra.
@@ -44,20 +46,16 @@ Todavía no implementado:
 
 ### Fase B — Contexto de precio y volumen
 
-- Bollinger 20, desviación estándar poblacional o muestral elegida explícitamente y fijada en contrato; bandas superior/media/inferior.
-- VWAP calculado sobre el conjunto/ventana temporal claramente definido. No llamar VWAP a un promedio de cierres; usar precio típico ponderado por volumen y definir reinicio de sesión/ventana.
-- Volumen: media y relación de volumen contra ventana histórica; evitar calificar una ruptura con volumen sin definir comparación y disponibilidad.
-- Métricas de ruptura: niveles de máximos/mínimos de velas anteriores, excluyendo la vela que se evalúa para evitar sesgo retrospectivo.
+- Bollinger 20/2 ya está implementado con desviación estándar poblacional y Decimal.
+- VWAP diario de sesión UTC ya está implementado y conectado a persistencia v12, snapshot y acción manual Android. No se mezcla con la ventana de 500 velas.
+- Pendiente: volumen medio y relativo de la última vela frente a las 20 velas cerradas anteriores; la vela evaluada se excluye de la línea base.
+- Pendiente: rango previo de máximos/mínimos de 20 velas, también excluyendo la vela evaluada, para medir cierre fuera del rango sin look-ahead.
 
 ### Fase C — Régimen de mercado
 
-Clasificador descriptivo, no predictor:
-- Tendencia alcista/bajista: combinación coherente de estructura EMA y fuerza direccional ADX.
-- Lateral: baja fuerza direccional y rango/volatilidad compatibles.
-- Ruptura potencial: precio fuera de rango previo con confirmación de volumen; debe permanecer como estado provisional hasta cierre de vela.
-- Indeterminado: datos insuficientes, indicadores en calentamiento, señales contradictorias o frescura vencida.
+La primera entrega será un contexto estructurado, no una etiqueta predictiva. Separará estructura EMA, presión direccional DI+/DI−, fuerza ADX, volatilidad normalizada y posición respecto al rango previo. No se fijarán umbrales de ADX, ATR%, ancho Bollinger ni volumen relativo por intuición.
 
-El clasificador debe devolver razones y métricas que justifican el estado. Si hay contradicción o falta de datos, abstenerse y devolver INDETERMINATE.
+Hasta calibrar umbrales con datos históricos y validación fuera de muestra, el régimen global será INDETERMINATE; se podrán mostrar componentes como sesgo estructural alcista/bajista/mixto y ruptura candidata, siempre con razones y métricas. Si falta un indicador, hay contradicción o los datos están stale, se abstiene. Una ruptura solo se considera después del cierre de la vela evaluada.
 
 ### Fase D — Confirmación multitemporal
 
