@@ -2112,3 +2112,17 @@ Auditar de extremo a extremo el estado del feed y el lote multitemporal ante des
 ### Próximo paso
 
 Auditar y probar los casos de transición: error persistido → nueva cotización válida, evento duplicado/fuera de orden tras error, cotización que cruza el umbral de 15 s durante la lectura, captura multitemporal fallida y recuperación con lote nuevo. Añadir pruebas deterministas de store/snapshot para asegurar que solo una nueva evidencia aceptada restaura FRESH/READY. Después verificar la semántica visual final sin conectar estrategias ni ejecución.
+
+
+## 94. Prueba de recuperación feed → dashboard — CI superada — 2026-12-12
+
+- Se amplió `engine/tests/test_android_app.py` para comprobar el recorrido completo: cotización válida, error de red, dashboard en estado `ERROR` con el último precio conservado solo como dato histórico, y recuperación tras una cotización nueva con timestamp posterior.
+- La primera ejecución detectó una expectativa incorrecta del test (`BLOCKED`); el contrato existente devuelve `ERROR` cuando la salud persistida del feed está en ERROR. Se corrigió la expectativa del test, sin cambiar lógica productiva.
+- Commit validado: `20b9af339156a8df2e3e26e0e9144ad2f1c47d81`.
+- Python checks [run 48999607753 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48999607753).
+- Android prototype checks [run 48999607740 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/48999607740).
+- Los tests de store ya cubren que duplicados y eventos fuera de orden no recuperan un feed en ERROR, y que solo una cotización nueva válida restablece FRESH y readiness. Los tests multitemporales ya cubren stale, lote parcial, rollback e identidad mezclada.
+
+### Pendiente real
+
+La lógica de transición del store y el recorrido de fachada/dashboard tienen pruebas automatizadas. Falta prueba física de desconexión/reconexión en el dispositivo y comprobar el render visual de los estados; no se debe confundir CI de compilación con validación real de red/Android. No instalar APK sin autorización expresa. Mantener PAPER y no habilitar señales ni ejecución.
