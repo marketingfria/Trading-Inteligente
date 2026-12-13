@@ -5,6 +5,7 @@ import pickle
 import sqlite3
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -228,7 +229,10 @@ print(result)
     evidence_path = tmp_path / "evidence.pickle"
     evidence_path.write_bytes(pickle.dumps(evidence))
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    env["PYTHONPATH"] = os.pathsep.join((
+        str(Path(__file__).resolve().parents[1]),
+        str(Path(__file__).resolve().parent),
+    ))
     processes = []
     ready_paths = [tmp_path / "writer-1.ready", tmp_path / "writer-2.ready"]
     try:
@@ -248,11 +252,11 @@ print(result)
                 )
             )
 
-        deadline = __import__("time").monotonic() + 20
+        deadline = time.monotonic() + 20
         while not all(path.exists() for path in ready_paths):
-            if __import__("time").monotonic() >= deadline:
+            if time.monotonic() >= deadline:
                 raise TimeoutError("writer processes did not reach the barrier")
-            __import__("time").sleep(0.01)
+            time.sleep(0.01)
         gate_path.write_text("go", encoding="utf-8")
         outputs = [process.communicate(timeout=30) for process in processes]
         assert [process.returncode for process in processes] == [0, 0], outputs
