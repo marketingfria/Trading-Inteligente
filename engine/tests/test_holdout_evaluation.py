@@ -144,7 +144,7 @@ def test_holdout_is_evaluated_once_and_only_summary_is_returned(tmp_path):
 def test_holdout_rejects_strategy_that_can_fit(tmp_path):
     authenticated, key_store, config, development_evaluation = _setup(tmp_path)
     store = SQLiteHoldoutEvaluationStore(tmp_path / "holdout.sqlite3")
-    strategy = AdjustableStrategy(config.configuration_sha256)
+    strategy = AdjustableStrategy(config)
 
     with pytest.raises(HoldoutEvaluationError, match="no admite estrategias"):
         _evaluate(authenticated, key_store, config, development_evaluation, store, strategy)
