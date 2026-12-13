@@ -12,6 +12,7 @@ from trading_engine.holdout_evaluation import (
     FrozenStrategyConfig,
     HoldoutAlreadyConsumed,
     HoldoutEvaluationError,
+    HoldoutStoreError,
     SQLiteHoldoutEvaluationStore,
     evaluate_authenticated_holdout,
 )
