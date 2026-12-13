@@ -191,3 +191,121 @@ assert restored.evidence_sha256 == evidence_hash
         timeout=30,
     )
     assert completed.returncode == 0, completed.stderr
+
+
+
+def test_concurrent_saves_from_independent_processes_are_idempotent(tmp_path):
+    evidence, plan = _evidence_and_plan()
+    database_path = tmp_path / "evidence.sqlite3"
+    plan_path = tmp_path / "plan.pickle"
+    gate_path = tmp_path / "start"
+    store = SQLiteSelectionEvidenceStore(database_path)
+    plan_path.write_bytes(pickle.dumps(plan))
+
+    script = r"""
+import pickle
+import sys
+import time
+from pathlib import Path
+from trading_engine.selection_evidence_store import SQLiteSelectionEvidenceStore
+
+database, plan_file, evidence_file, split_hash, ready_file, gate_file = sys.argv[1:]
+with open(plan_file, "rb") as stream:
+    plan = pickle.load(stream)
+with open(evidence_file, "rb") as stream:
+    evidence = pickle.load(stream)
+Path(ready_file).write_text("ready", encoding="utf-8")
+deadline = time.monotonic() + 20
+while not Path(gate_file).exists():
+    if time.monotonic() >= deadline:
+        raise TimeoutError("parent did not release concurrent writers")
+    time.sleep(0.01)
+result = SQLiteSelectionEvidenceStore(database).save(
+    evidence, plan, development_split_sha256=split_hash
+)
+print(result)
+"""
+    evidence_path = tmp_path / "evidence.pickle"
+    evidence_path.write_bytes(pickle.dumps(evidence))
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    processes = []
+    ready_paths = [tmp_path / "writer-1.ready", tmp_path / "writer-2.ready"]
+    try:
+        for ready_path in ready_paths:
+            processes.append(
+                subprocess.Popen(
+                    [
+                        sys.executable, "-c", script, str(database_path), str(plan_path),
+                        str(evidence_path), plan.development_split_sha256,
+                        str(ready_path), str(gate_path),
+                    ],
+                    cwd=Path(__file__).resolve().parents[1],
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+            )
+
+        deadline = __import__("time").monotonic() + 20
+        while not all(path.exists() for path in ready_paths):
+            if __import__("time").monotonic() >= deadline:
+                raise TimeoutError("writer processes did not reach the barrier")
+            __import__("time").sleep(0.01)
+        gate_path.write_text("go", encoding="utf-8")
+        outputs = [process.communicate(timeout=30) for process in processes]
+        assert [process.returncode for process in processes] == [0, 0], outputs
+        assert [stdout.strip() for stdout, _ in outputs] == [
+            evidence.evidence_sha256, evidence.evidence_sha256
+        ]
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+
+def test_store_rejects_unknown_database_schema_without_reinitializing(tmp_path):
+    path = tmp_path / "unknown-schema.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA application_id = 1414099781")
+    connection.execute("PRAGMA user_version = 99")
+    connection.execute("CREATE TABLE unrelated_data (value TEXT NOT NULL)")
+    connection.execute("INSERT INTO unrelated_data (value) VALUES ('preserve me')")
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(SelectionEvidenceIntegrityError, match="versión no compatible"):
+        SQLiteSelectionEvidenceStore(path)
+
+    connection = sqlite3.connect(path)
+    assert connection.execute("PRAGMA user_version").fetchone()[0] == 99
+    assert connection.execute("SELECT value FROM unrelated_data").fetchone()[0] == "preserve me"
+    connection.close()
+
+
+def test_store_rejects_tampered_migration_history(tmp_path):
+    path = tmp_path / "tampered-history.sqlite3"
+    SQLiteSelectionEvidenceStore(path)
+
+    connection = sqlite3.connect(path)
+    connection.execute("DROP TRIGGER selection_evidence_migrations_no_update")
+    connection.execute(
+        "UPDATE selection_evidence_schema_migrations SET checksum = ? WHERE version = 1",
+        ("0" * 64,),
+    )
+    connection.execute(
+        """
+        CREATE TRIGGER selection_evidence_migrations_no_update
+        BEFORE UPDATE ON selection_evidence_schema_migrations
+        BEGIN
+            SELECT RAISE(ABORT, 'migration history is immutable');
+        END
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(SelectionEvidenceIntegrityError, match="historial/checksum"):
+        SQLiteSelectionEvidenceStore(path)
