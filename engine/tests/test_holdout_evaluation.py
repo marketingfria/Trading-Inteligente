@@ -147,7 +147,7 @@ def test_holdout_rejects_strategy_that_can_fit(tmp_path):
 
 
 def test_holdout_rejects_configuration_not_bound_to_development(tmp_path):
-    authenticated, key_store, config = _setup(tmp_path)
+    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
     store = SQLiteHoldoutEvaluationStore(tmp_path / "holdout.sqlite3")
     wrong = FrozenStrategyConfig(
         strategy_id=config.strategy_id,
@@ -166,7 +166,7 @@ def test_holdout_rejects_configuration_not_bound_to_development(tmp_path):
 
 
 def test_holdout_claim_remains_consumed_if_strategy_fails_after_claim(tmp_path):
-    authenticated, key_store, config = _setup(tmp_path)
+    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
     store = SQLiteHoldoutEvaluationStore(tmp_path / "holdout.sqlite3")
 
     class FailingFrozenStrategy(FrozenNoSignal):
