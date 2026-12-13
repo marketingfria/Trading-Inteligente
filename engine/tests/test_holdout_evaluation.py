@@ -82,8 +82,11 @@ def _setup(tmp_path):
 
 
 class FrozenNoSignal:
-    def __init__(self, config_sha256):
-        self.configuration_sha256 = config_sha256
+    def __init__(self, config):
+        self.strategy_id = config.strategy_id
+        self.implementation_version = config.implementation_version
+        self.parameters_json = config.parameters_json
+        self.configuration_sha256 = config.configuration_sha256
 
     def generate_signal(self, bar, *, has_open_position):
         return None
@@ -97,7 +100,7 @@ class AdjustableStrategy(FrozenNoSignal):
 def _evaluate(authenticated, key_store, config, development_evaluation, store, strategy=None):
     return evaluate_authenticated_holdout(
         authenticated,
-        strategy or FrozenNoSignal(config.configuration_sha256),
+        strategy or FrozenNoSignal(config),
         config,
         development_evaluation,
         trusted_key_store=key_store,
@@ -119,6 +122,9 @@ def test_holdout_is_evaluated_once_and_only_summary_is_returned(tmp_path):
     report = _evaluate(authenticated, key_store, config, development_evaluation, store)
 
     assert report.holdout_dataset_sha256 == authenticated.holdout_set.dataset.manifest.content_sha256
+    assert report.source_manifest_sha256
+    assert report.key_id == authenticated.source_manifest.key_id
+    assert report.policy_sha256
     assert report.development_dataset_sha256 == config.development_dataset_sha256
     assert report.strategy_configuration_sha256 == config.configuration_sha256
     assert report.selection_evidence_sha256 == config.selection_evidence_sha256
@@ -157,7 +163,7 @@ def test_holdout_rejects_configuration_not_bound_to_development(tmp_path):
         development_split_sha256=config.development_split_sha256,
         selection_evidence_sha256=config.selection_evidence_sha256,
     )
-    strategy = FrozenNoSignal(wrong.configuration_sha256)
+    strategy = FrozenNoSignal(wrong)
 
     with pytest.raises(HoldoutEvaluationError, match="walk-forward válida"):
         _evaluate(authenticated, key_store, wrong, development_evaluation, store, strategy)
@@ -176,7 +182,7 @@ def test_holdout_claim_remains_consumed_if_strategy_fails_after_claim(tmp_path):
     with pytest.raises(HoldoutEvaluationError, match="después de consumir"):
         _evaluate(
             authenticated, key_store, config, development_evaluation, store,
-            FailingFrozenStrategy(config.configuration_sha256),
+            FailingFrozenStrategy(config),
         )
 
     assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) == (None, None)
@@ -191,6 +197,8 @@ def test_holdout_store_rejects_memory_database_and_bad_hash(tmp_path):
     with pytest.raises(Exception, match="SHA-256"):
         store.claim(
             holdout_sha256="bad",
+            source_manifest_sha256="f" * 64,
+            key_id="key",
             manifest_id="m",
             ingestion_id="i",
             development_dataset_sha256="a" * 64,
