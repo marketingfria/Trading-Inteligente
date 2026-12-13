@@ -180,9 +180,16 @@ class SQLiteHoldoutEvaluationStore:
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database_path, timeout=15, isolation_level=None)
-        connection.execute("PRAGMA busy_timeout = 15000")
-        connection.execute("PRAGMA synchronous = FULL")
-        return connection
+        try:
+            connection.execute("PRAGMA busy_timeout = 15000")
+            connection.execute("PRAGMA synchronous = FULL")
+            integrity = connection.execute("PRAGMA integrity_check").fetchone()
+            if integrity != ("ok",):
+                raise HoldoutStoreError("El registro holdout no superó PRAGMA integrity_check.")
+            return connection
+        except (sqlite3.Error, HoldoutStoreError):
+            connection.close()
+            raise
 
     def claim(
         self,
@@ -286,7 +293,23 @@ class SQLiteHoldoutEvaluationStore:
                     """,
                     (holdout_sha256,),
                 ).fetchone()
-                return None if row is None else (row[0], row[1])
+                if row is None:
+                    return None
+                report_sha256, completed_at = row
+                if (report_sha256 is None) != (completed_at is None):
+                    raise HoldoutStoreError("El recibo holdout tiene campos de finalización inconsistentes.")
+                if report_sha256 is not None and not _is_sha256(report_sha256):
+                    raise HoldoutStoreError("El recibo holdout contiene un hash de informe inválido.")
+                if completed_at is not None:
+                    try:
+                        completed = datetime.fromisoformat(completed_at)
+                    except (TypeError, ValueError) as exc:
+                        raise HoldoutStoreError("La fecha de finalización del recibo no es válida.") from exc
+                    if completed.tzinfo is None or completed.utcoffset() is None:
+                        raise HoldoutStoreError("La fecha de finalización del recibo debe incluir zona horaria.")
+                return report_sha256, completed_at
+        except HoldoutEvaluationError:
+            raise
         except sqlite3.Error as exc:
             raise HoldoutStoreError("No se pudo consultar el recibo holdout.") from exc
 
