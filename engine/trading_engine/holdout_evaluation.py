@@ -26,6 +26,7 @@ from .authenticated_walk_forward import (
 )
 from .backtest import BacktestError, CostModel
 from .results import BacktestResult
+from .source_manifest import canonical_manifest_bytes
 from .walk_forward import WalkForwardEvaluation
 from .walk_forward_runner import _run_validation_window
 from .validation import HoldoutSet
@@ -101,6 +102,9 @@ class FrozenStrategyConfig:
 class FrozenStrategy(Protocol):
     """Already-fitted strategy; receives bars only through the causal evaluator."""
 
+    strategy_id: str
+    implementation_version: str
+    parameters_json: str
     configuration_sha256: str
 
     def generate_signal(self, bar, *, has_open_position: bool): ...
@@ -111,6 +115,8 @@ class HoldoutEvaluationReport:
     manifest_id: str
     ingestion_id: str
     holdout_dataset_sha256: str
+    source_manifest_sha256: str
+    key_id: str
     development_dataset_sha256: str
     development_split_sha256: str
     strategy_id: str
@@ -149,6 +155,8 @@ class SQLiteHoldoutEvaluationStore:
                     """
                     CREATE TABLE IF NOT EXISTS holdout_evaluation_receipts (
                         holdout_sha256 TEXT NOT NULL UNIQUE,
+                        source_manifest_sha256 TEXT NOT NULL,
+                        key_id TEXT NOT NULL,
                         manifest_id TEXT NOT NULL UNIQUE,
                         ingestion_id TEXT NOT NULL UNIQUE,
                         development_dataset_sha256 TEXT NOT NULL,
@@ -180,6 +188,8 @@ class SQLiteHoldoutEvaluationStore:
         self,
         *,
         holdout_sha256: str,
+        source_manifest_sha256: str,
+        key_id: str,
         manifest_id: str,
         ingestion_id: str,
         development_dataset_sha256: str,
@@ -190,6 +200,7 @@ class SQLiteHoldoutEvaluationStore:
     ) -> None:
         digests = {
             "holdout_sha256": holdout_sha256,
+            "source_manifest_sha256": source_manifest_sha256,
             "development_dataset_sha256": development_dataset_sha256,
             "development_split_sha256": development_split_sha256,
             "strategy_configuration_sha256": strategy_configuration_sha256,
@@ -198,6 +209,8 @@ class SQLiteHoldoutEvaluationStore:
         }
         if any(not _is_sha256(value) for value in digests.values()):
             raise HoldoutStoreError("Todas las huellas del recibo deben ser SHA-256 hexadecimal.")
+        if not isinstance(key_id, str) or not key_id.strip() or len(key_id) > 256:
+            raise HoldoutStoreError("key_id no es válido.")
         for name, value in (("manifest_id", manifest_id), ("ingestion_id", ingestion_id)):
             if not isinstance(value, str) or not value.strip() or len(value) > 256:
                 raise HoldoutStoreError(f"{name} no es válido.")
@@ -209,14 +222,16 @@ class SQLiteHoldoutEvaluationStore:
                     connection.execute(
                         """
                         INSERT INTO holdout_evaluation_receipts (
-                            holdout_sha256, manifest_id, ingestion_id,
+                            holdout_sha256, source_manifest_sha256, key_id,
+                            manifest_id, ingestion_id,
                             development_dataset_sha256, development_split_sha256,
                             strategy_configuration_sha256, selection_evidence_sha256,
                             policy_sha256, claimed_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
-                            holdout_sha256, manifest_id, ingestion_id,
+                            holdout_sha256, source_manifest_sha256, key_id,
+                            manifest_id, ingestion_id,
                             development_dataset_sha256, development_split_sha256,
                             strategy_configuration_sha256, selection_evidence_sha256,
                             policy_sha256, claimed_at,
@@ -319,6 +334,12 @@ def evaluate_authenticated_holdout(
         raise HoldoutEvaluationError("starting_cash debe ser Decimal positivo y finito.")
     if not callable(getattr(frozen_strategy, "generate_signal", None)):
         raise HoldoutEvaluationError("La estrategia congelada debe implementar generate_signal.")
+    if (
+        getattr(frozen_strategy, "strategy_id", None) != strategy_config.strategy_id
+        or getattr(frozen_strategy, "implementation_version", None) != strategy_config.implementation_version
+        or getattr(frozen_strategy, "parameters_json", None) != strategy_config.parameters_json
+    ):
+        raise HoldoutEvaluationError("La implementación no coincide con la identidad y parámetros congelados.")
     if callable(getattr(frozen_strategy, "fit", None)):
         raise HoldoutEvaluationError("El evaluador final no admite estrategias que puedan reajustarse.")
     if getattr(frozen_strategy, "configuration_sha256", None) != strategy_config.configuration_sha256:
@@ -349,10 +370,16 @@ def evaluate_authenticated_holdout(
     holdout: HoldoutSet = authenticated_plan.holdout_set
     manifest = authenticated_plan.source_manifest
     store = evaluation_store
-    if not callable(getattr(store, "claim", None)) or not callable(getattr(store, "complete", None)):
-        raise HoldoutEvaluationError("Se requiere un registro persistente de consumo único.")
+    if not isinstance(store, SQLiteHoldoutEvaluationStore):
+        raise HoldoutEvaluationError("Se requiere SQLiteHoldoutEvaluationStore persistente de consumo único.")
+    signed_manifest = (
+        canonical_manifest_bytes(manifest) + b"\x00" + manifest.signature_b64.encode("ascii")
+    )
+    manifest_sha256 = hashlib.sha256(signed_manifest).hexdigest()
     store.claim(
         holdout_sha256=holdout.dataset.manifest.content_sha256,
+        source_manifest_sha256=manifest_sha256,
+        key_id=manifest.key_id,
         manifest_id=manifest.manifest_id,
         ingestion_id=manifest.ingestion_id,
         development_dataset_sha256=development.dataset.manifest.content_sha256,
@@ -384,6 +411,8 @@ def evaluate_authenticated_holdout(
         "manifest_id": manifest.manifest_id,
         "ingestion_id": manifest.ingestion_id,
         "holdout_dataset_sha256": holdout.dataset.manifest.content_sha256,
+        "source_manifest_sha256": manifest_sha256,
+        "key_id": manifest.key_id,
         "development_dataset_sha256": development.dataset.manifest.content_sha256,
         "development_split_sha256": development.split_sha256,
         "strategy_id": strategy_config.strategy_id,
@@ -411,6 +440,8 @@ def evaluate_authenticated_holdout(
         manifest_id=manifest.manifest_id,
         ingestion_id=manifest.ingestion_id,
         holdout_dataset_sha256=holdout.dataset.manifest.content_sha256,
+        source_manifest_sha256=manifest_sha256,
+        key_id=manifest.key_id,
         development_dataset_sha256=development.dataset.manifest.content_sha256,
         development_split_sha256=development.split_sha256,
         strategy_id=strategy_config.strategy_id,
