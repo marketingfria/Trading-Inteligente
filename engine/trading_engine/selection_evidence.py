@@ -101,7 +101,6 @@ class SelectionCandidate:
 
     def configuration_sha256(self, development_dataset_sha256: str, split_sha256: str) -> str:
         identity = {
-            "candidate_id": self.candidate_id,
             "strategy_id": self.strategy_id,
             "implementation_version": self.implementation_version,
             "parameters_json": self.parameters_json,
@@ -261,6 +260,7 @@ def validate_selection_evidence(
         evidence.plan_sha256 != plan.plan_sha256
         or evidence.development_dataset_sha256 != plan.source_dataset_sha256
         or evidence.development_split_sha256 != development_split_sha256
+        or not isinstance(evidence.evidence_sha256, str)
         or not _SHA256.fullmatch(evidence.evidence_sha256)
     ):
         raise SelectionEvidenceError("La evidencia de selección no corresponde al plan/split.")
