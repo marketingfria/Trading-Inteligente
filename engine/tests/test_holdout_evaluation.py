@@ -1,6 +1,8 @@
 from datetime import timedelta
 from decimal import Decimal
 
+import multiprocessing
+
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -243,3 +245,97 @@ def test_holdout_rejects_selection_evidence_from_another_evaluation(tmp_path):
             FrozenNoSignal(unrelated),
         )
     assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
+
+
+def _claim_in_separate_process(database_path, barrier, result_queue, holdout_sha256):
+    store = SQLiteHoldoutEvaluationStore(database_path)
+    barrier.wait(timeout=10)
+    try:
+        store.claim(
+            holdout_sha256=holdout_sha256,
+            source_manifest_sha256="1" * 64,
+            key_id="concurrent-key",
+            manifest_id="concurrent-manifest",
+            ingestion_id="concurrent-ingestion",
+            development_dataset_sha256="2" * 64,
+            development_split_sha256="3" * 64,
+            strategy_configuration_sha256="4" * 64,
+            selection_evidence_sha256="5" * 64,
+            policy_sha256="6" * 64,
+        )
+        result_queue.put("claimed")
+    except HoldoutAlreadyConsumed:
+        result_queue.put("consumed")
+    except Exception as exc:
+        result_queue.put(f"error:{type(exc).__name__}:{exc}")
+
+
+def test_two_processes_cannot_claim_the_same_holdout(tmp_path):
+    database = tmp_path / "concurrent-holdout.sqlite3"
+    store = SQLiteHoldoutEvaluationStore(database)
+    holdout_sha256 = "a" * 64
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    result_queue = context.Queue()
+    processes = [
+        context.Process(
+            target=_claim_in_separate_process,
+            args=(str(database), barrier, result_queue, holdout_sha256),
+        )
+        for _ in range(2)
+    ]
+    for process in processes:
+        process.start()
+    results = [result_queue.get(timeout=20) for _ in processes]
+    for process in processes:
+        process.join(timeout=20)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+            pytest.fail("El proceso de reclamación no terminó dentro del plazo.")
+        assert process.exitcode == 0
+
+    assert sorted(results) == ["claimed", "consumed"]
+    assert store.receipt(holdout_sha256) == (None, None)
+
+
+def test_holdout_remains_consumed_if_failure_occurs_before_claim(tmp_path):
+    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    store = SQLiteHoldoutEvaluationStore(tmp_path / "before-claim.sqlite3")
+
+    class InvalidFrozenStrategy(FrozenNoSignal):
+        def __init__(self, frozen_config):
+            super().__init__(frozen_config)
+            self.configuration_sha256 = "0" * 64
+
+    with pytest.raises(HoldoutEvaluationError, match="huella de configuración"):
+        _evaluate(
+            authenticated, key_store, config, development_evaluation, store,
+            InvalidFrozenStrategy(config),
+        )
+
+    assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
+
+
+def test_holdout_stays_consumed_if_completion_fails_after_evaluation(tmp_path, monkeypatch):
+    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    store = SQLiteHoldoutEvaluationStore(tmp_path / "before-complete.sqlite3")
+
+    def fail_complete(*, holdout_sha256, report_sha256):
+        raise RuntimeError("simulated interruption before receipt completion")
+
+    monkeypatch.setattr(store, "complete", fail_complete)
+    with pytest.raises(RuntimeError, match="interruption"):
+        _evaluate(authenticated, key_store, config, development_evaluation, store)
+
+    holdout_sha256 = authenticated.holdout_set.dataset.manifest.content_sha256
+    assert store.receipt(holdout_sha256) == (None, None)
+    with pytest.raises(HoldoutAlreadyConsumed):
+        _evaluate(authenticated, key_store, config, development_evaluation, store)
+
+
+def test_holdout_store_fails_closed_on_corrupt_sqlite_file(tmp_path):
+    database = tmp_path / "corrupt-holdout.sqlite3"
+    database.write_bytes(b"not a sqlite database")
+    with pytest.raises(HoldoutStoreError, match="inicializar"):
+        SQLiteHoldoutEvaluationStore(database)
