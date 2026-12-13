@@ -135,3 +135,15 @@ def test_selection_evidence_rejects_duplicate_candidate_ids():
             rule=_rule(),
             candidates=(candidate, candidate),
         )
+
+
+def test_selection_evidence_rejects_split_not_bound_to_plan():
+    plan = make_plan()
+    candidate = _candidate(plan, "alpha", "no-signal", NoSignalStrategy)
+    with pytest.raises(SelectionEvidenceError, match="split autenticado"):
+        build_selection_evidence(
+            plan,
+            development_split_sha256="f" * 64,
+            rule=_rule(),
+            candidates=(candidate,),
+        )
