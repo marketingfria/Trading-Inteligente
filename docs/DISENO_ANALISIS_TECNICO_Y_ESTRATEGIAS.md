@@ -506,3 +506,35 @@ La CI quedó verde en commit `707eb7e55dd5d2ae804d952e79fdd6d57415ebca`: Python 
 ### Siguiente barrera: evaluación final de una sola ejecución
 
 El wrapper separado no debe tratarse todavía como una garantía de consumo único. Antes de usar holdout para cualquier conclusión se requiere un evaluador final que acepte exclusivamente `HoldoutSet` más una estrategia ya ajustada/configuración congelada, consuma un recibo persistente anti-replay ligado a split/hash/configuración, ejecute una sola vez y emita un informe inmutable sin exponer barras ni retornar datos al proceso de ajuste. La repetición debe fallar incluso tras reiniciar proceso. Hasta entonces el holdout permanece reservado y no se usa para selección.
+
+
+## 26. Evaluación final aislada de holdout — implementada
+
+La etapa de consumo único queda implementada en `engine/trading_engine/holdout_evaluation.py`.
+
+### Entrada admisible
+
+- `AuthenticatedWalkForwardPlan` lleva `DevelopmentSet` y `HoldoutSet` derivados del mismo dataset con manifiesto firmado.
+- En cada validación se reconstruye el split desde la fuente firmada y se comparan datasets, hashes, parámetros temporales y frontera del holdout. Un holdout sustituido o desacoplado no pasa.
+- `FrozenStrategyConfig` fija identificador, versión, parámetros JSON canónicos, identidad del desarrollo y hash de la evaluación walk-forward usada como evidencia de selección.
+- La evidencia debe corresponder al mismo plan autenticado, tener estado `OK` y no usar ventanas de validación solapadas.
+- La estrategia final declara el mismo identificador, versión, parámetros y hash, y no ofrece método `fit` invocable. El evaluador no entrena ni reajusta la estrategia.
+
+### Ejecución y recibo
+
+1. Revalidar firma Ed25519, estado de clave confiable, dataset y split exactos.
+2. Validar la configuración congelada y su evidencia walk-forward.
+3. Reclamar atómicamente el holdout en un registro SQLite independiente, con unicidad por holdout, manifiesto e ingestión. El recibo incluye hashes del manifiesto firmado, desarrollo, split, configuración, evidencia y política.
+4. Confirmar el recibo antes de leer la primera barra para la simulación. Un fallo posterior deja la muestra consumida; no hay reintento.
+5. Simular señales al cierre y fills en la apertura siguiente, sin cruzar huecos.
+6. Devolver únicamente `HoldoutEvaluationReport`: resumen de métricas, costes e identidades. No se devuelven barras, fills ni curva de equity.
+
+El almacén usa transacción `BEGIN IMMEDIATE`, restricciones únicas, `synchronous=FULL`, espera de bloqueo y permisos POSIX 0600 cuando aplica.
+
+### Validación
+
+Commit `f1630b467a99541ebf382a719a15369571de66fe`: Python [run 49045669309 — SUCCESS, 1135 pruebas](https://github.com/marketingfria/Trading-Inteligente/actions/runs/49045669309) y Android [run 49045669328 — SUCCESS, ARM64/ARMv7](https://github.com/marketingfria/Trading-Inteligente/actions/runs/49045669328).
+
+### Restricciones
+
+La protección anti-repetición es persistente mientras el archivo SQLite no sea eliminado, restaurado a una copia anterior o manipulado; no equivale a almacenamiento inviolable. La identidad de la implementación se declara y verifica por hash, pero Python no aísla código malicioso. La integración con Android/PAPER, la estrategia real y la auditoría de la estrategia congelada siguen pendientes. Si el holdout se usa para cambiar la estrategia, debe descartarse como evaluación final y reservarse otra muestra independiente.
