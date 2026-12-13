@@ -51,13 +51,21 @@ def validate_paper_order_transition(current_status: str, next_status: str) -> No
         )
 
 
-def _validate_nonnegative_amount(name: str, amount: Decimal) -> None:
+_MAX_NUMERIC_24_8 = Decimal("9999999999999999.99999999")
+
+
+def _validate_numeric_24_8(name: str, amount: Decimal, *, allow_zero: bool) -> None:
     if (
         not isinstance(amount, Decimal)
         or not amount.is_finite()
-        or amount < 0
+        or (amount < 0 if allow_zero else amount <= 0)
+        or amount > _MAX_NUMERIC_24_8
+        or max(0, -amount.as_tuple().exponent) > 8
     ):
-        raise ValueError(f"{name} debe ser un Decimal finito no negativo.")
+        qualifier = "no negativo" if allow_zero else "positivo"
+        raise ValueError(
+            f"{name} debe ser un Decimal finito {qualifier} compatible con Numeric(24, 8)."
+        )
 
 
 def calculate_reservation_remaining(
@@ -70,19 +78,14 @@ def calculate_reservation_remaining(
     The caller must supply append-only CONSUMED and RELEASED movement amounts.
     A positive original reservation is required; movements cannot over-resolve it.
     """
-    if (
-        not isinstance(reserved_amount, Decimal)
-        or not reserved_amount.is_finite()
-        or reserved_amount <= 0
-    ):
-        raise ValueError("reserved_amount debe ser un Decimal finito positivo.")
+    _validate_numeric_24_8("reserved_amount", reserved_amount, allow_zero=False)
 
     consumed = tuple(consumed_amounts)
     released = tuple(released_amounts)
     for amount in consumed:
-        _validate_nonnegative_amount("consumed_amount", amount)
+        _validate_numeric_24_8("consumed_amount", amount, allow_zero=True)
     for amount in released:
-        _validate_nonnegative_amount("released_amount", amount)
+        _validate_numeric_24_8("released_amount", amount, allow_zero=True)
 
     # Numeric(24, 8) values can be summed without context rounding.
     with localcontext() as context:
