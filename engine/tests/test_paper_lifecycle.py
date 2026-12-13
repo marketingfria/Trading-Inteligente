@@ -78,6 +78,10 @@ def test_reservation_remaining_supports_zero_movements_without_mutation():
         (Decimal("10"), (Decimal("Infinity"),), ()),
         (Decimal("10"), (), (Decimal("-1"),)),
         (Decimal("10"), (Decimal("7"),), (Decimal("4"),)),
+        (Decimal("1.000000001"), (), ()),
+        (Decimal("10000000000000000"), (), ()),
+        (Decimal("10"), (Decimal("0.000000001"),), ()),
+        (Decimal("10"), (), (Decimal("10000000000000000"),)),
     ],
 )
 def test_reservation_remaining_rejects_invalid_or_excess_movements(
