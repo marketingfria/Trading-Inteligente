@@ -2,6 +2,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 import multiprocessing
+import sqlite3
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -340,3 +341,24 @@ def test_holdout_store_fails_closed_on_corrupt_sqlite_file(tmp_path):
     database.write_bytes(b"not a sqlite database")
     with pytest.raises(HoldoutStoreError, match="inicializar"):
         SQLiteHoldoutEvaluationStore(database)
+
+
+
+def test_holdout_receipt_rejects_inconsistent_completion_metadata(tmp_path):
+    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    database = tmp_path / "inconsistent-receipt.sqlite3"
+    store = SQLiteHoldoutEvaluationStore(database)
+    report = _evaluate(authenticated, key_store, config, development_evaluation, store)
+
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            """
+            UPDATE holdout_evaluation_receipts
+            SET completed_at = NULL
+            WHERE holdout_sha256 = ?
+            """,
+            (report.holdout_dataset_sha256,),
+        )
+
+    with pytest.raises(HoldoutStoreError, match="campos de finalización inconsistentes"):
+        store.receipt(report.holdout_dataset_sha256)
