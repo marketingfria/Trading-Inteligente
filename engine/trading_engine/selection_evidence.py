@@ -545,13 +545,15 @@ def deserialize_selection_evidence(
     except (TypeError, ValueError, json.JSONDecodeError) as exc:
         raise SelectionEvidenceError("El documento de evidencia no contiene JSON válido.") from exc
 
+    if not isinstance(raw, dict):
+        raise SelectionEvidenceError("El documento de evidencia debe ser un objeto JSON.")
+    if raw.get("schema") != _DOCUMENT_SCHEMA:
+        raise SelectionEvidenceError("Versión de documento de evidencia no compatible.")
     top = _require_object(raw, {
         "schema", "plan_sha256", "development_dataset_sha256",
         "development_split_sha256", "rule", "candidates",
         "selected_candidate_id", "evidence_sha256",
     }, "Documento de evidencia")
-    if top["schema"] != _DOCUMENT_SCHEMA:
-        raise SelectionEvidenceError("Versión de documento de evidencia no compatible.")
     rule_data = _require_object(top["rule"], {"rule_id", "version", "criteria"}, "SelectionRule")
     if not isinstance(rule_data["criteria"], list) or not rule_data["criteria"]:
         raise SelectionEvidenceError("La regla serializada no contiene criterios.")
