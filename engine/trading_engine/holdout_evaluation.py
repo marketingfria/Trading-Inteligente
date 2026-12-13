@@ -26,6 +26,7 @@ from .authenticated_walk_forward import (
 )
 from .backtest import BacktestError, CostModel
 from .results import BacktestResult
+from .walk_forward import WalkForwardEvaluation
 from .walk_forward_runner import _run_validation_window
 from .validation import HoldoutSet
 
@@ -290,6 +291,7 @@ def evaluate_authenticated_holdout(
     authenticated_plan: AuthenticatedWalkForwardPlan,
     frozen_strategy: FrozenStrategy,
     strategy_config: FrozenStrategyConfig,
+    development_evaluation: WalkForwardEvaluation,
     *,
     trusted_key_store: TrustedPublicKeyStore,
     evaluation_store: SQLiteHoldoutEvaluationStore,
@@ -308,6 +310,8 @@ def evaluate_authenticated_holdout(
         raise HoldoutEvaluationError("Se requiere HoldoutSet autenticado.")
     if not isinstance(strategy_config, FrozenStrategyConfig):
         raise HoldoutEvaluationError("Se requiere una configuración de estrategia congelada.")
+    if not isinstance(development_evaluation, WalkForwardEvaluation):
+        raise HoldoutEvaluationError("Se requiere el informe walk-forward de desarrollo.")
     if not isinstance(costs, CostModel):
         raise HoldoutEvaluationError("Se requiere un CostModel validado.")
     if not isinstance(starting_cash, Decimal) or not starting_cash.is_finite() or starting_cash <= 0:
@@ -322,8 +326,15 @@ def evaluate_authenticated_holdout(
     if (
         strategy_config.development_dataset_sha256 != development.dataset.manifest.content_sha256
         or strategy_config.development_split_sha256 != development.split_sha256
+        or strategy_config.selection_evidence_sha256 != development_evaluation.evaluation_sha256
+        or development_evaluation.plan_sha256 != authenticated_plan.plan.plan_sha256
+        or development_evaluation.source_dataset_sha256 != development.dataset.manifest.content_sha256
+        or development_evaluation.sample_status != "OK"
+        or development_evaluation.validation_windows_overlap
     ):
-        raise HoldoutEvaluationError("La configuración no fue vinculada al tramo de desarrollo autenticado.")
+        raise HoldoutEvaluationError(
+            "La configuración debe vincularse a una evaluación walk-forward válida del desarrollo autenticado."
+        )
 
     try:
         validate_authenticated_walk_forward_plan_from_store(
