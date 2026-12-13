@@ -2242,3 +2242,31 @@ Diseñar un contrato explícito `DevelopmentSet` / `HoldoutSet` o equivalente, c
 ### Siguiente revisión
 
 Auditar la frontera entre el evaluador de holdout y los artefactos de investigación que lo alimentan: procedencia y ciclo de vida de la evidencia de selección, reproducibilidad del informe, y separación de datos de desarrollo frente a la muestra final. Mantener el clasificador de régimen sin calibrar ni conectar hasta cerrar esa revisión.
+
+## 100. Integridad de evidencia walk-forward y trazabilidad del holdout — CI superada — 2026-12-13
+
+### Controles implementados
+
+- `validate_walk_forward_evaluation(evaluation, plan)` valida la estructura de la evidencia de desarrollo frente al plan autenticado: identidad del plan y dataset, cantidad e identidad de ventanas, métricas, parámetros de cálculo, estado de muestra, política de métricas y consistencia de operaciones.
+- El validador reconstruye la identidad canónica de cada ventana y recalcula SHA-256. Si se altera una métrica después de generar la evidencia, la evaluación del holdout se rechaza antes de reclamar/consumir el recibo.
+- `holdout_evaluation.py` invoca esta validación antes de evaluar el holdout y convierte los errores de integridad en `HoldoutEvaluationError`.
+- El informe `HoldoutEvaluationReport` incorpora `backtest_result_sha256`, derivado de `result.manifest.result_sha256`, y lo incluye en la identidad hasheada del informe.
+- Se añadió una prueba que modifica `median_return` después del hash original y comprueba el rechazo, además de verificar que no se crea recibo de holdout. La prueba principal comprueba también que el digest del backtest se expone en el informe.
+
+### Validación CI
+
+- Commit de código: `758785f27549609f18f3726db196303061583b63`.
+- Python checks [run 49123526210 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/49123526210). Pasaron instalación, migraciones SQLite/PostgreSQL, configuración y build Docker, smoke tests runtime, suite PostgreSQL y validación del paquete completo de copias de seguridad.
+- Android prototype checks [run 49123526198 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/49123526198), compilación ARM64/ARMv7 y publicación del artefacto de depuración.
+- Ambos workflows corresponden al mismo SHA `758785f27549609f18f3726db196303061583b63`.
+
+### Límites
+
+- SHA-256 recalculado detecta alteraciones posteriores e inconsistencias en la evidencia recibida; no es una firma criptográfica de la evidencia ni un sandbox contra código que fabrique deliberadamente un objeto completo y un hash coherente.
+- El hash del resultado del backtest queda vinculado a la identidad del informe; no convierte el informe en una prueba externa firmada ni certifica que la estrategia sea rentable.
+- La evaluación sigue siendo infraestructura offline de investigación. No está conectada a Android/PAPER, no clasifica regímenes, no aprueba estrategias y no habilita señales, órdenes ni ejecución.
+- No se instaló APK, no se modificó `.test2`, no se cambió la rama base y no se fusionó PR #3.
+
+### Siguiente revisión
+
+Auditar la procedencia y el ciclo de vida de los artefactos de selección: cómo se crea, persiste, recupera y reproduce la evidencia walk-forward; comprobar que configuración, versión de estrategia, parámetros y resultado de desarrollo quedan vinculados sin permitir que el holdout influya en la selección. Mantener el clasificador de régimen sin calibrar ni conectar hasta cerrar esta auditoría.
