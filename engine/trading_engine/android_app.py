@@ -122,12 +122,22 @@ def dashboard_snapshot(private_data_dir: str) -> str:
     market = _snapshot_json_value(snapshot.market_data)
     analysis = evaluate_market_data_readiness(market)
 
+    integrity = _snapshot_json_value(snapshot.portfolio_integrity)
     if snapshot.portfolio is None:
         wallet = {
             "status": "NOT_INITIALIZED",
             "currency": "USDT",
             "balance": None,
             "ledger_entries": 0,
+            "integrity": integrity,
+        }
+    elif integrity.get("economic") != "VALID":
+        wallet = {
+            "status": "INTEGRITY_ERROR",
+            "currency": snapshot.portfolio["currency"],
+            "balance": None,
+            "ledger_entries": snapshot.portfolio["ledger_entries"],
+            "integrity": integrity,
         }
     else:
         wallet = {
@@ -135,6 +145,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             "currency": snapshot.portfolio["currency"],
             "balance": snapshot.portfolio["ledger_balance"],
             "ledger_entries": snapshot.portfolio["ledger_entries"],
+            "integrity": integrity,
         }
 
     latest_technical_analysis = (

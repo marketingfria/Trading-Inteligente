@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 import re
 import sqlite3
@@ -17,13 +18,15 @@ from typing import Literal
 from uuid import uuid4
 
 from trading_engine.android_database import connect_local_database
+from trading_engine.ledger_integrity import canonical_decimal, validate_ledger_rows
 
 _SCHEMA_VERSION = 1
-_MAX_DIGITS = 24
-_MAX_SCALE = 8
 _MAX_BALANCE = Decimal("1000000000")
 _KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
-_DECIMAL_TEXT_PATTERN = re.compile(r"^-?[0-9]+(?:\.[0-9]+)?$")
+
+
+def _utc_timestamp() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 class LocalStoreError(RuntimeError):
@@ -58,40 +61,6 @@ class LocalLedgerEntry:
     currency: Literal["USDT"]
     description: str
     idempotency_key: str
-
-
-def canonical_decimal(value: Decimal | str) -> str:
-    """Validate and serialize an exact decimal without exponent notation."""
-    if isinstance(value, bool) or isinstance(value, float):
-        raise TypeError("Los importes deben recibirse como Decimal o texto, nunca float/bool.")
-    if isinstance(value, str):
-        # Locale-independent input: reject whitespace, plus signs, exponents,
-        # comma separators, and Unicode lookalikes before Decimal parsing.
-        if _DECIMAL_TEXT_PATTERN.fullmatch(value) is None:
-            raise ValueError("El importe debe usar decimal canónico con dígitos ASCII y punto.")
-        try:
-            number = Decimal(value)
-        except InvalidOperation as exc:
-            raise ValueError("Importe decimal no válido.") from exc
-    elif isinstance(value, Decimal):
-        number = value
-    else:
-        raise TypeError("Los importes deben recibirse como Decimal o texto.")
-    if not number.is_finite():
-        raise ValueError("El importe debe ser finito.")
-    if max(0, -number.as_tuple().exponent) > _MAX_SCALE:
-        raise ValueError("El importe admite como máximo 8 decimales.")
-    integer_digits = max(0, number.adjusted() + 1) if number else 0
-    if len(number.as_tuple().digits) > _MAX_DIGITS or integer_digits > 16:
-        raise ValueError("El importe supera la precisión Numeric(24,8): 16 enteros y 8 decimales.")
-    # format(..., 'f') avoids exponent notation. Strip insignificant trailing
-    # zeroes so numerically equal values have one stable idempotency form.
-    rendered = format(number, "f")
-    if "." in rendered:
-        rendered = rendered.rstrip("0").rstrip(".")
-    if rendered in ("", "-0", "+0"):
-        return "0"
-    return rendered
 
 
 def _decimal_from_storage(value: object) -> Decimal:
@@ -167,6 +136,7 @@ class SQLitePaperStore:
                     "SELECT portfolio_id FROM paper_portfolios ORDER BY created_at LIMIT 1"
                 ).fetchone()
                 if existing:
+                    self._audit_portfolio_ledger(connection, existing["portfolio_id"])
                     entry = connection.execute(
                         "SELECT amount, entry_type FROM paper_ledger_entries WHERE portfolio_id=? "
                         "AND entry_type='INITIAL_DEPOSIT'",
@@ -186,10 +156,10 @@ class SQLitePaperStore:
                 connection.execute(
                     """
                     INSERT INTO paper_ledger_entries
-                    (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
-                    VALUES (?, ?, 'INITIAL_DEPOSIT', ?, 'USDT', ?, ?)
+                    (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key, created_at)
+                    VALUES (?, ?, 'INITIAL_DEPOSIT', ?, 'USDT', ?, ?, ?)
                     """,
-                    (str(uuid4()), portfolio_id, amount_text, "Saldo inicial PAPER", idempotency_key),
+                    (str(uuid4()), portfolio_id, amount_text, "Saldo inicial PAPER", idempotency_key, _utc_timestamp()),
                 )
                 connection.commit()
                 return self._snapshot_from_connection(connection, portfolio_id)
@@ -249,8 +219,8 @@ class SQLitePaperStore:
                 connection.execute(
                     """
                     INSERT INTO paper_ledger_entries
-                    (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
-                    VALUES (?, ?, ?, ?, 'USDT', ?, ?)
+                    (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key, created_at)
+                    VALUES (?, ?, ?, ?, 'USDT', ?, ?, ?)
                     """,
                     (
                         entry_id,
@@ -259,6 +229,7 @@ class SQLitePaperStore:
                         canonical_decimal(signed),
                         description,
                         idempotency_key,
+                        _utc_timestamp(),
                     ),
                 )
                 row = connection.execute(
@@ -306,49 +277,36 @@ class SQLitePaperStore:
 
         rows = connection.execute(
             """
-            SELECT rowid, entry_type, amount, currency
+            SELECT rowid, entry_type, amount, currency, created_at
             FROM paper_ledger_entries
             WHERE portfolio_id=?
             ORDER BY rowid
             """,
             (portfolio_id,),
         ).fetchall()
-        if not rows:
-            raise LocalStoreInvariantError("La cartera PAPER no tiene depósito inicial.")
-
-        if rows[0]["entry_type"] != "INITIAL_DEPOSIT":
+        result = validate_ledger_rows(
+            tuple(dict(row) for row in rows),
+            portfolio_currency="USDT",
+        )
+        if result.economic_status != "VALID" or result.balance is None:
+            messages = {
+                "LEDGER_EMPTY": "La cartera PAPER no tiene depósito inicial.",
+                "INITIAL_DEPOSIT_NOT_FIRST": "El depósito inicial debe ser el primer movimiento del ledger.",
+                "INITIAL_DEPOSIT_COUNT_INVALID": "La cartera debe tener exactamente un depósito inicial.",
+                "UNSUPPORTED_PORTFOLIO_CURRENCY": "La cartera tiene una moneda no admitida.",
+                "CURRENCY_MISMATCH": "El ledger contiene una moneda no admitida.",
+                "AMOUNT_INVALID_OR_NONCANONICAL": "El ledger contiene un importe decimal inválido o no canónico.",
+                "ENTRY_SIGN_INVALID": "El depósito o retiro tiene un signo incompatible con su tipo.",
+                "ENTRY_TYPE_INVALID": "El ledger contiene un tipo de movimiento desconocido.",
+                "NEGATIVE_INTERMEDIATE_BALANCE": "El ledger PAPER contiene saldo negativo intermedio.",
+            }
+            issue = result.economic_issue or "UNKNOWN"
             raise LocalStoreInvariantError(
-                "El depósito inicial debe ser el primer movimiento del ledger."
+                messages.get(issue, f"El ledger PAPER no supera la integridad económica: {issue}.")
             )
-
-        initial_deposits = 0
-        balance = Decimal("0")
-        for row in rows:
-            entry_type = row["entry_type"]
-            amount = _decimal_from_storage(row["amount"])
-            if row["currency"] != "USDT":
-                raise LocalStoreInvariantError("El ledger contiene una moneda no admitida.")
-            if entry_type == "INITIAL_DEPOSIT":
-                initial_deposits += 1
-                if amount <= 0:
-                    raise LocalStoreInvariantError("El depósito inicial debe ser positivo.")
-            elif entry_type == "DEPOSIT":
-                if amount <= 0:
-                    raise LocalStoreInvariantError("Un depósito debe tener importe positivo.")
-            elif entry_type == "WITHDRAWAL":
-                if amount >= 0:
-                    raise LocalStoreInvariantError("Un retiro debe tener importe negativo.")
-            else:
-                raise LocalStoreInvariantError("El ledger contiene un tipo de movimiento desconocido.")
-            balance += amount
-
-        if initial_deposits != 1:
-            raise LocalStoreInvariantError(
-                "La cartera debe tener exactamente un depósito inicial."
-            )
-        if balance < 0:
-            raise LocalStoreInvariantError("El ledger PAPER contiene saldo negativo.")
-        return balance
+        # A damaged timestamp never changes the economic balance or blocks a
+        # deposit/withdrawal. Historical calculations must inspect chronology.
+        return result.balance
 
     @classmethod
     def _balance_from_connection(cls, connection: sqlite3.Connection, portfolio_id: str) -> Decimal:

@@ -14,7 +14,7 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 from trading_engine.android_database import connect_local_database_readonly
-from trading_engine.local_store import canonical_decimal
+from trading_engine.ledger_integrity import canonical_decimal, validate_ledger_rows
 from trading_engine.technical_analysis_store import SQLiteTechnicalAnalysisStore
 
 
@@ -26,6 +26,7 @@ class LocalSnapshotError(RuntimeError):
 class LocalReadSnapshot:
     captured_at: str
     portfolio: Mapping[str, Any] | None
+    portfolio_integrity: Mapping[str, Any]
     market_data: Mapping[str, Any]
     symbol_data: Mapping[str, Mapping[str, Any]]
     market_rules: tuple[Mapping[str, Any], ...]
@@ -51,12 +52,20 @@ def _dict_rows(rows) -> tuple[Mapping[str, Any], ...]:
     return tuple(_freeze(dict(row)) for row in rows)
 
 
-def _ledger_snapshot(connection: sqlite3.Connection) -> Mapping[str, Any] | None:
+def _ledger_snapshot(
+    connection: sqlite3.Connection,
+) -> tuple[Mapping[str, Any] | None, Mapping[str, Any]]:
     portfolios = connection.execute(
         "SELECT portfolio_id, currency, created_at FROM paper_portfolios ORDER BY created_at, portfolio_id"
     ).fetchall()
     if not portfolios:
-        return None
+        return None, _freeze({
+            "economic": "NOT_INITIALIZED",
+            "temporal": "NOT_INITIALIZED",
+            "economic_issue": None,
+            "temporal_issue": None,
+            "daily_accounting_ready": False,
+        })
     if len(portfolios) != 1:
         raise LocalSnapshotError("La base contiene más de una cartera PAPER.")
     portfolio = portfolios[0]
@@ -67,39 +76,27 @@ def _ledger_snapshot(connection: sqlite3.Connection) -> Mapping[str, Any] | None
            ORDER BY rowid""",
         (portfolio["portfolio_id"],),
     ).fetchall()
-    initial = [row for row in entries if row["entry_type"] == "INITIAL_DEPOSIT"]
-    if not entries or entries[0]["entry_type"] != "INITIAL_DEPOSIT":
-        raise LocalSnapshotError("El depósito inicial debe ser el primer movimiento del ledger.")
-    if len(initial) != 1:
-        raise LocalSnapshotError("El ledger debe contener exactamente un depósito inicial.")
-    balance = Decimal("0")
-    for row in entries:
-        if row["currency"] != portfolio["currency"] or row["currency"] != "USDT":
-            raise LocalSnapshotError("La moneda del ledger no coincide con la cartera.")
-        raw = row["amount"]
-        try:
-            normalized = canonical_decimal(raw)
-            amount = Decimal(normalized)
-        except (TypeError, ValueError, InvalidOperation) as exc:
-            raise LocalSnapshotError("El ledger contiene un importe decimal inválido.") from exc
-        if not isinstance(raw, str) or normalized != raw or amount == 0:
-            raise LocalSnapshotError("El ledger contiene un importe no canónico o nulo.")
-        if row["entry_type"] == "WITHDRAWAL" and amount >= 0:
-            raise LocalSnapshotError("Un retiro del ledger debe ser negativo.")
-        if row["entry_type"] in ("INITIAL_DEPOSIT", "DEPOSIT") and amount <= 0:
-            raise LocalSnapshotError("Un depósito del ledger debe ser positivo.")
-        if row["entry_type"] not in ("INITIAL_DEPOSIT", "DEPOSIT", "WITHDRAWAL"):
-            raise LocalSnapshotError("El ledger contiene un tipo de movimiento desconocido.")
-        balance += amount
-    if initial[0]["amount"] is None or Decimal(initial[0]["amount"]) <= 0 or balance < 0:
-        raise LocalSnapshotError("El saldo reconstruido del ledger no es válido.")
-    return _freeze({
+    result = validate_ledger_rows(
+        tuple(dict(row) for row in entries),
+        portfolio_currency=portfolio["currency"],
+    )
+    portfolio_data = {
         "portfolio_id": portfolio["portfolio_id"],
         "currency": portfolio["currency"],
-        "ledger_balance": str(balance),
-        "ledger_entries": len(entries),
-        "initial_deposit_count": len(initial),
-    })
+        "ledger_balance": str(result.balance) if result.balance is not None else None,
+        "ledger_entries": result.entry_count,
+        "initial_deposit_count": result.initial_deposit_count,
+    }
+    integrity = {
+        "economic": result.economic_status,
+        "temporal": result.temporal_status,
+        "economic_issue": result.economic_issue,
+        "temporal_issue": result.temporal_issue,
+        # Full daily accounting remains unavailable until reservations,
+        # positions, fills and equity baselines are implemented.
+        "daily_accounting_ready": False,
+    }
+    return _freeze(portfolio_data), _freeze(integrity)
 
 
 def _read_market_data(connection: sqlite3.Connection, symbol: str, now: datetime) -> dict[str, Any]:
@@ -304,6 +301,13 @@ def read_local_snapshot(
         return LocalReadSnapshot(
             captured_at=captured_text,
             portfolio=None,
+            portfolio_integrity=_freeze({
+                "economic": "NOT_INITIALIZED",
+                "temporal": "NOT_INITIALIZED",
+                "economic_issue": None,
+                "temporal_issue": None,
+                "daily_accounting_ready": False,
+            }),
             market_data=_freeze({
                 "latest_quote": None,
                 "feed_health": {
@@ -349,7 +353,7 @@ def read_local_snapshot(
         connection.execute("BEGIN")
         # This first SELECT establishes the WAL read snapshot for every later query.
         connection.execute("SELECT COUNT(*) FROM paper_portfolios").fetchone()
-        portfolio = _ledger_snapshot(connection)
+        portfolio, portfolio_integrity = _ledger_snapshot(connection)
         risks = _dict_rows(connection.execute(
             "SELECT * FROM paper_local_risk_policies WHERE scope='GLOBAL_PAPER' ORDER BY version"
         ).fetchall())
@@ -421,6 +425,7 @@ def read_local_snapshot(
         return LocalReadSnapshot(
             captured_at=captured_text,
             portfolio=portfolio,
+            portfolio_integrity=portfolio_integrity,
             market_data=market_data,
             symbol_data=_freeze(symbol_data),
             market_rules=rules,

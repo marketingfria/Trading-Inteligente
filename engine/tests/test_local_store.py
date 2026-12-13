@@ -1,3 +1,4 @@
+from datetime import datetime
 from decimal import Decimal
 import sqlite3
 
@@ -426,3 +427,88 @@ def test_create_portfolio_rolls_back_if_initial_ledger_insert_fails(tmp_path):
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM paper_portfolios").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM paper_ledger_entries").fetchone()[0] == 0
+
+
+def test_new_ledger_movements_store_utc_microsecond_timestamps(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLitePaperStore(path)
+    store.create_portfolio("100")
+    store.post_cash_movement("DEPOSIT", "5", idempotency_key="timestamp-deposit-01")
+
+    with sqlite3.connect(path) as connection:
+        timestamps = [
+            row[0] for row in connection.execute(
+                "SELECT created_at FROM paper_ledger_entries ORDER BY rowid"
+            ).fetchall()
+        ]
+
+    assert len(timestamps) == 2
+    for value in timestamps:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        assert parsed.tzinfo is not None
+        assert parsed.utcoffset().total_seconds() == 0
+        assert value.endswith("Z")
+        assert len(value.split(".")[-1].removesuffix("Z")) == 6
+
+
+def test_economic_audit_rejects_negative_intermediate_balance_even_if_final_positive(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLitePaperStore(path)
+    portfolio = store.create_portfolio("100")
+
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """INSERT INTO paper_ledger_entries
+            (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+            VALUES ('withdrawal-overdraft-01', ?, 'WITHDRAWAL', '-150', 'USDT', 'Corrupto', 'withdrawal-overdraft-01')""",
+            (portfolio.portfolio_id,),
+        )
+        connection.execute(
+            """INSERT INTO paper_ledger_entries
+            (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+            VALUES ('deposit-recovery-0001', ?, 'DEPOSIT', '100', 'USDT', 'Compensación', 'deposit-recovery-0001')""",
+            (portfolio.portfolio_id,),
+        )
+
+    with pytest.raises(LocalStoreInvariantError, match="saldo negativo intermedio"):
+        store.snapshot()
+
+
+def test_cash_movement_remains_available_when_only_ledger_timestamps_are_unreliable(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLitePaperStore(path)
+    store.create_portfolio("100")
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TRIGGER paper_ledger_no_update")
+        connection.execute(
+            "UPDATE paper_ledger_entries SET created_at='2099-01-01T00:00:00Z' WHERE entry_type='INITIAL_DEPOSIT'"
+        )
+
+    deposit = store.post_cash_movement(
+        "DEPOSIT", "10", idempotency_key="temporal-bad-deposit-01"
+    )
+
+    assert deposit.amount == Decimal("10")
+    assert store.snapshot().ledger_balance == Decimal("110")
+
+
+def test_create_portfolio_audits_existing_ledger_before_reporting_balance_conflict(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLitePaperStore(path)
+    portfolio = store.create_portfolio("100")
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """INSERT INTO paper_ledger_entries
+            (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+            VALUES ('bad-withdrawal-order-1', ?, 'WITHDRAWAL', '-150', 'USDT', 'Corrupto', 'bad-withdrawal-order-1')""",
+            (portfolio.portfolio_id,),
+        )
+        connection.execute(
+            """INSERT INTO paper_ledger_entries
+            (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+            VALUES ('recovery-deposit-0001', ?, 'DEPOSIT', '100', 'USDT', 'Compensación', 'recovery-deposit-0001')""",
+            (portfolio.portfolio_id,),
+        )
+
+    with pytest.raises(LocalStoreInvariantError, match="saldo negativo intermedio"):
+        store.create_portfolio("101")

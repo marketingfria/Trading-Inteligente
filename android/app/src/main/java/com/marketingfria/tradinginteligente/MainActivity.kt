@@ -321,6 +321,7 @@ class MainActivity : Activity() {
         marketRulesApprovalButton.visibility = View.GONE
         costPolicyApprovalButton.visibility = View.GONE
         cancelOrderButton.isEnabled = false
+        walletButton.visibility = View.GONE
         messageValue.text = "El snapshot SQLite fue rechazado o no pudo leerse. No se muestran datos anteriores como si fueran actuales. Motivo: ${error.message ?: error.javaClass.simpleName}. Puedes volver a actualizar el panel."
     }
 
@@ -328,12 +329,31 @@ class MainActivity : Activity() {
         dashboardAvailable = true
         engineValue.text = "${data.optString("mode")} · ${data.optString("engine_status")}"
         val wallet = data.optJSONObject("wallet") ?: JSONObject()
-        if (wallet.optString("status") == "READY") {
-            walletValue.text = "${wallet.optString("balance")} ${wallet.optString("currency")}"
-            walletButton.visibility = View.GONE
-        } else {
-            walletValue.text = "Todavía no creada"
-            walletButton.visibility = View.VISIBLE
+        val walletStatus = wallet.optString("status", "UNAVAILABLE")
+        val walletIntegrity = wallet.optJSONObject("integrity") ?: JSONObject()
+        val economicIntegrity = walletIntegrity.optString("economic", "UNAVAILABLE")
+        val temporalIntegrity = walletIntegrity.optString("temporal", "UNAVAILABLE")
+        when {
+            walletStatus == "READY" && economicIntegrity == "VALID" -> {
+                walletValue.text = if (temporalIntegrity == "UNRELIABLE") {
+                    "SALDO VÁLIDO · HISTORIAL LIMITADO\n${wallet.optString("balance")} ${wallet.optString("currency")}\nNo se permiten cálculos históricos o diarios."
+                } else {
+                    "CARTERA VERIFICADA\n${wallet.optString("balance")} ${wallet.optString("currency")}"
+                }
+                walletButton.visibility = View.GONE
+            }
+            walletStatus == "NOT_INITIALIZED" -> {
+                walletValue.text = "Todavía no creada"
+                walletButton.visibility = View.VISIBLE
+            }
+            walletStatus == "INTEGRITY_ERROR" || economicIntegrity == "UNRELIABLE" -> {
+                walletValue.text = "CARTERA BLOQUEADA\nNo se muestra un saldo no verificable. No crees otra cartera para sustituirla."
+                walletButton.visibility = View.GONE
+            }
+            else -> {
+                walletValue.text = "NO DISPONIBLE · cartera sin verificar"
+                walletButton.visibility = View.GONE
+            }
         }
         renderMarket(data.optJSONObject("market_data") ?: JSONObject())
         val analysis = data.optJSONObject("analysis") ?: JSONObject()

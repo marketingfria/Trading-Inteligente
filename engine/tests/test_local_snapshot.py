@@ -583,3 +583,51 @@ def test_snapshot_never_reuses_previous_utc_session_vwap_after_day_rollover(tmp_
     assert snapshot.session_vwap["session_start"] == "2026-12-12T00:00:00.000000Z"
     assert snapshot.session_vwap["value"] is None
     assert snapshot.session_vwap["last_candle_close"] is None
+
+
+def test_snapshot_keeps_market_visible_when_wallet_economic_integrity_is_invalid(tmp_path):
+    path = _database(tmp_path)
+    wallet = SQLitePaperStore(path)
+    portfolio = wallet.create_portfolio("1000", idempotency_key="wallet-corrupt-market-01")
+    SQLiteMarketDataStore(path).save_quote(_quote())
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """INSERT INTO paper_ledger_entries
+            (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+            VALUES ('wallet-overdraft-0001', ?, 'WITHDRAWAL', '-1500', 'USDT', 'Corrupto', 'wallet-overdraft-0001')""",
+            (portfolio.portfolio_id,),
+        )
+        connection.execute(
+            """INSERT INTO paper_ledger_entries
+            (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+            VALUES ('wallet-recovery-0001', ?, 'DEPOSIT', '1000', 'USDT', 'Compensación', 'wallet-recovery-0001')""",
+            (portfolio.portfolio_id,),
+        )
+
+    snapshot = read_local_snapshot(path)
+
+    assert snapshot.portfolio is not None
+    assert snapshot.portfolio["ledger_balance"] is None
+    assert snapshot.portfolio_integrity["economic"] == "UNRELIABLE"
+    assert snapshot.portfolio_integrity["economic_issue"] == "NEGATIVE_INTERMEDIATE_BALANCE"
+    assert snapshot.market_data["latest_quote"]["status"] == "FRESH"
+
+
+def test_snapshot_marks_timestamp_regression_without_changing_economic_balance(tmp_path):
+    path = _database(tmp_path)
+    wallet = SQLitePaperStore(path)
+    wallet.create_portfolio("1000", idempotency_key="wallet-temporal-01")
+    wallet.post_cash_movement("DEPOSIT", "25", idempotency_key="wallet-temporal-02")
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TRIGGER paper_ledger_no_update")
+        connection.execute(
+            "UPDATE paper_ledger_entries SET created_at='2099-01-01T00:00:00Z' WHERE entry_type='INITIAL_DEPOSIT'"
+        )
+
+    snapshot = read_local_snapshot(path)
+
+    assert snapshot.portfolio["ledger_balance"] == "1025"
+    assert snapshot.portfolio_integrity["economic"] == "VALID"
+    assert snapshot.portfolio_integrity["temporal"] == "UNRELIABLE"
+    assert snapshot.portfolio_integrity["temporal_issue"] == "TIMESTAMP_REGRESSION"
+    assert snapshot.portfolio_integrity["daily_accounting_ready"] is False
