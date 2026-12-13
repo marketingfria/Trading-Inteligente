@@ -110,6 +110,23 @@ def validate_walk_forward_evaluation(
     ):
         raise WalkForwardEvaluationError("La evidencia walk-forward no corresponde al plan completo.")
 
+    if (
+        not isinstance(evaluation.windows, tuple)
+        or not evaluation.windows
+        or not isinstance(evaluation.windows[0], WalkForwardWindowEvaluation)
+        or not isinstance(evaluation.windows[0].metrics, PerformanceMetrics)
+    ):
+        raise WalkForwardEvaluationError("La evidencia walk-forward no contiene ventanas válidas.")
+    for name, value in (
+        ("configuration_count", evaluation.configuration_count),
+        ("maximum_configurations", evaluation.maximum_configurations),
+        ("minimum_windows", evaluation.minimum_windows),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise WalkForwardEvaluationError(f"{name} debe ser un entero positivo.")
+    if evaluation.configuration_count > evaluation.maximum_configurations:
+        raise WalkForwardEvaluationError("La evidencia declara más configuraciones que su máximo.")
+
     expected_overlap = plan.step_bars < plan.validation_bars
     expected_status = (
         "OVERLAPPING_VALIDATION_WINDOWS" if expected_overlap
