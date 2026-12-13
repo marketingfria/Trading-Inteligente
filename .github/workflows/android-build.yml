@@ -5,6 +5,7 @@ on:
     branches:
       - feature/shared-python-persistence-runtime
       - feature/platform-neutral-domain-contracts
+      - feature/selection-evidence-sqlite-store
     paths:
       - "android/**"
       - "engine/**"
