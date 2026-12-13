@@ -5,7 +5,7 @@ walk-forward evaluations. It is research provenance, not a strategy approval.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from decimal import Decimal
 import hashlib
 import json
@@ -282,3 +282,324 @@ def validate_selection_evidence(
         if not _SHA256.fullmatch(candidate.evaluation.evaluation_sha256):
             raise SelectionEvidenceError("Un candidato contiene un hash de evaluación inválido.")
     return next(item for item in evidence.candidates if item.candidate_id == evidence.selected_candidate_id)
+
+
+# Canonical, complete persistence representation. This is deliberately separate
+# from the compact evidence digest: the document preserves the full evaluations
+# so they can be reconstructed and revalidated after process restart.
+_DOCUMENT_SCHEMA = "selection-evidence-document-v1"
+_METRIC_DECIMAL_FIELDS = {
+    "risk_free_rate_per_period",
+    "minimum_acceptable_return_per_period",
+    "max_drawdown",
+}
+_METRIC_OPTIONAL_DECIMAL_FIELDS = {
+    "sharpe_ratio",
+    "sortino_ratio",
+    "profit_factor",
+    "win_rate",
+    "average_win",
+    "average_loss",
+    "payoff_ratio",
+}
+_EVALUATION_DECIMAL_FIELDS = {
+    "median_return",
+    "return_dispersion",
+    "minimum_return",
+    "maximum_return",
+    "positive_window_rate",
+    "median_max_drawdown",
+    "worst_max_drawdown",
+}
+_WINDOW_DECIMAL_FIELDS = {"total_return", "max_drawdown"}
+
+
+def _canonical_json(value: object) -> str:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"),
+        ensure_ascii=False, allow_nan=False,
+    )
+
+
+def _require_object(value: object, expected_keys: set[str], name: str) -> dict:
+    if not isinstance(value, dict) or set(value) != expected_keys:
+        raise SelectionEvidenceError(f"{name} tiene una estructura o campos inesperados.")
+    return value
+
+
+def _parse_decimal(value: object, name: str, *, optional: bool = False):
+    if optional and value is None:
+        return None
+    if not isinstance(value, str):
+        raise SelectionEvidenceError(f"{name} debe almacenarse como texto Decimal.")
+    try:
+        parsed = Decimal(value)
+    except Exception as exc:
+        raise SelectionEvidenceError(f"{name} no contiene un Decimal válido.") from exc
+    if not parsed.is_finite() or str(parsed) != value:
+        raise SelectionEvidenceError(f"{name} no es un Decimal finito y canónico.")
+    return parsed
+
+
+def _parse_metrics(value: object):
+    from .metrics import PerformanceMetrics
+    from dataclasses import fields
+
+    names = {item.name for item in fields(PerformanceMetrics)}
+    data = _require_object(value, names, "PerformanceMetrics")
+    parsed = {}
+    for name, item in data.items():
+        if name in _METRIC_DECIMAL_FIELDS:
+            parsed[name] = _parse_decimal(item, name)
+        elif name in _METRIC_OPTIONAL_DECIMAL_FIELDS:
+            parsed[name] = _parse_decimal(item, name, optional=True)
+        elif name in {
+            "observation_count", "periods_per_year", "minimum_observations",
+            "minimum_ratio_observations", "minimum_closed_trades",
+            "minimum_ratio_trades", "closed_trades", "winning_trades",
+            "losing_trades", "breakeven_trades",
+        }:
+            if isinstance(item, bool) or not isinstance(item, int):
+                raise SelectionEvidenceError(f"{name} debe ser entero.")
+            parsed[name] = item
+        elif name in {"sharpe_status", "sortino_status", "profit_factor_status"}:
+            if not isinstance(item, str):
+                raise SelectionEvidenceError(f"{name} debe ser texto.")
+            parsed[name] = item
+        else:
+            raise SelectionEvidenceError(f"Campo de métricas sin política de serialización: {name}.")
+    return PerformanceMetrics(**parsed)
+
+
+def _parse_walk_forward_evaluation(value: object) -> WalkForwardEvaluation:
+    from .walk_forward import WalkForwardWindowEvaluation
+
+    names = {
+        "plan_sha256", "source_dataset_sha256", "window_count", "minimum_windows",
+        "sample_status", "validation_windows_overlap", "configuration_count",
+        "maximum_configurations", "multiple_configuration_warning", "median_return",
+        "return_dispersion", "minimum_return", "maximum_return", "positive_window_rate",
+        "median_max_drawdown", "worst_max_drawdown", "total_closed_trades", "windows",
+        "evaluation_sha256",
+    }
+    data = _require_object(value, names, "WalkForwardEvaluation")
+    parsed = {}
+    for name in ("median_return", "return_dispersion", "minimum_return", "maximum_return",
+                 "positive_window_rate", "median_max_drawdown", "worst_max_drawdown"):
+        parsed[name] = _parse_decimal(data[name], name)
+    for name in ("window_count", "minimum_windows", "configuration_count",
+                 "maximum_configurations", "total_closed_trades"):
+        item = data[name]
+        if isinstance(item, bool) or not isinstance(item, int):
+            raise SelectionEvidenceError(f"{name} debe ser entero.")
+        parsed[name] = item
+    for name in ("validation_windows_overlap", "multiple_configuration_warning"):
+        if not isinstance(data[name], bool):
+            raise SelectionEvidenceError(f"{name} debe ser booleano.")
+        parsed[name] = data[name]
+    for name in ("plan_sha256", "source_dataset_sha256", "sample_status", "evaluation_sha256"):
+        if not isinstance(data[name], str):
+            raise SelectionEvidenceError(f"{name} debe ser texto.")
+        parsed[name] = data[name]
+
+    if not isinstance(data["windows"], list) or not data["windows"]:
+        raise SelectionEvidenceError("WalkForwardEvaluation.windows debe ser una lista no vacía.")
+    window_names = {
+        "window_index", "validation_dataset_sha256", "result_sha256",
+        "total_return", "max_drawdown", "closed_trades", "metrics",
+    }
+    windows = []
+    for index, raw in enumerate(data["windows"]):
+        item = _require_object(raw, window_names, f"Ventana {index}")
+        for field_name in ("window_index", "closed_trades"):
+            if isinstance(item[field_name], bool) or not isinstance(item[field_name], int):
+                raise SelectionEvidenceError(f"Ventana {index}: {field_name} debe ser entero.")
+        for field_name in ("validation_dataset_sha256", "result_sha256"):
+            if not isinstance(item[field_name], str):
+                raise SelectionEvidenceError(f"Ventana {index}: {field_name} debe ser texto.")
+        windows.append(WalkForwardWindowEvaluation(
+            window_index=item["window_index"],
+            validation_dataset_sha256=item["validation_dataset_sha256"],
+            result_sha256=item["result_sha256"],
+            total_return=_parse_decimal(item["total_return"], "total_return"),
+            max_drawdown=_parse_decimal(item["max_drawdown"], "max_drawdown"),
+            closed_trades=item["closed_trades"],
+            metrics=_parse_metrics(item["metrics"]),
+        ))
+    parsed["windows"] = tuple(windows)
+    return WalkForwardEvaluation(**parsed)
+
+
+def _evidence_document(evidence: SelectionEvidence) -> dict[str, object]:
+    return {
+        "schema": _DOCUMENT_SCHEMA,
+        "plan_sha256": evidence.plan_sha256,
+        "development_dataset_sha256": evidence.development_dataset_sha256,
+        "development_split_sha256": evidence.development_split_sha256,
+        "rule": {
+            "rule_id": evidence.rule.rule_id,
+            "version": evidence.rule.version,
+            "criteria": [
+                {"metric": item.metric, "direction": item.direction}
+                for item in evidence.rule.criteria
+            ],
+        },
+        "candidates": [
+            {
+                "candidate_id": item.candidate_id,
+                "strategy_id": item.strategy_id,
+                "implementation_version": item.implementation_version,
+                "parameters_json": item.parameters_json,
+                "configuration_sha256": item.configuration_sha256(
+                    evidence.development_dataset_sha256,
+                    evidence.development_split_sha256,
+                ),
+                "evaluation": {
+                    "plan_sha256": item.evaluation.plan_sha256,
+                    "source_dataset_sha256": item.evaluation.source_dataset_sha256,
+                    "window_count": item.evaluation.window_count,
+                    "minimum_windows": item.evaluation.minimum_windows,
+                    "sample_status": item.evaluation.sample_status,
+                    "validation_windows_overlap": item.evaluation.validation_windows_overlap,
+                    "configuration_count": item.evaluation.configuration_count,
+                    "maximum_configurations": item.evaluation.maximum_configurations,
+                    "multiple_configuration_warning": item.evaluation.multiple_configuration_warning,
+                    "median_return": str(item.evaluation.median_return),
+                    "return_dispersion": str(item.evaluation.return_dispersion),
+                    "minimum_return": str(item.evaluation.minimum_return),
+                    "maximum_return": str(item.evaluation.maximum_return),
+                    "positive_window_rate": str(item.evaluation.positive_window_rate),
+                    "median_max_drawdown": str(item.evaluation.median_max_drawdown),
+                    "worst_max_drawdown": str(item.evaluation.worst_max_drawdown),
+                    "total_closed_trades": item.evaluation.total_closed_trades,
+                    "windows": [
+                        {
+                            "window_index": window.window_index,
+                            "validation_dataset_sha256": window.validation_dataset_sha256,
+                            "result_sha256": window.result_sha256,
+                            "total_return": str(window.total_return),
+                            "max_drawdown": str(window.max_drawdown),
+                            "closed_trades": window.closed_trades,
+                            "metrics": {
+                                field.name: (
+                                    str(getattr(window.metrics, field.name))
+                                    if isinstance(getattr(window.metrics, field.name), Decimal)
+                                    else getattr(window.metrics, field.name)
+                                )
+                                for field in __import__("dataclasses").fields(window.metrics)
+                            },
+                        }
+                        for window in item.evaluation.windows
+                    ],
+                    "evaluation_sha256": item.evaluation.evaluation_sha256,
+                },
+            }
+            for item in evidence.candidates
+        ],
+        "selected_candidate_id": evidence.selected_candidate_id,
+        "evidence_sha256": evidence.evidence_sha256,
+    }
+
+
+def serialize_selection_evidence(
+    evidence: SelectionEvidence,
+    plan: WalkForwardPlan,
+    *,
+    development_split_sha256: str,
+) -> str:
+    """Return canonical JSON containing every candidate and every metric."""
+    validate_selection_evidence(
+        evidence, plan, development_split_sha256=development_split_sha256
+    )
+    return _canonical_json(_evidence_document(evidence))
+
+
+def _reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise SelectionEvidenceError(f"JSON contiene una clave duplicada: {key}.")
+        result[key] = value
+    return result
+
+
+def deserialize_selection_evidence(
+    document: str,
+    plan: WalkForwardPlan,
+    *,
+    development_split_sha256: str,
+) -> SelectionEvidence:
+    """Reconstruct and fully revalidate canonical selection evidence JSON."""
+    if not isinstance(document, str) or len(document) > 8_000_000:
+        raise SelectionEvidenceError("El documento de evidencia no es texto o excede el límite.")
+    try:
+        raw = json.loads(
+            document,
+            object_pairs_hook=_reject_duplicate_json_keys,
+            parse_constant=lambda value: (_ for _ in ()).throw(
+                SelectionEvidenceError(f"Constante JSON no permitida: {value}.")
+            ),
+        )
+    except SelectionEvidenceError:
+        raise
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise SelectionEvidenceError("El documento de evidencia no contiene JSON válido.") from exc
+
+    top = _require_object(raw, {
+        "schema", "plan_sha256", "development_dataset_sha256",
+        "development_split_sha256", "rule", "candidates",
+        "selected_candidate_id", "evidence_sha256",
+    }, "Documento de evidencia")
+    if top["schema"] != _DOCUMENT_SCHEMA:
+        raise SelectionEvidenceError("Versión de documento de evidencia no compatible.")
+    rule_data = _require_object(top["rule"], {"rule_id", "version", "criteria"}, "SelectionRule")
+    if not isinstance(rule_data["criteria"], list) or not rule_data["criteria"]:
+        raise SelectionEvidenceError("La regla serializada no contiene criterios.")
+    criteria = []
+    for index, raw_criterion in enumerate(rule_data["criteria"]):
+        item = _require_object(raw_criterion, {"metric", "direction"}, f"Criterio {index}")
+        criteria.append(SelectionCriterion(metric=item["metric"], direction=item["direction"]))
+    rule = SelectionRule(
+        rule_id=rule_data["rule_id"],
+        version=rule_data["version"],
+        criteria=tuple(criteria),
+    )
+    if not isinstance(top["candidates"], list) or not top["candidates"]:
+        raise SelectionEvidenceError("El documento no contiene candidatos.")
+    candidates = []
+    for index, raw_candidate in enumerate(top["candidates"]):
+        item = _require_object(raw_candidate, {
+            "candidate_id", "strategy_id", "implementation_version",
+            "parameters_json", "configuration_sha256", "evaluation",
+        }, f"Candidato {index}")
+        candidate = SelectionCandidate(
+            candidate_id=item["candidate_id"],
+            strategy_id=item["strategy_id"],
+            implementation_version=item["implementation_version"],
+            parameters_json=item["parameters_json"],
+            evaluation=_parse_walk_forward_evaluation(item["evaluation"]),
+        )
+        expected_configuration_hash = candidate.configuration_sha256(
+            top["development_dataset_sha256"], top["development_split_sha256"]
+        )
+        if item["configuration_sha256"] != expected_configuration_hash:
+            raise SelectionEvidenceError(
+                f"El hash de configuración del candidato {candidate.candidate_id} no coincide."
+            )
+        candidates.append(candidate)
+
+    evidence = SelectionEvidence(
+        plan_sha256=top["plan_sha256"],
+        development_dataset_sha256=top["development_dataset_sha256"],
+        development_split_sha256=top["development_split_sha256"],
+        rule=rule,
+        candidates=tuple(candidates),
+        selected_candidate_id=top["selected_candidate_id"],
+        evidence_sha256=top["evidence_sha256"],
+    )
+    validate_selection_evidence(
+        evidence, plan, development_split_sha256=development_split_sha256
+    )
+    if _canonical_json(_evidence_document(evidence)) != document:
+        raise SelectionEvidenceError("El documento no usa la representación canónica exacta.")
+    return evidence
