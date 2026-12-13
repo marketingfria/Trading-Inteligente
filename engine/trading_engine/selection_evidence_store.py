@@ -173,20 +173,30 @@ class SQLiteSelectionEvidenceStore:
             if app_id == 0 and version == 0 and not objects:
                 connection.execute("BEGIN EXCLUSIVE")
                 try:
-                    connection.execute(_EVIDENCE_TABLE_SQL)
-                    connection.execute(_MIGRATIONS_TABLE_SQL)
-                    connection.execute(_NO_UPDATE_TRIGGER_SQL)
-                    connection.execute(_NO_DELETE_TRIGGER_SQL)
-                    connection.execute(_MIGRATIONS_NO_UPDATE_TRIGGER_SQL)
-                    connection.execute(_MIGRATIONS_NO_DELETE_TRIGGER_SQL)
-                    connection.execute(
-                        "INSERT INTO selection_evidence_schema_migrations "
-                        "(version, name, checksum, applied_at_utc) VALUES (?, ?, ?, ?)",
-                        (_SCHEMA_VERSION, _MIGRATION_NAME, _MIGRATION_CHECKSUM, self._utc_now()),
-                    )
-                    connection.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
-                    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-                    connection.commit()
+                    # Re-check after acquiring the exclusive lock: another process
+                    # may have initialized the empty database while this one waited.
+                    locked_app_id = int(connection.execute("PRAGMA application_id").fetchone()[0])
+                    locked_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+                    locked_objects = connection.execute(
+                        "SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+                    ).fetchall()
+                    if locked_app_id == 0 and locked_version == 0 and not locked_objects:
+                        connection.execute(_EVIDENCE_TABLE_SQL)
+                        connection.execute(_MIGRATIONS_TABLE_SQL)
+                        connection.execute(_NO_UPDATE_TRIGGER_SQL)
+                        connection.execute(_NO_DELETE_TRIGGER_SQL)
+                        connection.execute(_MIGRATIONS_NO_UPDATE_TRIGGER_SQL)
+                        connection.execute(_MIGRATIONS_NO_DELETE_TRIGGER_SQL)
+                        connection.execute(
+                            "INSERT INTO selection_evidence_schema_migrations "
+                            "(version, name, checksum, applied_at_utc) VALUES (?, ?, ?, ?)",
+                            (_SCHEMA_VERSION, _MIGRATION_NAME, _MIGRATION_CHECKSUM, self._utc_now()),
+                        )
+                        connection.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
+                        connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+                        connection.commit()
+                    else:
+                        connection.rollback()
                 except Exception:
                     if connection.in_transaction:
                         connection.rollback()
