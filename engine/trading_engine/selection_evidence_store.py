@@ -69,9 +69,29 @@ BEGIN
 END
 """
 
+_MIGRATIONS_NO_UPDATE_TRIGGER_SQL = """
+CREATE TRIGGER selection_evidence_migrations_no_update
+BEFORE UPDATE ON selection_evidence_schema_migrations
+BEGIN
+    SELECT RAISE(ABORT, 'migration history is immutable');
+END
+"""
+
+_MIGRATIONS_NO_DELETE_TRIGGER_SQL = """
+CREATE TRIGGER selection_evidence_migrations_no_delete
+BEFORE DELETE ON selection_evidence_schema_migrations
+BEGIN
+    SELECT RAISE(ABORT, 'migration history is immutable');
+END
+"""
+
 _MIGRATION_NAME = "create_immutable_selection_evidence_store_v1"
 _MIGRATION_CHECKSUM = hashlib.sha256(
-    (_EVIDENCE_TABLE_SQL + _MIGRATIONS_TABLE_SQL + _NO_UPDATE_TRIGGER_SQL + _NO_DELETE_TRIGGER_SQL).encode("utf-8")
+    (
+        _EVIDENCE_TABLE_SQL + _MIGRATIONS_TABLE_SQL
+        + _NO_UPDATE_TRIGGER_SQL + _NO_DELETE_TRIGGER_SQL
+        + _MIGRATIONS_NO_UPDATE_TRIGGER_SQL + _MIGRATIONS_NO_DELETE_TRIGGER_SQL
+    ).encode("utf-8")
 ).hexdigest()
 
 
@@ -157,16 +177,8 @@ class SQLiteSelectionEvidenceStore:
                     connection.execute(_MIGRATIONS_TABLE_SQL)
                     connection.execute(_NO_UPDATE_TRIGGER_SQL)
                     connection.execute(_NO_DELETE_TRIGGER_SQL)
-                    connection.execute(
-                        "CREATE TRIGGER selection_evidence_migrations_no_update "
-                        "BEFORE UPDATE ON selection_evidence_schema_migrations "
-                        "BEGIN SELECT RAISE(ABORT, 'migration history is immutable'); END"
-                    )
-                    connection.execute(
-                        "CREATE TRIGGER selection_evidence_migrations_no_delete "
-                        "BEFORE DELETE ON selection_evidence_schema_migrations "
-                        "BEGIN SELECT RAISE(ABORT, 'migration history is immutable'); END"
-                    )
+                    connection.execute(_MIGRATIONS_NO_UPDATE_TRIGGER_SQL)
+                    connection.execute(_MIGRATIONS_NO_DELETE_TRIGGER_SQL)
                     connection.execute(
                         "INSERT INTO selection_evidence_schema_migrations "
                         "(version, name, checksum, applied_at_utc) VALUES (?, ?, ?, ?)",
@@ -195,22 +207,26 @@ class SQLiteSelectionEvidenceStore:
         if app_id != _APPLICATION_ID or version != _SCHEMA_VERSION:
             raise SelectionEvidenceIntegrityError("La base pertenece a otro almacén o versión no compatible.")
 
-        objects = {
-            (row["type"], row["name"])
+        expected_sql = {
+            ("table", "selection_evidence"): _EVIDENCE_TABLE_SQL,
+            ("table", "selection_evidence_schema_migrations"): _MIGRATIONS_TABLE_SQL,
+            ("trigger", "selection_evidence_no_update"): _NO_UPDATE_TRIGGER_SQL,
+            ("trigger", "selection_evidence_no_delete"): _NO_DELETE_TRIGGER_SQL,
+            ("trigger", "selection_evidence_migrations_no_update"): _MIGRATIONS_NO_UPDATE_TRIGGER_SQL,
+            ("trigger", "selection_evidence_migrations_no_delete"): _MIGRATIONS_NO_DELETE_TRIGGER_SQL,
+        }
+        actual_sql = {
+            (row["type"], row["name"]): row["sql"]
             for row in connection.execute(
-                "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+                "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
             )
         }
-        expected_objects = {
-            ("table", "selection_evidence"),
-            ("table", "selection_evidence_schema_migrations"),
-            ("trigger", "selection_evidence_no_update"),
-            ("trigger", "selection_evidence_no_delete"),
-            ("trigger", "selection_evidence_migrations_no_update"),
-            ("trigger", "selection_evidence_migrations_no_delete"),
-        }
-        if objects != expected_objects:
-            raise SelectionEvidenceIntegrityError("El esquema SQLite contiene objetos inesperados o incompletos.")
+        normalize_sql = lambda sql: " ".join(sql.split())
+        if set(actual_sql) != set(expected_sql) or any(
+            normalize_sql(actual_sql[key]) != normalize_sql(expected_sql[key])
+            for key in expected_sql
+        ):
+            raise SelectionEvidenceIntegrityError("El esquema SQLite contiene objetos inesperados o DDL alterado.")
 
         columns = tuple(
             row["name"] for row in connection.execute("PRAGMA table_info(selection_evidence)")
