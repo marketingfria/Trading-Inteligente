@@ -27,7 +27,7 @@ from .authenticated_walk_forward import (
 from .backtest import BacktestError, CostModel
 from .results import BacktestResult
 from .source_manifest import canonical_manifest_bytes
-from .walk_forward import WalkForwardEvaluation
+from .walk_forward import WalkForwardEvaluation, validate_walk_forward_evaluation
 from .walk_forward_runner import _run_validation_window
 from .validation import HoldoutSet
 
@@ -123,6 +123,7 @@ class HoldoutEvaluationReport:
     strategy_version: str
     strategy_configuration_sha256: str
     selection_evidence_sha256: str
+    backtest_result_sha256: str
     sample_count: int
     starting_cash: Decimal
     final_equity: Decimal
@@ -368,6 +369,12 @@ def evaluate_authenticated_holdout(
     if getattr(frozen_strategy, "configuration_sha256", None) != strategy_config.configuration_sha256:
         raise HoldoutEvaluationError("La implementación no coincide con la huella de configuración congelada.")
     development = authenticated_plan.development_set
+    try:
+        validate_walk_forward_evaluation(development_evaluation, authenticated_plan.plan)
+    except Exception as exc:
+        raise HoldoutEvaluationError(
+            f"La evidencia walk-forward no superó su comprobación de integridad: {exc}"
+        ) from exc
     if (
         strategy_config.development_dataset_sha256 != development.dataset.manifest.content_sha256
         or strategy_config.development_split_sha256 != development.split_sha256
@@ -442,6 +449,7 @@ def evaluate_authenticated_holdout(
         "strategy_version": strategy_config.implementation_version,
         "strategy_configuration_sha256": strategy_config.configuration_sha256,
         "selection_evidence_sha256": strategy_config.selection_evidence_sha256,
+        "backtest_result_sha256": result.manifest.result_sha256,
         "sample_count": len(holdout.dataset.bars),
         "starting_cash": str(starting_cash),
         "final_equity": str(result.final_equity),
@@ -471,6 +479,7 @@ def evaluate_authenticated_holdout(
         strategy_version=strategy_config.implementation_version,
         strategy_configuration_sha256=strategy_config.configuration_sha256,
         selection_evidence_sha256=strategy_config.selection_evidence_sha256,
+        backtest_result_sha256=result.manifest.result_sha256,
         sample_count=len(holdout.dataset.bars),
         starting_cash=starting_cash,
         final_equity=result.final_equity,
