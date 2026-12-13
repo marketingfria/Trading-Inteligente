@@ -127,12 +127,31 @@ def validate_walk_forward_evaluation(
     ):
         raise WalkForwardEvaluationError("Los metadatos de la evidencia walk-forward son inconsistentes.")
 
+    reference_metrics = evaluation.windows[0].metrics
+    metric_policy = (
+        reference_metrics.periods_per_year,
+        reference_metrics.minimum_observations,
+        reference_metrics.minimum_closed_trades,
+        reference_metrics.minimum_ratio_observations,
+        reference_metrics.minimum_ratio_trades,
+        reference_metrics.risk_free_rate_per_period,
+        reference_metrics.minimum_acceptable_return_per_period,
+    )
     for planned, observed in zip(plan.windows, evaluation.windows):
         if (
             observed.window_index != planned.index
             or observed.validation_dataset_sha256 != planned.validation.manifest.content_sha256
             or not isinstance(observed.metrics, PerformanceMetrics)
             or observed.closed_trades != observed.metrics.closed_trades
+            or (
+                observed.metrics.periods_per_year,
+                observed.metrics.minimum_observations,
+                observed.metrics.minimum_closed_trades,
+                observed.metrics.minimum_ratio_observations,
+                observed.metrics.minimum_ratio_trades,
+                observed.metrics.risk_free_rate_per_period,
+                observed.metrics.minimum_acceptable_return_per_period,
+            ) != metric_policy
             or not isinstance(observed.result_sha256, str)
             or len(observed.result_sha256) != 64
             or any(char not in "0123456789abcdef" for char in observed.result_sha256)
@@ -145,6 +164,13 @@ def validate_walk_forward_evaluation(
         "configuration_count": evaluation.configuration_count,
         "maximum_configurations": evaluation.maximum_configurations,
         "minimum_windows": evaluation.minimum_windows,
+        "periods_per_year": reference_metrics.periods_per_year,
+        "minimum_observations": reference_metrics.minimum_observations,
+        "minimum_closed_trades": reference_metrics.minimum_closed_trades,
+        "minimum_ratio_observations": reference_metrics.minimum_ratio_observations,
+        "minimum_ratio_trades": reference_metrics.minimum_ratio_trades,
+        "risk_free_rate_per_period": str(reference_metrics.risk_free_rate_per_period),
+        "minimum_acceptable_return_per_period": str(reference_metrics.minimum_acceptable_return_per_period),
         "sample_status": evaluation.sample_status,
         "validation_windows_overlap": evaluation.validation_windows_overlap,
         "median_return": str(evaluation.median_return),
