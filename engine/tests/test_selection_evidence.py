@@ -71,7 +71,7 @@ def test_selection_evidence_is_deterministic_and_binds_candidates_to_results():
     plan = make_plan()
     candidates = (
         _candidate(plan, "zeta", "no-signal", NoSignalStrategy),
-        _candidate(plan, "alpha", "alternating", AlternatingStrategy),
+        _candidate(plan, "alpha", "alternating", lambda: AlternatingStrategy([])),
     )
     evidence = build_selection_evidence(
         plan,
