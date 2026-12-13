@@ -25,11 +25,17 @@ class DevelopmentSet:
     source_dataset_sha256: str
     holdout_dataset_sha256: str
     holdout_start: datetime
+    train_fraction: Decimal
+    validation_fraction: Decimal
+    purge_bars: int
+    embargo_bars: int
     split_sha256: str
 
     def __init__(
         self, dataset: ValidatedDataset, source_dataset_sha256: str,
-        holdout_dataset_sha256: str, holdout_start: datetime, split_sha256: str, *, _token=None,
+        holdout_dataset_sha256: str, holdout_start: datetime,
+        train_fraction: Decimal, validation_fraction: Decimal,
+        purge_bars: int, embargo_bars: int, split_sha256: str, *, _token=None,
     ):
         if _token is not _SPLIT_CONSTRUCTION_TOKEN:
             raise SplitError("DevelopmentSet solo puede proceder de un split cronológico validado.")
@@ -37,6 +43,10 @@ class DevelopmentSet:
         object.__setattr__(self, "source_dataset_sha256", source_dataset_sha256)
         object.__setattr__(self, "holdout_dataset_sha256", holdout_dataset_sha256)
         object.__setattr__(self, "holdout_start", holdout_start)
+        object.__setattr__(self, "train_fraction", train_fraction)
+        object.__setattr__(self, "validation_fraction", validation_fraction)
+        object.__setattr__(self, "purge_bars", purge_bars)
+        object.__setattr__(self, "embargo_bars", embargo_bars)
         object.__setattr__(self, "split_sha256", split_sha256)
 
 
@@ -47,17 +57,19 @@ class HoldoutSet:
     dataset: ValidatedDataset
     source_dataset_sha256: str
     development_dataset_sha256: str
+    holdout_start: datetime
     split_sha256: str
 
     def __init__(
         self, dataset: ValidatedDataset, source_dataset_sha256: str,
-        development_dataset_sha256: str, split_sha256: str, *, _token=None,
+        development_dataset_sha256: str, holdout_start: datetime, split_sha256: str, *, _token=None,
     ):
         if _token is not _SPLIT_CONSTRUCTION_TOKEN:
             raise SplitError("HoldoutSet solo puede proceder de un split cronológico validado.")
         object.__setattr__(self, "dataset", dataset)
         object.__setattr__(self, "source_dataset_sha256", source_dataset_sha256)
         object.__setattr__(self, "development_dataset_sha256", development_dataset_sha256)
+        object.__setattr__(self, "holdout_start", holdout_start)
         object.__setattr__(self, "split_sha256", split_sha256)
 
 
@@ -184,12 +196,13 @@ def split_dataset_chronologically(
     ).hexdigest()
     development = DevelopmentSet(
         development_data, dataset.manifest.content_sha256,
-        test_data.manifest.content_sha256, test_data.bars[0].open_time, split_hash,
+        test_data.manifest.content_sha256, test_data.bars[0].open_time,
+        train_fraction, validation_fraction, purge_bars, embargo_bars, split_hash,
         _token=_SPLIT_CONSTRUCTION_TOKEN,
     )
     holdout = HoldoutSet(
         test_data, dataset.manifest.content_sha256,
-        development_data.manifest.content_sha256, split_hash,
+        development_data.manifest.content_sha256, test_data.bars[0].open_time, split_hash,
         _token=_SPLIT_CONSTRUCTION_TOKEN,
     )
     return ChronologicalSplit(
