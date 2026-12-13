@@ -198,6 +198,8 @@ def build_selection_evidence(
         raise SelectionEvidenceError("Se requiere WalkForwardPlan.")
     if not isinstance(development_split_sha256, str) or not _SHA256.fullmatch(development_split_sha256):
         raise SelectionEvidenceError("development_split_sha256 no es SHA-256 válido.")
+    if development_split_sha256 != plan.development_split_sha256:
+        raise SelectionEvidenceError("El split de selección no coincide con el split autenticado del plan.")
     if not isinstance(rule, SelectionRule):
         raise SelectionEvidenceError("Se requiere una SelectionRule versionada.")
     if not isinstance(candidates, tuple) or not candidates:
