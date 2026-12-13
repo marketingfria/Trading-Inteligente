@@ -2214,3 +2214,31 @@ Diseñar un contrato explícito `DevelopmentSet` / `HoldoutSet` o equivalente, c
 - El contrato comprueba la identidad declarada de la implementación, pero Python no es un sandbox contra código deliberadamente malicioso que lea datos externos o mienta sobre sus atributos. La selección/configuración debe auditarse antes de uso real de investigación.
 - El recibo resiste reinicios y llamadas repetidas mientras el archivo SQLite permanezca íntegro; no es a prueba de borrado, restauración de copias antiguas ni manipulación por un usuario con acceso al dispositivo. No tratarlo como un registro inviolable.
 - Si se modifica la estrategia después de conocer el informe final, ese holdout ya no sirve para una nueva evaluación independiente. Se requiere una muestra final nueva y no observada.
+
+## 99. Auditoría de concurrencia e integridad del registro de holdout — CI superada — 2026-12-13
+
+### Controles implementados
+
+- El registro SQLite ejecuta `PRAGMA integrity_check` al abrir cada conexión y falla de forma cerrada si el resultado no es exactamente `ok`.
+- La inspección de recibos comprueba que `report_sha256` y `completed_at` estén ambos presentes o ambos ausentes; cuando hay finalización, valida el formato SHA-256 del informe y exige una fecha ISO-8601 con zona horaria.
+- Se añadió una prueba que altera deliberadamente los metadatos de finalización y verifica que `receipt()` rechaza el recibo inconsistente.
+- La auditoría de concurrencia incorpora dos procesos independientes que intentan reclamar el mismo holdout: exactamente uno obtiene la reclamación y el otro recibe `HoldoutAlreadyConsumed`.
+- También se verifican fallos antes de reclamar, después de reclamar y después de evaluar pero antes de completar el recibo. Los fallos posteriores a la reclamación no permiten reutilizar la misma muestra.
+- Se mantiene el diseño de consumo previo a la evaluación, `BEGIN IMMEDIATE`, restricciones UNIQUE, `busy_timeout`, `synchronous=FULL` y permisos POSIX 0600 cuando aplica.
+
+### Validación
+
+- Commits de la ampliación y corrección: `3cc2cf4` y `cd201b9`.
+- Python checks [run 49122922833 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/49122922833). Incluyó pruebas, migraciones, PostgreSQL, Docker Compose runtime y validación del paquete completo de copias de seguridad.
+- Android prototype checks [run 49122922885 — SUCCESS](https://github.com/marketingfria/Trading-Inteligente/actions/runs/49122922885), compilación ARM64 y ARMv7.
+
+### Límites que permanecen
+
+- `integrity_check` detecta corrupción estructural de SQLite, pero no convierte el archivo en un registro inviolable ni detecta toda manipulación lógica de datos.
+- La protección anti-repetición depende de conservar el archivo SQLite íntegro. Borrar el registro, restaurar una copia antigua o manipular el dispositivo puede permitir repetir una muestra; no se afirma resistencia frente a esos escenarios.
+- La evaluación final continúa siendo infraestructura offline de investigación. No está conectada a Android/PAPER, no aprueba estrategias y no habilita ejecución.
+- No se instaló APK, no se modificó `.test2` y no se fusionó el PR #3.
+
+### Siguiente revisión
+
+Auditar la frontera entre el evaluador de holdout y los artefactos de investigación que lo alimentan: procedencia y ciclo de vida de la evidencia de selección, reproducibilidad del informe, y separación de datos de desarrollo frente a la muestra final. Mantener el clasificador de régimen sin calibrar ni conectar hasta cerrar esa revisión.
