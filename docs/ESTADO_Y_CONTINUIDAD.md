@@ -2270,3 +2270,31 @@ Auditar la frontera entre el evaluador de holdout y los artefactos de investigac
 ### Siguiente revisión
 
 Auditar la procedencia y el ciclo de vida de los artefactos de selección: cómo se crea, persiste, recupera y reproduce la evidencia walk-forward; comprobar que configuración, versión de estrategia, parámetros y resultado de desarrollo quedan vinculados sin permitir que el holdout influya en la selección. Mantener el clasificador de régimen sin calibrar ni conectar hasta cerrar esta auditoría.
+
+## 101. Auditoría de procedencia de selección y reproducibilidad — sin cambios de código — 2026-12-13
+
+### Comprobaciones realizadas
+
+- Se revisaron `authenticated_walk_forward.py`, `walk_forward.py`, `walk_forward_runner.py`, `holdout_evaluation.py`, `results.py` y sus pruebas principales.
+- La evidencia walk-forward se vuelve a validar contra el plan autenticado y recalcula su SHA-256. La configuración congelada vincula el hash del dataset de desarrollo, el hash del split y el hash de esa evaluación.
+- El evaluador final vuelve a verificar manifiesto, clave confiable, dataset, split, plan y frontera temporal antes de reclamar el holdout. La estrategia debe coincidir con la identidad/parámetros congelados y no exponer `fit`.
+- El hash del resultado del backtest se calcula sobre dataset, costes, fills y curva de equity; el informe final incorpora ese digest y genera su propio SHA-256.
+
+### Brecha de trazabilidad identificada — no corregida en esta auditoría
+
+- `WalkForwardBacktestRun` y sus resultados por ventana viven en memoria; no se encontró un almacén persistente de artefactos de selección walk-forward en `engine/trading_engine`.
+- `configuration_count` y `maximum_configurations` llegan como parámetros declarados por el caller. El runner ejecuta una fábrica de estrategia por plan; esos campos no demuestran por sí mismos qué conjunto de configuraciones candidatas se evaluó ni que el número declarado corresponda al trabajo realmente ejecutado.
+- `FrozenStrategyConfig` conserva la identidad de la configuración final y apunta al hash de la evaluación walk-forward, pero no existe todavía un artefacto verificable que registre candidatos, configuración de cada candidato, resultados por ventana, regla de selección, desempate y vínculo explícito entre la regla aplicada y la configuración elegida.
+- El registro SQLite del holdout conserva el hash del informe y la fecha de finalización, no el informe completo ni un procedimiento de reconstrucción/verificación posterior. El informe incluye el digest del backtest, pero eso no sustituye la persistencia del artefacto de desarrollo ni permite reproducir por sí solo el proceso de selección.
+- Por tanto, la integridad del hash actual evita alteraciones inconsistentes, pero no acredita todavía una cadena reproducible y completa desde los candidatos y resultados walk-forward hasta la configuración congelada que se evalúa en holdout.
+
+### Decisión técnica
+
+No se modificó código: cerrar esta brecha requiere diseñar un contrato de evidencia de selección y su ciclo de persistencia, no añadir campos aislados ni reinterpretar los contadores actuales como prueba. El diseño deberá incluir identidad/hash de cada candidato, versión y parámetros canónicos, resultados por ventana y sus digests, política de métricas/costes, regla de selección versionada, criterio determinista de desempate y hash de la configuración seleccionada. El evaluador de holdout deberá verificar que la configuración congelada coincide con la seleccionada por ese artefacto antes de reclamar la muestra final. También debe definirse cómo recuperar y verificar los informes/artefactos después de reinicios.
+
+### Límites y siguiente paso
+
+- No se ejecutó selección de estrategias, calibración de umbrales ni evaluación nueva de holdout.
+- No se conectó el clasificador a Android/PAPER; `market_regime` permanece `INDETERMINATE`.
+- No se modificó Android, no se instaló APK, no se tocó `.test2` y PR #3 permanece sin fusionar ni cambiar de base.
+- Siguiente paso: diseñar el contrato inmutable de `SelectionEvidence` y el almacén/recovery de artefactos; revisar su compatibilidad con los informes actuales antes de implementar. Mantener el holdout final fuera de cualquier proceso de selección.
