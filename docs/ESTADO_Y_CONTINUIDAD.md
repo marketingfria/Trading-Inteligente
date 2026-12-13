@@ -2179,3 +2179,38 @@ Diseñar un contrato explícito `DevelopmentSet` / `HoldoutSet` o equivalente, c
 - Esta etapa impide el uso accidental del dataset completo o del wrapper HoldoutSet al construir planes walk-forward. Python no es una frontera de seguridad contra código deliberadamente malicioso que acceda a atributos internos.
 - Todavía no existe un evaluador final separado de holdout con configuración congelada y consumo único persistente. No ejecutar evaluación final ni seleccionar estrategias con el holdout hasta implementar ese flujo y su protección anti-replay.
 - No se ha implementado clasificador de regímenes, no se han calibrado umbrales y no se han conectado resultados a Android/PAPER. No hay nuevas operaciones.
+
+
+## 98. Evaluador final de holdout de un solo uso — implementado y CI superada — 2026-12-12
+
+### Contrato y procedencia
+
+- `AuthenticatedWalkForwardPlan` contiene ahora también `HoldoutSet`, además de `DevelopmentSet`.
+- La validación autenticada reconstruye el split desde el dataset fuente firmado y comprueba que desarrollo y holdout coinciden exactamente en contenido, hashes, parámetros de fracción, purge/embargo, frontera UTC e identidad del split. No basta con confiar en los wrappers recibidos.
+- Se añadió `engine/trading_engine/holdout_evaluation.py` con `FrozenStrategyConfig`, protocolo de estrategia congelada, `SQLiteHoldoutEvaluationStore`, `HoldoutEvaluationReport` y `evaluate_authenticated_holdout`.
+- La configuración fija estrategia, versión, parámetros JSON canónicos, hash del desarrollo, hash del split y hash de la evidencia walk-forward. El evaluador exige que esa evidencia sea la evaluación de desarrollo del mismo plan, con `sample_status == OK` y sin ventanas solapadas.
+- La implementación de estrategia debe declarar exactamente el ID, versión, parámetros y hash de configuración fijados, y no puede exponer un método `fit` invocable durante el holdout.
+- Antes de ejecutar la primera barra, se vuelve a verificar la firma y la clave confiable, y se consume un recibo SQLite separado del anti-replay de ingestión/walk-forward.
+
+### Consumo único y resultado
+
+- El recibo único se vincula a SHA-256 del holdout, hash del manifiesto firmado, key ID, manifest ID, ingestion ID, hashes de desarrollo/split, configuración, evidencia de selección y política de evaluación.
+- SQLite usa `BEGIN IMMEDIATE`, restricciones UNIQUE, `busy_timeout`, `synchronous=FULL` y permisos POSIX 0600 cuando aplica.
+- El recibo se confirma antes de procesar datos. Si el proceso falla después de reclamar el holdout, este permanece consumido: no se reintenta con la misma muestra.
+- El evaluador usa señales al cierre y ejecución causal en la apertura siguiente. Devuelve únicamente un informe resumen inmutable; no expone barras, fills ni curva de equity.
+- El informe registra retorno, drawdown, equity final, posición abierta final, comisiones, cantidad de fills, costes, identidad de fuente/configuración y hash del informe.
+
+### Pruebas y CI
+
+- Pruebas cubren uso único entre instancias/reinicios, fallo después de reclamar, rechazo de estrategia reajustable, identidad/configuración no coincidente, evidencia walk-forward ajena, recibo incompleto y validación de hash.
+- Commit validado: `f1630b467a99541ebf382a719a15369571de66fe`.
+- Python checks [run 49045669309 — SUCCESS; 1135 pruebas superadas](https://github.com/marketingfria/Trading-Inteligente/actions/runs/49045669309).
+- Android prototype checks [run 49045669328 — SUCCESS; ARM64 y ARMv7](https://github.com/marketingfria/Trading-Inteligente/actions/runs/49045669328).
+
+### Límites y siguiente trabajo
+
+- Este evaluador es infraestructura de investigación del motor; no está conectado a Android, al dashboard ni a PAPER y no habilita ejecución.
+- No se ha aprobado ni conectado ninguna estrategia. Las pruebas usan una estrategia ficticia sin señales.
+- El contrato comprueba la identidad declarada de la implementación, pero Python no es un sandbox contra código deliberadamente malicioso que lea datos externos o mienta sobre sus atributos. La selección/configuración debe auditarse antes de uso real de investigación.
+- El recibo resiste reinicios y llamadas repetidas mientras el archivo SQLite permanezca íntegro; no es a prueba de borrado, restauración de copias antiguas ni manipulación por un usuario con acceso al dispositivo. No tratarlo como un registro inviolable.
+- Si se modifica la estrategia después de conocer el informe final, ese holdout ya no sirve para una nueva evaluación independiente. Se requiere una muestra final nueva y no observada.
