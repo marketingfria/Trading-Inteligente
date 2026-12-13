@@ -27,7 +27,11 @@ from .authenticated_walk_forward import (
 from .backtest import BacktestError, CostModel
 from .results import BacktestResult
 from .source_manifest import canonical_manifest_bytes
-from .walk_forward import WalkForwardEvaluation, validate_walk_forward_evaluation
+from .walk_forward import (
+    WalkForwardEvaluation,
+    WalkForwardEvaluationError,
+    validate_walk_forward_evaluation,
+)
 from .walk_forward_runner import _run_validation_window
 from .validation import HoldoutSet
 
@@ -371,7 +375,7 @@ def evaluate_authenticated_holdout(
     development = authenticated_plan.development_set
     try:
         validate_walk_forward_evaluation(development_evaluation, authenticated_plan.plan)
-    except Exception as exc:
+    except WalkForwardEvaluationError as exc:
         raise HoldoutEvaluationError(
             f"La evidencia walk-forward no superó su comprobación de integridad: {exc}"
         ) from exc
