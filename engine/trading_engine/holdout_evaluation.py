@@ -128,6 +128,7 @@ class HoldoutEvaluationReport:
     fee_bps_per_side: Decimal
     spread_bps: Decimal
     slippage_bps: Decimal
+    policy_sha256: str
     evaluated_at: datetime
     report_sha256: str
 
@@ -374,6 +375,10 @@ def evaluate_authenticated_holdout(
             f"La evaluación final falló después de consumir el holdout; requiere una nueva muestra: {exc}"
         ) from exc
 
+    if getattr(frozen_strategy, "configuration_sha256", None) != strategy_config.configuration_sha256:
+        raise HoldoutEvaluationError(
+            "La estrategia modificó su identidad de configuración durante la evaluación; el holdout queda consumido."
+        )
     evaluated_at = datetime.now(timezone.utc)
     report_identity = {
         "manifest_id": manifest.manifest_id,
@@ -397,6 +402,7 @@ def evaluate_authenticated_holdout(
         "spread_bps": str(costs.spread_bps),
         "slippage_bps": str(costs.slippage_bps),
         "policy_sha256": _POLICY_SHA256,
+        "evaluated_at": evaluated_at.isoformat(),
     }
     digest = hashlib.sha256(
         json.dumps(report_identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -422,6 +428,7 @@ def evaluate_authenticated_holdout(
         fee_bps_per_side=costs.fee_bps_per_side,
         spread_bps=costs.spread_bps,
         slippage_bps=costs.slippage_bps,
+        policy_sha256=_POLICY_SHA256,
         evaluated_at=evaluated_at,
         report_sha256=digest,
     )
