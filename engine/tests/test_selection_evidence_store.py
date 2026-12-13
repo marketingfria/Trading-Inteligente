@@ -45,6 +45,18 @@ def test_sqlite_selection_evidence_store_round_trip_and_presence(tmp_path):
     assert store.exists("0" * 64) is False
 
 
+
+def test_concurrent_store_initialization_of_empty_database_is_safe(tmp_path):
+    database_path = tmp_path / "new-store.sqlite3"
+
+    def initialize():
+        return SQLiteSelectionEvidenceStore(database_path)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        stores = list(pool.map(lambda _: initialize(), range(2)))
+    assert all(store.exists("0" * 64) is False for store in stores)
+
+
 def test_save_is_idempotent_for_identical_canonical_document(tmp_path):
     evidence, plan = _evidence_and_plan()
     store = SQLiteSelectionEvidenceStore(tmp_path / "evidence.sqlite3")
