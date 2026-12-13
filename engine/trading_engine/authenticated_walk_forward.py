@@ -24,6 +24,7 @@ from .source_manifest import (
 )
 from .validation import (
     DevelopmentSet,
+    HoldoutSet,
     SplitError,
     WalkForwardPlan,
     build_walk_forward_plan,
@@ -43,6 +44,7 @@ class AuthenticatedWalkForwardPlan:
     plan: WalkForwardPlan
     source_dataset: ValidatedDataset
     development_set: DevelopmentSet
+    holdout_set: HoldoutSet
     source_manifest: SourceDatasetManifest
     binding_sha256: str
 
@@ -59,6 +61,7 @@ def _binding_sha256(
         "development_dataset_sha256": plan.source_dataset_sha256,
         "development_split_sha256": plan.development_split_sha256,
         "reserved_holdout_sha256": plan.reserved_holdout_sha256,
+        "holdout_start": plan.reserved_holdout_start.isoformat(),
         "manifest_sha256": hashlib.sha256(signed_manifest).hexdigest(),
         "manifest_id": manifest.manifest_id,
         "ingestion_id": manifest.ingestion_id,
@@ -117,6 +120,7 @@ def build_authenticated_walk_forward_plan(
         plan=plan,
         source_dataset=dataset,
         development_set=split.development,
+        holdout_set=split.holdout,
         source_manifest=source_manifest,
         binding_sha256=_binding_sha256(plan, dataset, source_manifest),
     )
@@ -137,6 +141,8 @@ def validate_authenticated_walk_forward_plan(
         raise AuthenticatedWalkForwardError("Se requiere AuthenticatedWalkForwardPlan.")
     if not isinstance(authenticated_plan.development_set, DevelopmentSet):
         raise AuthenticatedWalkForwardError("Se requiere DevelopmentSet emitido por split cronológico.")
+    if not isinstance(authenticated_plan.holdout_set, HoldoutSet):
+        raise AuthenticatedWalkForwardError("Se requiere HoldoutSet emitido por split cronológico.")
     try:
         verify_source_dataset_manifest(
             authenticated_plan.source_manifest,
@@ -153,12 +159,34 @@ def validate_authenticated_walk_forward_plan(
     plan = authenticated_plan.plan
     dataset = authenticated_plan.source_dataset
     development = authenticated_plan.development_set
+    holdout = authenticated_plan.holdout_set
+    try:
+        expected_split = split_dataset_chronologically(
+            dataset,
+            train_fraction=development.train_fraction,
+            validation_fraction=development.validation_fraction,
+            purge_bars=development.purge_bars,
+            embargo_bars=development.embargo_bars,
+        )
+    except SplitError as exc:
+        raise AuthenticatedWalkForwardError(
+            "No se pudo reconstruir la separación autenticada de desarrollo y holdout."
+        ) from exc
     if (
         development.source_dataset_sha256 != dataset.manifest.content_sha256
+        or development.dataset != expected_split.development.dataset
+        or development.holdout_dataset_sha256 != expected_split.holdout.dataset.manifest.content_sha256
+        or development.holdout_start != expected_split.holdout.holdout_start
+        or development.split_sha256 != expected_split.development.split_sha256
+        or holdout.dataset != expected_split.holdout.dataset
+        or holdout.source_dataset_sha256 != dataset.manifest.content_sha256
+        or holdout.development_dataset_sha256 != development.dataset.manifest.content_sha256
+        or holdout.holdout_start != development.holdout_start
+        or holdout.split_sha256 != development.split_sha256
         or plan.source_dataset_sha256 != development.dataset.manifest.content_sha256
         or plan.development_split_sha256 != development.split_sha256
-        or plan.reserved_holdout_sha256 != development.holdout_dataset_sha256
-        or plan.reserved_holdout_start != development.holdout_start
+        or plan.reserved_holdout_sha256 != holdout.dataset.manifest.content_sha256
+        or plan.reserved_holdout_start != holdout.holdout_start
         or plan.source_bar_count != len(development.dataset.bars)
         or plan.source_bar_open_times != tuple(bar.open_time for bar in development.dataset.bars)
         or plan.source_bar_sha256 != tuple(ohlcv_bar_sha256(bar) for bar in development.dataset.bars)
