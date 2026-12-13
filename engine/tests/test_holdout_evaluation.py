@@ -207,3 +207,39 @@ def test_holdout_store_rejects_memory_database_and_bad_hash(tmp_path):
             selection_evidence_sha256="d" * 64,
             policy_sha256="e" * 64,
         )
+
+
+def test_holdout_rejects_strategy_identity_mismatch_before_claim(tmp_path):
+    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    store = SQLiteHoldoutEvaluationStore(tmp_path / "holdout.sqlite3")
+
+    class MismatchedStrategy(FrozenNoSignal):
+        def __init__(self, frozen_config):
+            super().__init__(frozen_config)
+            self.implementation_version = "different-version"
+
+    with pytest.raises(HoldoutEvaluationError, match="identidad y parámetros"):
+        _evaluate(
+            authenticated, key_store, config, development_evaluation, store,
+            MismatchedStrategy(config),
+        )
+    assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
+
+
+def test_holdout_rejects_selection_evidence_from_another_evaluation(tmp_path):
+    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    store = SQLiteHoldoutEvaluationStore(tmp_path / "holdout.sqlite3")
+    unrelated = FrozenStrategyConfig(
+        strategy_id=config.strategy_id,
+        implementation_version=config.implementation_version,
+        parameters_json=config.parameters_json,
+        development_dataset_sha256=config.development_dataset_sha256,
+        development_split_sha256=config.development_split_sha256,
+        selection_evidence_sha256="b" * 64,
+    )
+    with pytest.raises(HoldoutEvaluationError, match="walk-forward válida"):
+        _evaluate(
+            authenticated, key_store, unrelated, development_evaluation, store,
+            FrozenNoSignal(unrelated),
+        )
+    assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
