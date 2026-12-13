@@ -136,7 +136,7 @@ def test_holdout_is_evaluated_once_and_only_summary_is_returned(tmp_path):
 
 
 def test_holdout_rejects_strategy_that_can_fit(tmp_path):
-    authenticated, key_store, config = _setup(tmp_path)
+    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
     store = SQLiteHoldoutEvaluationStore(tmp_path / "holdout.sqlite3")
     strategy = AdjustableStrategy(config.configuration_sha256)
 
@@ -159,7 +159,7 @@ def test_holdout_rejects_configuration_not_bound_to_development(tmp_path):
     )
     strategy = FrozenNoSignal(wrong.configuration_sha256)
 
-    with pytest.raises(HoldoutEvaluationError, match="no fue vinculada"):
+    with pytest.raises(HoldoutEvaluationError, match="walk-forward válida"):
         _evaluate(authenticated, key_store, wrong, development_evaluation, store, strategy)
 
     assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
