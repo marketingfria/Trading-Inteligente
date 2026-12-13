@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 
@@ -132,6 +133,7 @@ def test_holdout_is_evaluated_once_and_only_summary_is_returned(tmp_path):
     assert report.development_dataset_sha256 == config.development_dataset_sha256
     assert report.strategy_configuration_sha256 == config.configuration_sha256
     assert report.selection_evidence_sha256 == config.selection_evidence_sha256
+    assert len(report.backtest_result_sha256) == 64
     assert report.sample_count == len(authenticated.holdout_set.dataset.bars)
     assert report.total_return == Decimal("0")
     assert report.fill_count == 0
@@ -227,6 +229,20 @@ def test_holdout_rejects_strategy_identity_mismatch_before_claim(tmp_path):
             authenticated, key_store, config, development_evaluation, store,
             MismatchedStrategy(config),
         )
+    assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
+
+
+def test_holdout_rejects_walk_forward_evidence_modified_after_hashing(tmp_path):
+    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    store = SQLiteHoldoutEvaluationStore(tmp_path / "tampered-evidence.sqlite3")
+    tampered = replace(
+        development_evaluation,
+        median_return=development_evaluation.median_return + Decimal("0.01"),
+    )
+
+    with pytest.raises(HoldoutEvaluationError, match="integridad"):
+        _evaluate(authenticated, key_store, config, tampered, store)
+
     assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
 
 
