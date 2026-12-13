@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from trading_engine.android_database import connect_local_database
 from trading_engine.domain_contracts import CancelPaperOrder, CreatePaperOrder
-from trading_engine.local_store import SQLitePaperStore, canonical_decimal
+from trading_engine.local_store import LocalStoreInvariantError, SQLitePaperStore, canonical_decimal
 
 
 class LocalOrderError(RuntimeError):
@@ -107,7 +107,7 @@ class SQLitePaperOrderStore:
                 SQLitePaperStore._audit_portfolio_ledger(
                     connection, portfolio["portfolio_id"]
                 )
-            except Exception as exc:
+            except LocalStoreInvariantError as exc:
                 raise LocalOrderInvariantError(
                     "La cartera PAPER no supera la integridad económica; no se puede crear una nueva orden."
                 ) from exc
