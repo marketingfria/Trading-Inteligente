@@ -10,6 +10,8 @@ from trading_engine.selection_evidence import (
     SelectionEvidenceError,
     SelectionRule,
     build_selection_evidence,
+    deserialize_selection_evidence,
+    serialize_selection_evidence,
     validate_selection_evidence,
 )
 from trading_engine.walk_forward_runner import run_walk_forward_backtest
@@ -146,4 +148,89 @@ def test_selection_evidence_rejects_split_not_bound_to_plan():
             development_split_sha256="f" * 64,
             rule=_rule(),
             candidates=(candidate,),
+        )
+
+
+
+def test_selection_evidence_round_trips_complete_canonical_document():
+    import json
+
+    plan = make_plan()
+    candidates = (
+        _candidate(plan, "zeta", "no-signal", NoSignalStrategy),
+        _candidate(plan, "alpha", "alternating", lambda: AlternatingStrategy([])),
+    )
+    evidence = build_selection_evidence(
+        plan,
+        development_split_sha256=plan.development_split_sha256,
+        rule=_rule(),
+        candidates=candidates,
+    )
+
+    document = serialize_selection_evidence(
+        evidence, plan, development_split_sha256=plan.development_split_sha256
+    )
+    restored = deserialize_selection_evidence(
+        document, plan, development_split_sha256=plan.development_split_sha256
+    )
+
+    assert restored == evidence
+    assert serialize_selection_evidence(
+        restored, plan, development_split_sha256=plan.development_split_sha256
+    ) == document
+    parsed = json.loads(document)
+    assert len(parsed["candidates"]) == 2
+    assert all(
+        len(candidate["evaluation"]["windows"]) == len(plan.windows)
+        for candidate in parsed["candidates"]
+    )
+    assert all(
+        "metrics" in window
+        and "sharpe_ratio" in window["metrics"]
+        and "profit_factor" in window["metrics"]
+        for candidate in parsed["candidates"]
+        for window in candidate["evaluation"]["windows"]
+    )
+
+
+def test_selection_evidence_deserializer_rejects_modified_nested_metric():
+    import json
+
+    plan = make_plan()
+    candidate = _candidate(plan, "alpha", "no-signal", NoSignalStrategy)
+    evidence = build_selection_evidence(
+        plan,
+        development_split_sha256=plan.development_split_sha256,
+        rule=_rule(),
+        candidates=(candidate,),
+    )
+    document = serialize_selection_evidence(
+        evidence, plan, development_split_sha256=plan.development_split_sha256
+    )
+    payload = json.loads(document)
+    metric = payload["candidates"][0]["evaluation"]["windows"][0]["metrics"]
+    metric["observation_count"] += 1
+    tampered = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+
+    with pytest.raises(SelectionEvidenceError, match="hash|integridad|coincide"):
+        deserialize_selection_evidence(
+            tampered, plan, development_split_sha256=plan.development_split_sha256
+        )
+
+
+def test_selection_evidence_deserializer_rejects_duplicate_keys_and_unknown_schema():
+    plan = make_plan()
+    with pytest.raises(SelectionEvidenceError, match="duplicada"):
+        deserialize_selection_evidence(
+            '{"schema":"selection-evidence-document-v1","schema":"other"}',
+            plan,
+            development_split_sha256=plan.development_split_sha256,
+        )
+    with pytest.raises(SelectionEvidenceError, match="no compatible"):
+        deserialize_selection_evidence(
+            '{"schema":"selection-evidence-document-v2"}',
+            plan,
+            development_split_sha256=plan.development_split_sha256,
         )
