@@ -175,3 +175,32 @@ def test_order_create_and_cancel_never_change_cash_ledger_even_after_reopen(tmp_
     assert recovered[0].order_id == created.order_id
     assert recovered[0].status == "CANCELLED"
     assert recovered[0].version == 2
+
+
+def test_create_order_is_blocked_when_cash_ledger_has_negative_intermediate_balance(tmp_path):
+    path, store = _setup(tmp_path)
+    cash = SQLitePaperStore(path)
+    portfolio = cash.snapshot()
+    with sqlite3.connect(path) as connection:
+        portfolio_id = connection.execute(
+            "SELECT portfolio_id FROM paper_portfolios"
+        ).fetchone()[0]
+        connection.execute(
+            """INSERT INTO paper_ledger_entries
+            (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+            VALUES ('order-ledger-overdraft-1', ?, 'WITHDRAWAL', '-1500', 'USDT', 'Corrupto', 'order-ledger-overdraft-1')""",
+            (portfolio_id,),
+        )
+        connection.execute(
+            """INSERT INTO paper_ledger_entries
+            (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+            VALUES ('order-ledger-recover-1', ?, 'DEPOSIT', '1000', 'USDT', 'Compensación', 'order-ledger-recover-1')""",
+            (portfolio_id,),
+        )
+
+    with pytest.raises(LocalOrderInvariantError, match="integridad económica"):
+        store.create(_request("paper-order-corrupt-wallet-01"))
+
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM paper_local_orders").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM paper_local_order_events").fetchone()[0] == 0
