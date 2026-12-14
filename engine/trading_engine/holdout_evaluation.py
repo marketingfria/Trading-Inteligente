@@ -27,6 +27,11 @@ from .authenticated_walk_forward import (
 from .backtest import BacktestError, CostModel
 from .results import BacktestResult
 from .source_manifest import canonical_manifest_bytes
+from .selection_evidence import SelectionEvidenceError, validate_selection_evidence
+from .selection_evidence_store import (
+    SQLiteSelectionEvidenceStore,
+    SelectionEvidenceStoreError,
+)
 from .walk_forward import (
     WalkForwardEvaluation,
     WalkForwardEvaluationError,
@@ -62,6 +67,7 @@ class FrozenStrategyConfig:
     development_dataset_sha256: str
     development_split_sha256: str
     selection_evidence_sha256: str
+    development_evaluation_sha256: str
 
     def __post_init__(self) -> None:
         for name in ("strategy_id", "implementation_version"):
@@ -84,6 +90,7 @@ class FrozenStrategyConfig:
             "development_dataset_sha256",
             "development_split_sha256",
             "selection_evidence_sha256",
+            "development_evaluation_sha256",
         ):
             if not _is_sha256(getattr(self, name)):
                 raise HoldoutEvaluationError(f"{name} debe ser SHA-256 hexadecimal en minúsculas.")
@@ -97,6 +104,7 @@ class FrozenStrategyConfig:
             "development_dataset_sha256": self.development_dataset_sha256,
             "development_split_sha256": self.development_split_sha256,
             "selection_evidence_sha256": self.selection_evidence_sha256,
+            "development_evaluation_sha256": self.development_evaluation_sha256,
         }
         return hashlib.sha256(
             json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -339,6 +347,7 @@ def evaluate_authenticated_holdout(
     *,
     trusted_key_store: TrustedPublicKeyStore,
     evaluation_store: SQLiteHoldoutEvaluationStore,
+    selection_evidence_store: SQLiteSelectionEvidenceStore,
     starting_cash: Decimal,
     costs: CostModel,
     raw_payload: bytes | None = None,
@@ -358,6 +367,8 @@ def evaluate_authenticated_holdout(
         raise HoldoutEvaluationError("Se requiere el informe walk-forward de desarrollo.")
     if not isinstance(costs, CostModel):
         raise HoldoutEvaluationError("Se requiere un CostModel validado.")
+    if not isinstance(selection_evidence_store, SQLiteSelectionEvidenceStore):
+        raise HoldoutEvaluationError("Se requiere SQLiteSelectionEvidenceStore con evidencia completa persistida.")
     if not isinstance(starting_cash, Decimal) or not starting_cash.is_finite() or starting_cash <= 0:
         raise HoldoutEvaluationError("starting_cash debe ser Decimal positivo y finito.")
     if not callable(getattr(frozen_strategy, "generate_signal", None)):
@@ -379,17 +390,39 @@ def evaluate_authenticated_holdout(
         raise HoldoutEvaluationError(
             f"La evidencia walk-forward no superó su comprobación de integridad: {exc}"
         ) from exc
+    try:
+        selection_evidence = selection_evidence_store.load(
+            strategy_config.selection_evidence_sha256,
+            authenticated_plan.plan,
+            development_split_sha256=development.split_sha256,
+        )
+        selected_candidate = validate_selection_evidence(
+            selection_evidence,
+            authenticated_plan.plan,
+            development_split_sha256=development.split_sha256,
+        )
+    except (SelectionEvidenceStoreError, SelectionEvidenceError, ValueError) as exc:
+        raise HoldoutEvaluationError(
+            f"La evidencia completa de selección no pudo recuperarse o validarse: {exc}"
+        ) from exc
+
     if (
         strategy_config.development_dataset_sha256 != development.dataset.manifest.content_sha256
         or strategy_config.development_split_sha256 != development.split_sha256
-        or strategy_config.selection_evidence_sha256 != development_evaluation.evaluation_sha256
+        or strategy_config.selection_evidence_sha256 != selection_evidence.evidence_sha256
+        or strategy_config.development_evaluation_sha256 != selected_candidate.evaluation.evaluation_sha256
+        or development_evaluation.evaluation_sha256 != selected_candidate.evaluation.evaluation_sha256
+        or development_evaluation != selected_candidate.evaluation
+        or strategy_config.strategy_id != selected_candidate.strategy_id
+        or strategy_config.implementation_version != selected_candidate.implementation_version
+        or strategy_config.parameters_json != selected_candidate.parameters_json
         or development_evaluation.plan_sha256 != authenticated_plan.plan.plan_sha256
         or development_evaluation.source_dataset_sha256 != development.dataset.manifest.content_sha256
         or development_evaluation.sample_status != "OK"
         or development_evaluation.validation_windows_overlap
     ):
         raise HoldoutEvaluationError(
-            "La configuración debe vincularse a una evaluación walk-forward válida del desarrollo autenticado."
+            "La configuración no coincide exactamente con el candidato ganador y su evidencia de selección autenticada."
         )
 
     try:
