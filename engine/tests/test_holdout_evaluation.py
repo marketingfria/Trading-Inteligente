@@ -134,7 +134,7 @@ class AdjustableStrategy(FrozenNoSignal):
         raise AssertionError("El holdout nunca debe llamar fit().")
 
 
-def _evaluate(authenticated, key_store, config, development_evaluation, store, selection_store, selection_store, strategy=None):
+def _evaluate(authenticated, key_store, config, development_evaluation, store, selection_store, strategy=None):
     return evaluate_authenticated_holdout(
         authenticated,
         strategy or FrozenNoSignal(config),
@@ -166,6 +166,7 @@ def test_holdout_is_evaluated_once_and_only_summary_is_returned(tmp_path):
     assert report.development_dataset_sha256 == config.development_dataset_sha256
     assert report.strategy_configuration_sha256 == config.configuration_sha256
     assert report.selection_evidence_sha256 == config.selection_evidence_sha256
+    assert config.selection_evidence_sha256 != config.development_evaluation_sha256
     assert len(report.backtest_result_sha256) == 64
     assert report.sample_count == len(authenticated.holdout_set.dataset.bars)
     assert report.total_return == Decimal("0")
@@ -205,8 +206,8 @@ def test_holdout_rejects_configuration_not_bound_to_development(tmp_path):
     )
     strategy = FrozenNoSignal(wrong)
 
-    with pytest.raises(HoldoutEvaluationError, match="walk-forward válida"):
-        _evaluate(authenticated, key_store, wrong, development_evaluation, store, strategy)
+    with pytest.raises(HoldoutEvaluationError, match="candidato ganador"):
+        _evaluate(authenticated, key_store, wrong, development_evaluation, store, selection_store, strategy)
 
     assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
 
