@@ -437,7 +437,8 @@ def fetch_and_analyze_market_history(
     )
     if task.status != "PENDING":
         return json.dumps({
-            "status": task.status, "task_id": task.task_id,
+            "status": task.status, "task_status": task.status,
+            "task_id": task.task_id,
             "message": "Esta solicitud ya existe; no se repitió el análisis automáticamente.",
             "execution_authorized": False,
         }, separators=(",", ":"), sort_keys=True)
@@ -461,7 +462,7 @@ def fetch_and_analyze_market_history(
         )
         return json.dumps(
             {
-                "status": "READY",
+                "status": "READY", "task_status": "COMPLETED",
                 "analysis": saved,
                 "task_id": task.task_id,
                 "message": "Historial público validado; indicadores calculados y guardados localmente.",
@@ -471,15 +472,21 @@ def fetch_and_analyze_market_history(
             sort_keys=True,
         )
     except Exception as exc:
+        task_status = "RUNNING"
         try:
-            task_store.fail_task(task.task_id, error_code=type(exc).__name__)
+            task_status = task_store.fail_task(
+                task.task_id, error_code=type(exc).__name__
+            ).status
         except Exception:
-            # If persistence itself failed, leave RUNNING for startup recovery.
-            pass
+            # If persistence itself failed, inspect the durable state if possible.
+            try:
+                task_status = task_store.get_task(task.task_id).status
+            except Exception:
+                pass
         previous = store.snapshot(symbol, interval)
         return json.dumps(
             {
-                "status": "ERROR",
+                "status": "ERROR", "task_status": task_status,
                 "analysis": previous,
                 "task_id": task.task_id,
                 "error_code": type(exc).__name__,
@@ -508,7 +515,8 @@ def fetch_and_analyze_market_history_multi_interval(
     )
     if task.status != "PENDING":
         return json.dumps({
-            "status": task.status, "task_id": task.task_id,
+            "status": task.status, "task_status": task.status,
+            "task_id": task.task_id,
             "message": "Esta solicitud ya existe; no se repitió el análisis multitemporal automáticamente.",
             "execution_authorized": False,
         }, separators=(",", ":"), sort_keys=True)
@@ -542,7 +550,7 @@ def fetch_and_analyze_market_history_multi_interval(
         )
         return json.dumps(
             {
-                "status": "READY",
+                "status": "READY", "task_status": "COMPLETED",
                 "symbol": symbol,
                 "capture_id": saved[0]["capture_id"],
                 "captured_at": saved[0]["captured_at"],
@@ -555,11 +563,17 @@ def fetch_and_analyze_market_history_multi_interval(
             sort_keys=True,
         )
     except Exception as exc:
+        task_status = "RUNNING"
         try:
-            task_store.fail_task(task.task_id, error_code=type(exc).__name__)
+            task_status = task_store.fail_task(
+                task.task_id, error_code=type(exc).__name__
+            ).status
         except Exception:
-            # If persistence itself failed, leave RUNNING for startup recovery.
-            pass
+            # If persistence itself failed, inspect the durable state if possible.
+            try:
+                task_status = task_store.get_task(task.task_id).status
+            except Exception:
+                pass
         previous = store.snapshot_batch(symbol) if _store_path(private_data_dir).exists() else {
             "symbol": symbol, "status": "INCOMPLETE", "capture_id": None,
             "captured_at": None, "intervals": (None, None, None),
@@ -567,7 +581,7 @@ def fetch_and_analyze_market_history_multi_interval(
         }
         return json.dumps(
             {
-                "status": "ERROR",
+                "status": "ERROR", "task_status": task_status,
                 "batch": _snapshot_json_value(previous),
                 "task_id": task.task_id,
                 "error_code": type(exc).__name__,
