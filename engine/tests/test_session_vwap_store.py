@@ -64,7 +64,7 @@ def test_v11_database_migrates_to_v15_without_losing_existing_data(tmp_path):
     connection = sqlite3.connect(tmp_path / "legacy-v11.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-5]) == 11
+        assert migrate_database(connection, migrations=MIGRATIONS[:-6]) == 11
         connection.execute(
             """INSERT INTO paper_portfolios(portfolio_id, currency)
             VALUES ('paper-main', 'USDT')"""
