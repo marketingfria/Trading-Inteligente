@@ -19,6 +19,13 @@ from trading_engine.holdout_evaluation import (
     evaluate_authenticated_holdout,
 )
 from trading_engine.source_manifest import sign_source_dataset_manifest
+from trading_engine.selection_evidence import (
+    SelectionCandidate,
+    SelectionCriterion,
+    SelectionRule,
+    build_selection_evidence,
+)
+from trading_engine.selection_evidence_store import SQLiteSelectionEvidenceStore
 from trading_engine.trusted_keys import SQLiteTrustedKeyStore
 from trading_engine.walk_forward_runner import run_walk_forward_backtest
 
@@ -75,15 +82,40 @@ def _setup(tmp_path):
         minimum_observations=2,
         minimum_ratio_observations=2,
     )
+    selection_store = SQLiteSelectionEvidenceStore(tmp_path / "selection.sqlite3")
+    evidence = build_selection_evidence(
+        authenticated.plan,
+        development_split_sha256=authenticated.development_set.split_sha256,
+        rule=SelectionRule(
+            rule_id="test-max-median-return",
+            version="1",
+            criteria=(SelectionCriterion(metric="median_return", direction="MAX"),),
+        ),
+        candidates=(
+            SelectionCandidate(
+                candidate_id="baseline-no-signal-candidate",
+                strategy_id="baseline-no-signal",
+                implementation_version="1.0.0",
+                parameters_json="{}",
+                evaluation=development_run.evaluation,
+            ),
+        ),
+    )
+    selection_store.save(
+        evidence,
+        authenticated.plan,
+        development_split_sha256=authenticated.development_set.split_sha256,
+    )
     config = FrozenStrategyConfig(
         strategy_id="baseline-no-signal",
         implementation_version="1.0.0",
         parameters_json="{}",
         development_dataset_sha256=authenticated.development_set.dataset.manifest.content_sha256,
         development_split_sha256=authenticated.development_set.split_sha256,
-        selection_evidence_sha256=development_run.evaluation.evaluation_sha256,
+        selection_evidence_sha256=evidence.evidence_sha256,
+        development_evaluation_sha256=development_run.evaluation.evaluation_sha256,
     )
-    return authenticated, key_store, config, development_run.evaluation
+    return authenticated, key_store, config, development_run.evaluation, selection_store
 
 
 class FrozenNoSignal:
@@ -102,7 +134,7 @@ class AdjustableStrategy(FrozenNoSignal):
         raise AssertionError("El holdout nunca debe llamar fit().")
 
 
-def _evaluate(authenticated, key_store, config, development_evaluation, store, strategy=None):
+def _evaluate(authenticated, key_store, config, development_evaluation, store, selection_store, selection_store, strategy=None):
     return evaluate_authenticated_holdout(
         authenticated,
         strategy or FrozenNoSignal(config),
@@ -110,6 +142,7 @@ def _evaluate(authenticated, key_store, config, development_evaluation, store, s
         development_evaluation,
         trusted_key_store=key_store,
         evaluation_store=store,
+        selection_evidence_store=selection_store,
         starting_cash=Decimal("1000"),
         costs=CostModel(
             fee_bps_per_side=Decimal("0"),
@@ -120,11 +153,11 @@ def _evaluate(authenticated, key_store, config, development_evaluation, store, s
 
 
 def test_holdout_is_evaluated_once_and_only_summary_is_returned(tmp_path):
-    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    authenticated, key_store, config, development_evaluation, selection_store = _setup(tmp_path)
     database = tmp_path / "holdout.sqlite3"
     store = SQLiteHoldoutEvaluationStore(database)
 
-    report = _evaluate(authenticated, key_store, config, development_evaluation, store)
+    report = _evaluate(authenticated, key_store, config, development_evaluation, store, selection_store)
 
     assert report.holdout_dataset_sha256 == authenticated.holdout_set.dataset.manifest.content_sha256
     assert report.source_manifest_sha256
@@ -144,22 +177,22 @@ def test_holdout_is_evaluated_once_and_only_summary_is_returned(tmp_path):
 
     restarted = SQLiteHoldoutEvaluationStore(database)
     with pytest.raises(HoldoutAlreadyConsumed, match="ya fue consumido"):
-        _evaluate(authenticated, key_store, config, development_evaluation, restarted)
+        _evaluate(authenticated, key_store, config, development_evaluation, restarted, selection_store)
 
 
 def test_holdout_rejects_strategy_that_can_fit(tmp_path):
-    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    authenticated, key_store, config, development_evaluation, selection_store = _setup(tmp_path)
     store = SQLiteHoldoutEvaluationStore(tmp_path / "holdout.sqlite3")
     strategy = AdjustableStrategy(config)
 
     with pytest.raises(HoldoutEvaluationError, match="no admite estrategias"):
-        _evaluate(authenticated, key_store, config, development_evaluation, store, strategy)
+        _evaluate(authenticated, key_store, config, development_evaluation, store, selection_store, strategy)
 
     assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
 
 
 def test_holdout_rejects_configuration_not_bound_to_development(tmp_path):
-    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    authenticated, key_store, config, development_evaluation, selection_store = _setup(tmp_path)
     store = SQLiteHoldoutEvaluationStore(tmp_path / "holdout.sqlite3")
     wrong = FrozenStrategyConfig(
         strategy_id=config.strategy_id,
@@ -168,6 +201,7 @@ def test_holdout_rejects_configuration_not_bound_to_development(tmp_path):
         development_dataset_sha256="b" * 64,
         development_split_sha256=config.development_split_sha256,
         selection_evidence_sha256=config.selection_evidence_sha256,
+        development_evaluation_sha256=config.development_evaluation_sha256,
     )
     strategy = FrozenNoSignal(wrong)
 
@@ -178,7 +212,7 @@ def test_holdout_rejects_configuration_not_bound_to_development(tmp_path):
 
 
 def test_holdout_claim_remains_consumed_if_strategy_fails_after_claim(tmp_path):
-    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    authenticated, key_store, config, development_evaluation, selection_store = _setup(tmp_path)
     store = SQLiteHoldoutEvaluationStore(tmp_path / "holdout.sqlite3")
 
     class FailingFrozenStrategy(FrozenNoSignal):
@@ -187,13 +221,13 @@ def test_holdout_claim_remains_consumed_if_strategy_fails_after_claim(tmp_path):
 
     with pytest.raises(HoldoutEvaluationError, match="después de consumir"):
         _evaluate(
-            authenticated, key_store, config, development_evaluation, store,
+            authenticated, key_store, config, development_evaluation, store, selection_store,
             FailingFrozenStrategy(config),
         )
 
     assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) == (None, None)
     with pytest.raises(HoldoutAlreadyConsumed):
-        _evaluate(authenticated, key_store, config, development_evaluation, store)
+        _evaluate(authenticated, key_store, config, development_evaluation, store, selection_store)
 
 
 def test_holdout_store_rejects_memory_database_and_bad_hash(tmp_path):
@@ -216,7 +250,7 @@ def test_holdout_store_rejects_memory_database_and_bad_hash(tmp_path):
 
 
 def test_holdout_rejects_strategy_identity_mismatch_before_claim(tmp_path):
-    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    authenticated, key_store, config, development_evaluation, selection_store = _setup(tmp_path)
     store = SQLiteHoldoutEvaluationStore(tmp_path / "holdout.sqlite3")
 
     class MismatchedStrategy(FrozenNoSignal):
@@ -226,14 +260,14 @@ def test_holdout_rejects_strategy_identity_mismatch_before_claim(tmp_path):
 
     with pytest.raises(HoldoutEvaluationError, match="identidad y parámetros"):
         _evaluate(
-            authenticated, key_store, config, development_evaluation, store,
+            authenticated, key_store, config, development_evaluation, store, selection_store,
             MismatchedStrategy(config),
         )
     assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
 
 
 def test_holdout_rejects_walk_forward_evidence_modified_after_hashing(tmp_path):
-    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    authenticated, key_store, config, development_evaluation, selection_store = _setup(tmp_path)
     store = SQLiteHoldoutEvaluationStore(tmp_path / "tampered-evidence.sqlite3")
     tampered = replace(
         development_evaluation,
@@ -241,13 +275,13 @@ def test_holdout_rejects_walk_forward_evidence_modified_after_hashing(tmp_path):
     )
 
     with pytest.raises(HoldoutEvaluationError, match="integridad"):
-        _evaluate(authenticated, key_store, config, tampered, store)
+        _evaluate(authenticated, key_store, config, tampered, store, selection_store)
 
     assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
 
 
 def test_holdout_rejects_selection_evidence_from_another_evaluation(tmp_path):
-    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    authenticated, key_store, config, development_evaluation, selection_store = _setup(tmp_path)
     store = SQLiteHoldoutEvaluationStore(tmp_path / "holdout.sqlite3")
     unrelated = FrozenStrategyConfig(
         strategy_id=config.strategy_id,
@@ -256,10 +290,11 @@ def test_holdout_rejects_selection_evidence_from_another_evaluation(tmp_path):
         development_dataset_sha256=config.development_dataset_sha256,
         development_split_sha256=config.development_split_sha256,
         selection_evidence_sha256="b" * 64,
+        development_evaluation_sha256=config.development_evaluation_sha256,
     )
     with pytest.raises(HoldoutEvaluationError, match="walk-forward válida"):
         _evaluate(
-            authenticated, key_store, unrelated, development_evaluation, store,
+            authenticated, key_store, unrelated, development_evaluation, store, selection_store,
             FrozenNoSignal(unrelated),
         )
     assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
@@ -318,7 +353,7 @@ def test_two_processes_cannot_claim_the_same_holdout(tmp_path):
 
 
 def test_holdout_remains_consumed_if_failure_occurs_before_claim(tmp_path):
-    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    authenticated, key_store, config, development_evaluation, selection_store = _setup(tmp_path)
     store = SQLiteHoldoutEvaluationStore(tmp_path / "before-claim.sqlite3")
 
     class InvalidFrozenStrategy(FrozenNoSignal):
@@ -328,7 +363,7 @@ def test_holdout_remains_consumed_if_failure_occurs_before_claim(tmp_path):
 
     with pytest.raises(HoldoutEvaluationError, match="huella de configuración"):
         _evaluate(
-            authenticated, key_store, config, development_evaluation, store,
+            authenticated, key_store, config, development_evaluation, store, selection_store,
             InvalidFrozenStrategy(config),
         )
 
@@ -336,7 +371,7 @@ def test_holdout_remains_consumed_if_failure_occurs_before_claim(tmp_path):
 
 
 def test_holdout_stays_consumed_if_completion_fails_after_evaluation(tmp_path, monkeypatch):
-    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    authenticated, key_store, config, development_evaluation, selection_store = _setup(tmp_path)
     store = SQLiteHoldoutEvaluationStore(tmp_path / "before-complete.sqlite3")
 
     def fail_complete(*, holdout_sha256, report_sha256):
@@ -344,12 +379,12 @@ def test_holdout_stays_consumed_if_completion_fails_after_evaluation(tmp_path, m
 
     monkeypatch.setattr(store, "complete", fail_complete)
     with pytest.raises(RuntimeError, match="interruption"):
-        _evaluate(authenticated, key_store, config, development_evaluation, store)
+        _evaluate(authenticated, key_store, config, development_evaluation, store, selection_store)
 
     holdout_sha256 = authenticated.holdout_set.dataset.manifest.content_sha256
     assert store.receipt(holdout_sha256) == (None, None)
     with pytest.raises(HoldoutAlreadyConsumed):
-        _evaluate(authenticated, key_store, config, development_evaluation, store)
+        _evaluate(authenticated, key_store, config, development_evaluation, store, selection_store)
 
 
 def test_holdout_store_fails_closed_on_corrupt_sqlite_file(tmp_path):
@@ -361,10 +396,10 @@ def test_holdout_store_fails_closed_on_corrupt_sqlite_file(tmp_path):
 
 
 def test_holdout_receipt_rejects_inconsistent_completion_metadata(tmp_path):
-    authenticated, key_store, config, development_evaluation = _setup(tmp_path)
+    authenticated, key_store, config, development_evaluation, selection_store = _setup(tmp_path)
     database = tmp_path / "inconsistent-receipt.sqlite3"
     store = SQLiteHoldoutEvaluationStore(database)
-    report = _evaluate(authenticated, key_store, config, development_evaluation, store)
+    report = _evaluate(authenticated, key_store, config, development_evaluation, store, selection_store)
 
     with sqlite3.connect(database) as connection:
         connection.execute(
