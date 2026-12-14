@@ -50,6 +50,18 @@ def _decimal(value, field: str, *, allow_zero: bool = False) -> str:
     return rendered
 
 
+def _filter_bool(value, field: str) -> int:
+    if not isinstance(value, bool):
+        raise PublicMarketRulesError(f"{field} debe ser booleano.")
+    return int(value)
+
+
+def _filter_minutes(value, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise PublicMarketRulesError(f"{field} no es válido.")
+    return value
+
+
 def parse_binance_spot_market_rule(raw_payload: bytes, symbol: str, *, captured_at: str | None = None) -> dict:
     """Parse one exchangeInfo symbol into exact filter values; never approve it."""
     if not isinstance(symbol, str) or _SYMBOL.fullmatch(symbol) is None or not symbol.endswith("USDT"):
@@ -108,10 +120,44 @@ def parse_binance_spot_market_rule(raw_payload: bytes, symbol: str, *, captured_
     if percent is not None:
         up = _decimal(percent.get("multiplierUp"), "multiplierUp")
         down = _decimal(percent.get("multiplierDown"), "multiplierDown")
-        mins = percent.get("avgPriceMins")
-        if isinstance(mins, bool) or not isinstance(mins, int) or mins < 0:
-            raise PublicMarketRulesError("avgPriceMins no es válido.")
+        mins = _filter_minutes(percent.get("avgPriceMins"), "PERCENT_PRICE.avgPriceMins")
         percent_fields = (up, down, mins)
+
+    market_lot = by_type.get("MARKET_LOT_SIZE")
+    market_lot_fields = (None, None, None)
+    if market_lot is not None:
+        market_lot_fields = (
+            _decimal(market_lot.get("stepSize"), "MARKET_LOT_SIZE.stepSize"),
+            _decimal(market_lot.get("minQty"), "MARKET_LOT_SIZE.minQty"),
+            _decimal(market_lot.get("maxQty"), "MARKET_LOT_SIZE.maxQty"),
+        )
+        if (Decimal(market_lot_fields[0]) <= 0
+                or Decimal(market_lot_fields[2]) < Decimal(market_lot_fields[1])):
+            raise PublicMarketRulesError("MARKET_LOT_SIZE tiene límites incoherentes.")
+
+    notional_type = "MIN_NOTIONAL" if "MIN_NOTIONAL" in by_type else "NOTIONAL"
+    notional_avg = _filter_minutes(notional.get("avgPriceMins"), f"{notional_type}.avgPriceMins")
+    if notional_type == "MIN_NOTIONAL":
+        apply_min_market = _filter_bool(notional.get("applyToMarket"), "MIN_NOTIONAL.applyToMarket")
+        apply_max_market = None
+        notional_max = None
+    else:
+        apply_min_market = _filter_bool(notional.get("applyMinToMarket"), "NOTIONAL.applyMinToMarket")
+        apply_max_market = _filter_bool(notional.get("applyMaxToMarket"), "NOTIONAL.applyMaxToMarket")
+        notional_max = _decimal(notional.get("maxNotional"), "NOTIONAL.maxNotional")
+        if Decimal(notional_max) < Decimal(fields["min_notional"]):
+            raise PublicMarketRulesError("NOTIONAL.maxNotional es inferior a minNotional.")
+
+    by_side = by_type.get("PERCENT_PRICE_BY_SIDE")
+    by_side_fields = (None, None, None, None, None)
+    if by_side is not None:
+        by_side_fields = (
+            _decimal(by_side.get("bidMultiplierUp"), "PERCENT_PRICE_BY_SIDE.bidMultiplierUp"),
+            _decimal(by_side.get("bidMultiplierDown"), "PERCENT_PRICE_BY_SIDE.bidMultiplierDown"),
+            _decimal(by_side.get("askMultiplierUp"), "PERCENT_PRICE_BY_SIDE.askMultiplierUp"),
+            _decimal(by_side.get("askMultiplierDown"), "PERCENT_PRICE_BY_SIDE.askMultiplierDown"),
+            _filter_minutes(by_side.get("avgPriceMins"), "PERCENT_PRICE_BY_SIDE.avgPriceMins"),
+        )
     timestamp = captured_at or _utc_now()
     try:
         parsed_time = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
@@ -127,6 +173,20 @@ def parse_binance_spot_market_rule(raw_payload: bytes, symbol: str, *, captured_
         "percent_price_multiplier_up": percent_fields[0],
         "percent_price_multiplier_down": percent_fields[1],
         "percent_price_avg_price_mins": percent_fields[2],
+        "filter_contract_version": 2,
+        "market_lot_step_size": market_lot_fields[0],
+        "market_lot_min_quantity": market_lot_fields[1],
+        "market_lot_max_quantity": market_lot_fields[2],
+        "notional_filter_type": notional_type,
+        "notional_max": notional_max,
+        "notional_apply_min_to_market": apply_min_market,
+        "notional_apply_max_to_market": apply_max_market,
+        "notional_avg_price_mins": notional_avg,
+        "percent_price_by_side_bid_multiplier_up": by_side_fields[0],
+        "percent_price_by_side_bid_multiplier_down": by_side_fields[1],
+        "percent_price_by_side_ask_multiplier_up": by_side_fields[2],
+        "percent_price_by_side_ask_multiplier_down": by_side_fields[3],
+        "percent_price_by_side_avg_price_mins": by_side_fields[4],
         "validation_status": "PENDING", "status": "DRAFT",
     }
 
@@ -159,8 +219,51 @@ class SQLiteMarketRulesStore:
             raise LocalMarketRulesError("Proveedor o quote currency no admitido.")
         if rule.get("status") != "DRAFT" or rule.get("validation_status") != "PENDING":
             raise LocalMarketRulesError("Las reglas capturadas deben permanecer DRAFT/PENDING.")
+        if rule.get("filter_contract_version") != 2:
+            raise LocalMarketRulesError("La captura no contiene el contrato completo de filtros Spot.")
         numeric = {key: _decimal(rule[key], key, allow_zero=key in ("min_price", "max_price"))
                    for key in ("tick_size", "min_price", "max_price", "step_size", "min_quantity", "max_quantity", "min_notional")}
+        market_lot_values = tuple(rule.get(key) for key in (
+            "market_lot_step_size", "market_lot_min_quantity", "market_lot_max_quantity"))
+        if any(value is not None for value in market_lot_values):
+            if not all(value is not None for value in market_lot_values):
+                raise LocalMarketRulesError("MARKET_LOT_SIZE está incompleto.")
+            market_lot_values = tuple(_decimal(value, key) for value, key in zip(
+                market_lot_values, ("MARKET_LOT_SIZE.stepSize", "MARKET_LOT_SIZE.minQty", "MARKET_LOT_SIZE.maxQty")))
+            if Decimal(market_lot_values[0]) <= 0 or Decimal(market_lot_values[2]) < Decimal(market_lot_values[1]):
+                raise LocalMarketRulesError("MARKET_LOT_SIZE tiene límites incoherentes.")
+        notional_type = rule.get("notional_filter_type")
+        if notional_type not in ("MIN_NOTIONAL", "NOTIONAL"):
+            raise LocalMarketRulesError("El tipo de filtro notional no es válido.")
+        notional_avg = rule.get("notional_avg_price_mins")
+        if isinstance(notional_avg, bool) or not isinstance(notional_avg, int) or notional_avg < 0:
+            raise LocalMarketRulesError("notional_avg_price_mins no es válido.")
+        apply_min = rule.get("notional_apply_min_to_market")
+        apply_max = rule.get("notional_apply_max_to_market")
+        if not isinstance(apply_min, int) or isinstance(apply_min, bool) or apply_min not in (0, 1):
+            raise LocalMarketRulesError("La aplicación del mínimo notional a MARKET no es válida.")
+        if notional_type == "MIN_NOTIONAL":
+            if apply_max is not None or rule.get("notional_max") is not None:
+                raise LocalMarketRulesError("MIN_NOTIONAL no admite límite máximo.")
+        else:
+            if not isinstance(apply_max, int) or isinstance(apply_max, bool) or apply_max not in (0, 1):
+                raise LocalMarketRulesError("La aplicación del máximo notional a MARKET no es válida.")
+            maximum = Decimal(_decimal(rule.get("notional_max"), "NOTIONAL.maxNotional"))
+            if maximum < Decimal(numeric["min_notional"]):
+                raise LocalMarketRulesError("NOTIONAL.maxNotional es inferior a minNotional.")
+        by_side_keys = (
+            "percent_price_by_side_bid_multiplier_up", "percent_price_by_side_bid_multiplier_down",
+            "percent_price_by_side_ask_multiplier_up", "percent_price_by_side_ask_multiplier_down",
+            "percent_price_by_side_avg_price_mins",
+        )
+        by_side_values = tuple(rule.get(key) for key in by_side_keys)
+        if any(value is not None for value in by_side_values):
+            if not all(value is not None for value in by_side_values):
+                raise LocalMarketRulesError("PERCENT_PRICE_BY_SIDE está incompleto.")
+            for key, value in zip(by_side_keys[:4], by_side_values[:4]):
+                _decimal(value, key)
+            if isinstance(by_side_values[4], bool) or not isinstance(by_side_values[4], int) or by_side_values[4] < 0:
+                raise LocalMarketRulesError("PERCENT_PRICE_BY_SIDE.avgPriceMins no es válido.")
         percent_up = rule.get("percent_price_multiplier_up")
         percent_down = rule.get("percent_price_multiplier_down")
         percent_mins = rule.get("percent_price_avg_price_mins")
@@ -184,12 +287,19 @@ class SQLiteMarketRulesStore:
                 rule["captured_at"], numeric["tick_size"], numeric["min_price"], numeric["max_price"],
                 numeric["step_size"], numeric["min_quantity"], numeric["max_quantity"], numeric["min_notional"],
                 percent_up, percent_down, percent_mins,
+                2, *market_lot_values, notional_type, rule.get("notional_max"),
+                apply_min, apply_max, notional_avg, *by_side_values,
             )
             if existing is not None and tuple(existing[k] for k in (
                 "symbol","quote_currency","base_asset","provider","source_reference","captured_at",
                 "tick_size","min_price","max_price","step_size","min_quantity","max_quantity",
                 "min_notional","percent_price_multiplier_up","percent_price_multiplier_down",
-                "percent_price_avg_price_mins")) == values:
+                "percent_price_avg_price_mins","filter_contract_version","market_lot_step_size",
+                "market_lot_min_quantity","market_lot_max_quantity","notional_filter_type","notional_max",
+                "notional_apply_min_to_market","notional_apply_max_to_market","notional_avg_price_mins",
+                "percent_price_by_side_bid_multiplier_up","percent_price_by_side_bid_multiplier_down",
+                "percent_price_by_side_ask_multiplier_up","percent_price_by_side_ask_multiplier_down",
+                "percent_price_by_side_avg_price_mins")) == values:
                 connection.commit()
                 return dict(existing)
             version = 1 if existing is None else int(existing["version"]) + 1
@@ -199,8 +309,13 @@ class SQLiteMarketRulesStore:
                 (rule_id,symbol,quote_currency,base_asset,version,provider,source_reference,captured_at,
                  tick_size,min_price,max_price,step_size,min_quantity,max_quantity,min_notional,
                  percent_price_multiplier_up,percent_price_multiplier_down,percent_price_avg_price_mins,
+                 filter_contract_version,market_lot_step_size,market_lot_min_quantity,market_lot_max_quantity,
+                 notional_filter_type,notional_max,notional_apply_min_to_market,notional_apply_max_to_market,
+                 notional_avg_price_mins,percent_price_by_side_bid_multiplier_up,
+                 percent_price_by_side_bid_multiplier_down,percent_price_by_side_ask_multiplier_up,
+                 percent_price_by_side_ask_multiplier_down,percent_price_by_side_avg_price_mins,
                  validation_status,status,created_at,approved_at,approved_by,approval_reason)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'PENDING','DRAFT',?,NULL,NULL,NULL)""",
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'PENDING','DRAFT',?,NULL,NULL,NULL)""",
                 (rule_id, rule["symbol"], "USDT", rule["base_asset"], version, rule["provider"],
                  rule["source_reference"], rule["captured_at"], numeric["tick_size"], numeric["min_price"],
                  numeric["max_price"], numeric["step_size"], numeric["min_quantity"], numeric["max_quantity"],
