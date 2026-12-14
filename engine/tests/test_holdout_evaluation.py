@@ -293,13 +293,25 @@ def test_holdout_rejects_selection_evidence_from_another_evaluation(tmp_path):
         selection_evidence_sha256="b" * 64,
         development_evaluation_sha256=config.development_evaluation_sha256,
     )
-    with pytest.raises(HoldoutEvaluationError, match="walk-forward válida"):
+    with pytest.raises(HoldoutEvaluationError, match="evidencia completa"):
         _evaluate(
             authenticated, key_store, unrelated, development_evaluation, store, selection_store,
             FrozenNoSignal(unrelated),
         )
     assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
 
+
+
+def test_holdout_rejects_strategy_that_is_not_the_selected_candidate(tmp_path):
+    authenticated, key_store, config, development_evaluation, selection_store = _setup(tmp_path)
+    store = SQLiteHoldoutEvaluationStore(tmp_path / "wrong-candidate.sqlite3")
+    wrong = replace(config, strategy_id="different-strategy")
+    with pytest.raises(HoldoutEvaluationError, match="candidato ganador"):
+        _evaluate(
+            authenticated, key_store, wrong, development_evaluation, store, selection_store,
+            FrozenNoSignal(wrong),
+        )
+    assert store.receipt(authenticated.holdout_set.dataset.manifest.content_sha256) is None
 
 def _claim_in_separate_process(database_path, barrier, result_queue, holdout_sha256):
     store = SQLiteHoldoutEvaluationStore(database_path)
