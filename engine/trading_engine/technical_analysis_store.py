@@ -163,11 +163,19 @@ class SQLiteTechnicalAnalysisStore:
     def __init__(self, database_path: str | Path):
         self.database_path = str(database_path)
 
-    def save(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+    def save(
+        self, snapshot: dict[str, Any], *, task_id: str | None = None,
+        connection: sqlite3.Connection | None = None,
+    ) -> dict[str, Any]:
         item = _validate_snapshot(snapshot)
-        connection = connect_local_database(self.database_path, timeout_seconds=15.0)
+        if task_id is not None and (not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128):
+            raise TechnicalAnalysisStoreError("Identificador de tarea no válido.")
+        owns_connection = connection is None
+        connection = connection or connect_local_database(self.database_path, timeout_seconds=15.0)
         try:
-            connection.execute("BEGIN IMMEDIATE")
+            if owns_connection:
+                connection.execute("BEGIN IMMEDIATE")
+            item["task_id"] = task_id
             connection.execute(
                 """INSERT INTO market_analysis_latest (
                     provider, symbol, interval, status, bar_count, last_closed_at,
@@ -178,7 +186,7 @@ class SQLiteTechnicalAnalysisStore:
                     volume_base_last, volume_base_sma20_previous, relative_volume20,
                     volume_status, range_high20, range_low20, range_position,
                     atr_percent, bollinger_bandwidth_percent, directional_structure,
-                    directional_pressure, calculated_at
+                    directional_pressure, calculated_at, task_id
                 ) VALUES (
                     :provider, :symbol, :interval, :status, :bar_count, :last_closed_at,
                     :last_close, :rsi_14, :ema_12, :ema_26, :macd_12_26,
@@ -188,7 +196,7 @@ class SQLiteTechnicalAnalysisStore:
                     :volume_base_last, :volume_base_sma20_previous, :relative_volume20,
                     :volume_status, :range_high20, :range_low20, :range_position,
                     :atr_percent, :bollinger_bandwidth_percent, :directional_structure,
-                    :directional_pressure, :calculated_at
+                    :directional_pressure, :calculated_at, :task_id
                 )
                 ON CONFLICT(provider, symbol, interval) DO UPDATE SET
                     status=excluded.status, bar_count=excluded.bar_count,
@@ -214,18 +222,20 @@ class SQLiteTechnicalAnalysisStore:
                     directional_structure=excluded.directional_structure,
                     directional_pressure=excluded.directional_pressure,
                     calculated_at=excluded.calculated_at,
-                    capture_id=NULL, captured_at=NULL
+                    capture_id=NULL, captured_at=NULL, task_id=excluded.task_id
                 WHERE excluded.last_closed_at > market_analysis_latest.last_closed_at""",
                 item,
             )
-            connection.commit()
+            if owns_connection:
+                connection.commit()
             return self.snapshot(item["symbol"], item["interval"], connection=connection)
         except Exception:
-            if connection.in_transaction:
+            if owns_connection and connection.in_transaction:
                 connection.rollback()
             raise
         finally:
-            connection.close()
+            if owns_connection:
+                connection.close()
 
 
     def save_batch(
@@ -234,6 +244,8 @@ class SQLiteTechnicalAnalysisStore:
         *,
         capture_id: str,
         captured_at: str,
+        task_id: str | None = None,
+        connection: sqlite3.Connection | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Atomically persist a coherent 1m/5m/15m capture or persist nothing."""
         from datetime import datetime
@@ -254,6 +266,8 @@ class SQLiteTechnicalAnalysisStore:
         if not isinstance(snapshots, (tuple, list)) or len(snapshots) != 3:
             raise TechnicalAnalysisStoreError("El lote debe contener exactamente 1m, 5m y 15m.")
         capture_id = capture_id.strip()
+        if task_id is not None and (not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128):
+            raise TechnicalAnalysisStoreError("Identificador de tarea no válido.")
         items = [_validate_snapshot(item) for item in snapshots]
         if any(
             datetime.fromisoformat(item["last_closed_at"].replace("Z", "+00:00"))
@@ -269,9 +283,11 @@ class SQLiteTechnicalAnalysisStore:
             raise TechnicalAnalysisStoreError("Todos los intervalos deben pertenecer al mismo símbolo.")
         items.sort(key=lambda item: ("1m", "5m", "15m").index(item["interval"]))
 
-        connection = connect_local_database(self.database_path, timeout_seconds=15.0)
+        owns_connection = connection is None
+        connection = connection or connect_local_database(self.database_path, timeout_seconds=15.0)
         try:
-            connection.execute("BEGIN IMMEDIATE")
+            if owns_connection:
+                connection.execute("BEGIN IMMEDIATE")
             # Check every interval before writing any of them. A single stale member
             # invalidates the entire capture, avoiding mixed-generation rows.
             for item in items:
@@ -286,7 +302,7 @@ class SQLiteTechnicalAnalysisStore:
                     )
 
             for item in items:
-                item = {**item, "capture_id": capture_id, "captured_at": normalized_capture}
+                item = {**item, "capture_id": capture_id, "captured_at": normalized_capture, "task_id": task_id}
                 connection.execute(
                     """INSERT INTO market_analysis_latest (
                         provider, symbol, interval, status, bar_count, last_closed_at,
@@ -297,7 +313,7 @@ class SQLiteTechnicalAnalysisStore:
                         volume_base_last, volume_base_sma20_previous, relative_volume20,
                         volume_status, range_high20, range_low20, range_position,
                         atr_percent, bollinger_bandwidth_percent, directional_structure,
-                        directional_pressure, calculated_at, capture_id, captured_at
+                        directional_pressure, calculated_at, capture_id, captured_at, task_id
                     ) VALUES (
                         :provider, :symbol, :interval, :status, :bar_count, :last_closed_at,
                         :last_close, :rsi_14, :ema_12, :ema_26, :macd_12_26,
@@ -307,7 +323,7 @@ class SQLiteTechnicalAnalysisStore:
                         :volume_base_last, :volume_base_sma20_previous, :relative_volume20,
                         :volume_status, :range_high20, :range_low20, :range_position,
                         :atr_percent, :bollinger_bandwidth_percent, :directional_structure,
-                        :directional_pressure, :calculated_at, :capture_id, :captured_at
+                        :directional_pressure, :calculated_at, :capture_id, :captured_at, :task_id
                     )
                     ON CONFLICT(provider, symbol, interval) DO UPDATE SET
                         status=excluded.status, bar_count=excluded.bar_count,
@@ -333,21 +349,24 @@ class SQLiteTechnicalAnalysisStore:
                         directional_structure=excluded.directional_structure,
                         directional_pressure=excluded.directional_pressure,
                         calculated_at=excluded.calculated_at,
-                        capture_id=excluded.capture_id, captured_at=excluded.captured_at
+                        capture_id=excluded.capture_id, captured_at=excluded.captured_at,
+                        task_id=excluded.task_id
                     WHERE excluded.last_closed_at > market_analysis_latest.last_closed_at""",
                     item,
                 )
-            connection.commit()
+            if owns_connection:
+                connection.commit()
             return tuple(
                 self.snapshot(items[0]["symbol"], interval, connection=connection)
                 for interval in ("1m", "5m", "15m")
             )
         except Exception:
-            if connection.in_transaction:
+            if owns_connection and connection.in_transaction:
                 connection.rollback()
             raise
         finally:
-            connection.close()
+            if owns_connection:
+                connection.close()
 
     def snapshot_batch(
         self, symbol: str, *, now: datetime | None = None,
@@ -468,7 +487,7 @@ class SQLiteTechnicalAnalysisStore:
                           volume_base_last, volume_base_sma20_previous, relative_volume20,
                           volume_status, range_high20, range_low20, range_position,
                           atr_percent, bollinger_bandwidth_percent,
-                          directional_structure, directional_pressure, calculated_at, capture_id, captured_at
+                          directional_structure, directional_pressure, calculated_at, capture_id, captured_at, task_id
                    FROM market_analysis_latest
                    WHERE provider='BINANCE_SPOT' AND symbol=? AND interval=?""",
                 (symbol, interval),
