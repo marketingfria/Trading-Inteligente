@@ -140,8 +140,8 @@ def run_probe(private_data_dir: str) -> str:
                 raise RuntimeError("La base PAPER no activó WAL en Android.")
             if paper_connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
                 raise RuntimeError("La base PAPER no activó claves foráneas.")
-            if paper_connection.execute("PRAGMA user_version").fetchone()[0] != 15:
-                raise RuntimeError("La versión de la base PAPER no es 15.")
+            if paper_connection.execute("PRAGMA user_version").fetchone()[0] != 16:
+                raise RuntimeError("La versión de la base PAPER no es 16.")
             previous_marker = paper_connection.execute(
                 "SELECT value FROM paper_store_metadata WHERE key = ?",
                 ("android_smoke_marker",),
@@ -171,7 +171,7 @@ def run_probe(private_data_dir: str) -> str:
                 raise RuntimeError("La base PAPER no conservó datos tras cerrar y reabrir.")
             if reopened_paper.execute(
                 "SELECT COUNT(*) FROM paper_schema_migrations"
-            ).fetchone()[0] != 15:
+            ).fetchone()[0] != 16:
                 raise RuntimeError("El historial de migraciones PAPER no coincide al reabrir la base.")
         finally:
             reopened_paper.close()
