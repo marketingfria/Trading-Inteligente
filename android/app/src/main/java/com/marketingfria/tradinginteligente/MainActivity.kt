@@ -18,6 +18,15 @@ import java.math.BigDecimal
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
+    private companion object {
+        // Work belongs to the Android process, not to an Activity instance.
+        // Recreating the screen must not interrupt an in-flight local PAPER task.
+        private val worker = Executors.newSingleThreadExecutor()
+        @Volatile
+        private var localTaskRecoveryChecked = false
+        private val localTaskRecoveryLock = Any()
+    }
+
     private lateinit var content: LinearLayout
     private lateinit var engineValue: TextView
     private lateinit var diagnosticValue: TextView
@@ -48,7 +57,6 @@ class MainActivity : Activity() {
     private lateinit var sessionVwapButton: Button
     private lateinit var orderButton: Button
     private lateinit var cancelOrderButton: Button
-    private val worker = Executors.newSingleThreadExecutor()
     private var dashboardAvailable = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -267,6 +275,12 @@ class MainActivity : Activity() {
             val result = runCatching {
                 val module = Python.getInstance().getModule("trading_engine.android_app")
                 module.callAttr("prepare_local_database", filesDir.absolutePath)
+                synchronized(localTaskRecoveryLock) {
+                    if (!localTaskRecoveryChecked) {
+                        module.callAttr("recover_interrupted_local_tasks", filesDir.absolutePath)
+                        localTaskRecoveryChecked = true
+                    }
+                }
                 readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
             }
             runOnUiThread {
@@ -803,7 +817,23 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun localTaskRequestId(key: String): String {
+        val preferences = getSharedPreferences("local_task_requests", MODE_PRIVATE)
+        val existing = preferences.getString(key, null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = UUID.randomUUID().toString()
+        preferences.edit().putString(key, created).commit()
+        return created
+    }
+
+    private fun clearLocalTaskRequestId(key: String) {
+        getSharedPreferences("local_task_requests", MODE_PRIVATE)
+            .edit().remove(key).commit()
+    }
+
     private fun analyzeMarketHistory() {
+        val requestKey = "technical-analysis-btcusdt-1m"
+        val requestId = localTaskRequestId(requestKey)
         setBusy(true)
         technicalValue.text = "Descargando y validando velas públicas…"
         worker.execute {
@@ -815,9 +845,15 @@ class MainActivity : Activity() {
                         filesDir.absolutePath,
                         "BTCUSDT",
                         "1m",
-                        500
+                        500,
+                        requestId
                     ).toString()
                 )
+                if (response.optString("task_status") in setOf(
+                        "COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"
+                    )) {
+                    clearLocalTaskRequestId(requestKey)
+                }
                 val dashboard = readDashboardSnapshot {
                     JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
                 }
@@ -845,6 +881,8 @@ class MainActivity : Activity() {
 
 
     private fun analyzeMultiTimeframeMarketHistory() {
+        val requestKey = "technical-analysis-btcusdt-multitimeframe"
+        val requestId = localTaskRequestId(requestKey)
         setBusy(true)
         multiTimeframeValue.text = "Descargando y validando 500 velas cerradas por intervalo…"
         worker.execute {
@@ -855,9 +893,15 @@ class MainActivity : Activity() {
                         "fetch_and_analyze_market_history_multi_interval",
                         filesDir.absolutePath,
                         "BTCUSDT",
-                        500
+                        500,
+                        requestId
                     ).toString()
                 )
+                if (response.optString("task_status") in setOf(
+                        "COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"
+                    )) {
+                    clearLocalTaskRequestId(requestKey)
+                }
                 val dashboard = readDashboardSnapshot {
                     JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
                 }
@@ -1303,8 +1347,4 @@ class MainActivity : Activity() {
         cancelOrderButton.isEnabled = !busy && dashboardAvailable && cancelOrderButton.isEnabled
     }
 
-    override fun onDestroy() {
-        worker.shutdownNow()
-        super.onDestroy()
-    }
 }

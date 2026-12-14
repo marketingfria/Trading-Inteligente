@@ -548,6 +548,66 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             "ALTER TABLE market_analysis_latest ADD COLUMN captured_at TEXT",
         ),
     ),
+    SQLiteMigration(
+        version=16,
+        name="persist_local_interrupted_task_registry",
+        statements=(
+            """CREATE TABLE paper_local_tasks (
+                task_id TEXT PRIMARY KEY NOT NULL,
+                task_type TEXT NOT NULL CHECK (task_type IN (
+                    'MARKET_SCAN', 'OHLCV_DOWNLOAD', 'TECHNICAL_ANALYSIS',
+                    'PAPER_EVALUATION', 'DIAGNOSTIC'
+                )),
+                status TEXT NOT NULL CHECK (status IN (
+                    'PENDING', 'RUNNING', 'INTERRUPTED', 'COMPLETED',
+                    'FAILED', 'CANCELLED'
+                )),
+                idempotency_key TEXT NOT NULL UNIQUE,
+                checkpoint_json TEXT NOT NULL DEFAULT '{}'
+                    CHECK (length(checkpoint_json) <= 16384),
+                attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+                last_error_code TEXT,
+                execution_authorized INTEGER NOT NULL DEFAULT 0
+                    CHECK (execution_authorized = 0),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                started_at TEXT,
+                finished_at TEXT
+            )""",
+            """CREATE INDEX paper_local_tasks_status_updated
+            ON paper_local_tasks(status, updated_at)""",
+            """CREATE TABLE paper_local_task_events (
+                event_id TEXT PRIMARY KEY NOT NULL,
+                task_id TEXT NOT NULL REFERENCES paper_local_tasks(task_id),
+                event_type TEXT NOT NULL CHECK (event_type IN (
+                    'CREATED', 'STARTED', 'CHECKPOINT', 'INTERRUPTED',
+                    'RESUMED', 'COMPLETED', 'FAILED', 'CANCELLED'
+                )),
+                from_status TEXT,
+                to_status TEXT NOT NULL CHECK (to_status IN (
+                    'PENDING', 'RUNNING', 'INTERRUPTED', 'COMPLETED',
+                    'FAILED', 'CANCELLED'
+                )),
+                idempotency_key TEXT NOT NULL UNIQUE,
+                details_json TEXT NOT NULL DEFAULT '{}'
+                    CHECK (length(details_json) <= 16384),
+                created_at TEXT NOT NULL
+            )""",
+            """CREATE INDEX paper_local_task_events_task_created
+            ON paper_local_task_events(task_id, created_at, event_id)""",
+            """CREATE TRIGGER paper_local_task_events_no_update
+            BEFORE UPDATE ON paper_local_task_events
+            BEGIN SELECT RAISE(ABORT, 'local task events are append-only'); END""",
+            """CREATE TRIGGER paper_local_task_events_no_delete
+            BEFORE DELETE ON paper_local_task_events
+            BEGIN SELECT RAISE(ABORT, 'local task events are append-only'); END""",
+        ),
+    ),
+    SQLiteMigration(
+        version=17,
+        name="link_analysis_snapshots_to_local_tasks",
+        statements=("ALTER TABLE market_analysis_latest ADD COLUMN task_id TEXT REFERENCES paper_local_tasks(task_id)",),
+    ),
 )
  
 def _utc_timestamp() -> str:

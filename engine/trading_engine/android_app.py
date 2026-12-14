@@ -36,6 +36,7 @@ from trading_engine.local_risk_policy import SQLiteRiskPolicyStore
 from trading_engine.local_snapshot import read_local_snapshot
 from trading_engine.android_database import connect_local_database
 from trading_engine.paper_evaluation import PaperEvaluationFacts, evaluate_paper_readiness
+from trading_engine.local_task_store import SQLiteLocalTaskStore
 
 
 def _store_path(private_data_dir: str) -> Path:
@@ -113,6 +114,30 @@ def prepare_local_database(private_data_dir: str) -> bool:
         return True
     finally:
         connection.close()
+
+
+def recover_interrupted_local_tasks(private_data_dir: str) -> str:
+    """Mark tasks left RUNNING by a previous process as INTERRUPTED.
+
+    This is a startup recovery step only. It never resumes work automatically.
+    """
+    path = _store_path(private_data_dir)
+    if not path.exists():
+        return json.dumps(
+            {"status": "NO_DATABASE", "recovered_count": 0, "execution_authorized": False},
+            separators=(",", ":"), sort_keys=True,
+        )
+    store = SQLiteLocalTaskStore(path)
+    recovered = store.recover_interrupted_tasks()
+    return json.dumps(
+        {
+            "status": "RECOVERED",
+            "recovered_count": len(recovered),
+            "task_ids": [task.task_id for task in recovered],
+            "execution_authorized": False,
+        },
+        separators=(",", ":"), sort_keys=True,
+    )
 
 
 def dashboard_snapshot(private_data_dir: str) -> str:
@@ -377,49 +402,125 @@ def fetch_and_store_market_ticker(private_data_dir: str, symbol: str = "BTCUSDT"
         )
 
 
+def _save_analysis_for_task(store, result, task_id: str, connection):
+    saved = store.save(result, task_id=task_id, connection=connection)
+    if saved.get("task_id") != task_id:
+        raise ValueError("El análisis no es nuevo; no puede completar esta tarea.")
+    return saved
+
+
+def _save_analysis_batch_for_task(store, snapshots, *, capture_id, captured_at, task_id, connection):
+    saved = store.save_batch(
+        snapshots, capture_id=capture_id, captured_at=captured_at,
+        task_id=task_id, connection=connection,
+    )
+    if any(item.get("task_id") != task_id for item in saved):
+        raise ValueError("La captura multitemporal no quedó vinculada a esta tarea.")
+    return saved
+
+
 def fetch_and_analyze_market_history(
     private_data_dir: str,
     symbol: str = "BTCUSDT",
     interval: str = "1m",
     limit: int = 500,
+    request_id: str | None = None,
 ) -> str:
-    """Fetch closed public candles, calculate indicators, and persist the latest snapshot."""
+    """Track a public OHLCV download and its technical-analysis calculation."""
     store = SQLiteTechnicalAnalysisStore(_store_path(private_data_dir))
+    task_store = SQLiteLocalTaskStore(_store_path(private_data_dir))
+    if request_id is not None and (not isinstance(request_id, str) or not 8 <= len(request_id) <= 128):
+        raise ValueError("Identificador de solicitud no válido.")
+    task = task_store.create_task(
+        "TECHNICAL_ANALYSIS",
+        idempotency_key=f"technical-analysis:{request_id or uuid4().hex}",
+    )
+    if task.status != "PENDING":
+        return json.dumps({
+            "status": task.status, "task_status": task.status,
+            "task_id": task.task_id,
+            "message": "Esta solicitud ya existe; no se repitió el análisis automáticamente.",
+            "execution_authorized": False,
+        }, separators=(",", ":"), sort_keys=True)
+    task_store.start_task(task.task_id)
     try:
         dataset = fetch_public_ohlcv(symbol=symbol, interval=interval, limit=limit)
+        task_store.save_checkpoint(
+            task.task_id,
+            {"phase": "DATA_DOWNLOADED", "symbol": symbol, "interval": interval},
+        )
         result = calculate_technical_indicators(dataset)
-        saved = store.save(result)
+        task_store.save_checkpoint(
+            task.task_id,
+            {"phase": "INDICATORS_CALCULATED", "symbol": symbol, "interval": interval},
+        )
+        saved, _completed = task_store.complete_with_result(
+            task.task_id,
+            lambda connection: _save_analysis_for_task(
+                store, result, task.task_id, connection
+            ),
+        )
         return json.dumps(
             {
-                "status": "READY",
+                "status": "READY", "task_status": "COMPLETED",
                 "analysis": saved,
+                "task_id": task.task_id,
                 "message": "Historial público validado; indicadores calculados y guardados localmente.",
+                "execution_authorized": False,
             },
             separators=(",", ":"),
             sort_keys=True,
         )
     except Exception as exc:
+        task_status = "RUNNING"
+        try:
+            task_status = task_store.fail_task(
+                task.task_id, error_code=type(exc).__name__
+            ).status
+        except Exception:
+            # If persistence itself failed, inspect the durable state if possible.
+            try:
+                task_status = task_store.get_task(task.task_id).status
+            except Exception:
+                pass
         previous = store.snapshot(symbol, interval)
         return json.dumps(
             {
-                "status": "ERROR",
+                "status": "ERROR", "task_status": task_status,
                 "analysis": previous,
+                "task_id": task.task_id,
                 "error_code": type(exc).__name__,
                 "message": "No se pudo completar un nuevo análisis. Se conserva el último análisis local válido.",
+                "execution_authorized": False,
             },
             separators=(",", ":"),
             sort_keys=True,
         )
-
 
 
 def fetch_and_analyze_market_history_multi_interval(
     private_data_dir: str,
     symbol: str = "BTCUSDT",
     limit: int = 500,
+    request_id: str | None = None,
 ) -> str:
-    """Fetch, calculate and atomically persist one coordinated 1m/5m/15m PAPER batch."""
+    """Track one coordinated public 1m/5m/15m technical-analysis batch."""
     store = SQLiteTechnicalAnalysisStore(_store_path(private_data_dir))
+    task_store = SQLiteLocalTaskStore(_store_path(private_data_dir))
+    if request_id is not None and (not isinstance(request_id, str) or not 8 <= len(request_id) <= 128):
+        raise ValueError("Identificador de solicitud no válido.")
+    task = task_store.create_task(
+        "TECHNICAL_ANALYSIS",
+        idempotency_key=f"multitimeframe-analysis:{request_id or uuid4().hex}",
+    )
+    if task.status != "PENDING":
+        return json.dumps({
+            "status": task.status, "task_status": task.status,
+            "task_id": task.task_id,
+            "message": "Esta solicitud ya existe; no se repitió el análisis multitemporal automáticamente.",
+            "execution_authorized": False,
+        }, separators=(",", ":"), sort_keys=True)
+    task_store.start_task(task.task_id)
     try:
         datasets = fetch_public_ohlcv_multi_interval(
             symbol=symbol, intervals=("1m", "5m", "15m"), limit=limit
@@ -429,20 +530,32 @@ def fetch_and_analyze_market_history_multi_interval(
         captured_at = datasets[0].manifest.captured_at
         if any(dataset.manifest.captured_at != captured_at for dataset in datasets):
             raise ValueError("Los intervalos no comparten la misma captura.")
+        task_store.save_checkpoint(
+            task.task_id,
+            {"phase": "DATA_DOWNLOADED", "symbol": symbol, "intervals": ["1m", "5m", "15m"]},
+        )
         snapshots = tuple(calculate_technical_indicators(dataset) for dataset in datasets)
+        task_store.save_checkpoint(
+            task.task_id,
+            {"phase": "INDICATORS_CALCULATED", "symbol": symbol, "intervals": ["1m", "5m", "15m"]},
+        )
         captured_at_text = captured_at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-        saved = store.save_batch(
-            snapshots,
-            capture_id=uuid4().hex,
-            captured_at=captured_at_text,
+        saved, _completed = task_store.complete_with_result(
+            task.task_id,
+            lambda connection: _save_analysis_batch_for_task(
+                store, snapshots, capture_id=uuid4().hex,
+                captured_at=captured_at_text, task_id=task.task_id,
+                connection=connection,
+            ),
         )
         return json.dumps(
             {
-                "status": "READY",
+                "status": "READY", "task_status": "COMPLETED",
                 "symbol": symbol,
                 "capture_id": saved[0]["capture_id"],
                 "captured_at": saved[0]["captured_at"],
                 "intervals": saved,
+                "task_id": task.task_id,
                 "execution_authorized": False,
                 "message": "Los tres intervalos se calcularon y guardaron como un único lote PAPER.",
             },
@@ -450,6 +563,17 @@ def fetch_and_analyze_market_history_multi_interval(
             sort_keys=True,
         )
     except Exception as exc:
+        task_status = "RUNNING"
+        try:
+            task_status = task_store.fail_task(
+                task.task_id, error_code=type(exc).__name__
+            ).status
+        except Exception:
+            # If persistence itself failed, inspect the durable state if possible.
+            try:
+                task_status = task_store.get_task(task.task_id).status
+            except Exception:
+                pass
         previous = store.snapshot_batch(symbol) if _store_path(private_data_dir).exists() else {
             "symbol": symbol, "status": "INCOMPLETE", "capture_id": None,
             "captured_at": None, "intervals": (None, None, None),
@@ -457,8 +581,9 @@ def fetch_and_analyze_market_history_multi_interval(
         }
         return json.dumps(
             {
-                "status": "ERROR",
+                "status": "ERROR", "task_status": task_status,
                 "batch": _snapshot_json_value(previous),
+                "task_id": task.task_id,
                 "error_code": type(exc).__name__,
                 "execution_authorized": False,
                 "message": "No se pudo completar la captura multitemporal; no se guardó ningún lote parcial.",

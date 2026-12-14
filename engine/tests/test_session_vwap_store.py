@@ -36,7 +36,7 @@ def test_v15_schema_keeps_existing_analysis_and_vwap_tables(tmp_path):
     path = tmp_path / "vwap.sqlite3"
     connection = connect_local_database(path)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 15
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 17
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
@@ -64,7 +64,7 @@ def test_v11_database_migrates_to_v15_without_losing_existing_data(tmp_path):
     connection = sqlite3.connect(tmp_path / "legacy-v11.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-4]) == 11
+        assert migrate_database(connection, migrations=MIGRATIONS[:-6]) == 11
         connection.execute(
             """INSERT INTO paper_portfolios(portfolio_id, currency)
             VALUES ('paper-main', 'USDT')"""
@@ -81,8 +81,8 @@ def test_v11_database_migrates_to_v15_without_losing_existing_data(tmp_path):
             '2026-12-11T12:00:00Z','2026-12-11T12:00:00Z',0,'FRESH')"""
         )
         connection.commit()
-        assert migrate_database(connection) == 15
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 15
+        assert migrate_database(connection) == 17
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 17
         assert connection.execute("SELECT amount FROM paper_ledger_entries").fetchone()[0] == "100"
         assert connection.execute("SELECT last FROM market_quote_latest").fetchone()[0] == "65000"
         assert connection.execute(
