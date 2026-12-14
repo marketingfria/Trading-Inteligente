@@ -426,8 +426,10 @@ def fetch_and_analyze_market_history(
             task.task_id,
             {"phase": "INDICATORS_CALCULATED", "symbol": symbol, "interval": interval},
         )
-        saved = store.save(result)
-        task_store.complete_task(task.task_id)
+        saved, _completed = task_store.complete_with_result(
+            task.task_id,
+            lambda connection: store.save(result, task_id=task.task_id, connection=connection),
+        )
         return json.dumps(
             {
                 "status": "READY",
@@ -491,12 +493,16 @@ def fetch_and_analyze_market_history_multi_interval(
             {"phase": "INDICATORS_CALCULATED", "symbol": symbol, "intervals": ["1m", "5m", "15m"]},
         )
         captured_at_text = captured_at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-        saved = store.save_batch(
-            snapshots,
-            capture_id=uuid4().hex,
-            captured_at=captured_at_text,
+        saved, _completed = task_store.complete_with_result(
+            task.task_id,
+            lambda connection: store.save_batch(
+                snapshots,
+                capture_id=uuid4().hex,
+                captured_at=captured_at_text,
+                task_id=task.task_id,
+                connection=connection,
+            ),
         )
-        task_store.complete_task(task.task_id)
         return json.dumps(
             {
                 "status": "READY",
