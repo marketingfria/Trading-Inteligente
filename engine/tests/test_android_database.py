@@ -349,7 +349,7 @@ def test_v9_database_migrates_to_v13_without_losing_existing_indicators(tmp_path
     connection = sqlite3.connect(tmp_path / "legacy-v9.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-6]) == 9
+        assert migrate_database(connection, migrations=MIGRATIONS[:-7]) == 9
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
@@ -386,7 +386,7 @@ def test_v8_database_migrates_additively_through_v13_and_preserves_existing_anal
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-7]) == 8
+        assert migrate_database(connection, migrations=MIGRATIONS[:-8]) == 8
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
@@ -423,7 +423,7 @@ def test_v13_database_migrates_to_v14_additively(tmp_path):
     connection = sqlite3.connect(tmp_path / "legacy-v13.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-2]) == 13
+        assert migrate_database(connection, migrations=MIGRATIONS[:-3]) == 13
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
@@ -451,7 +451,7 @@ def test_v10_database_migrates_to_v13_and_preserves_adx_fields(tmp_path):
     connection = sqlite3.connect(tmp_path / "legacy-v10.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-5]) == 10
+        assert migrate_database(connection, migrations=MIGRATIONS[:-6]) == 10
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
@@ -487,7 +487,7 @@ def test_v14_database_migrates_to_v16_and_preserves_legacy_rows_without_capture_
     connection = sqlite3.connect(tmp_path / "legacy-v14.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-1]) == 14
+        assert migrate_database(connection, migrations=MIGRATIONS[:-2]) == 14
         connection.execute(
             """INSERT INTO market_analysis_latest (
                 provider, symbol, interval, status, bar_count, last_closed_at,
