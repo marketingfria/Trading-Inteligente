@@ -40,6 +40,12 @@ def test_parser_extracts_exact_spot_filters_and_keeps_rule_pending():
     assert rule["min_quantity"] == "0.00001"
     assert rule["max_quantity"] == "9000"
     assert rule["min_notional"] == "5"
+    assert rule["filter_contract_version"] == 2
+    assert rule["notional_filter_type"] == "MIN_NOTIONAL"
+    assert rule["notional_apply_min_to_market"] == 1
+    assert rule["notional_apply_max_to_market"] is None
+    assert rule["notional_avg_price_mins"] == 5
+    assert rule["market_lot_step_size"] is None
     assert rule["status"] == "DRAFT"
     assert rule["validation_status"] == "PENDING"
 
@@ -88,6 +94,9 @@ def test_store_persists_immutable_pending_version_and_reopens(tmp_path):
     assert saved["status"] == "DRAFT"
     assert saved["validation_status"] == "PENDING"
     assert reopened["tick_size"] == "0.01"
+    assert reopened["filter_contract_version"] == 2
+    assert reopened["notional_filter_type"] == "MIN_NOTIONAL"
+    assert reopened["notional_apply_min_to_market"] == 1
     assert reopened["approved_at"] is None
     assert reopened["approved_by"] is None
 
@@ -203,3 +212,80 @@ def test_rule_cannot_be_approved_without_validation_or_changed_after_approval(tm
     finally:
         connection.close()
     assert approved["status"] == "APPROVED"
+
+
+
+def test_parser_preserves_market_lot_notional_and_percent_price_by_side():
+    item = json.loads(_payload())[ "symbols"][0]
+    item["filters"] = [f for f in item["filters"] if f["filterType"] != "MIN_NOTIONAL"]
+    item["filters"].extend([
+        {"filterType": "MARKET_LOT_SIZE", "minQty": "0.001", "maxQty": "50", "stepSize": "0.001"},
+        {"filterType": "NOTIONAL", "minNotional": "5", "maxNotional": "100000",
+         "applyMinToMarket": True, "applyMaxToMarket": False, "avgPriceMins": 7},
+        {"filterType": "PERCENT_PRICE_BY_SIDE", "bidMultiplierUp": "1.2",
+         "bidMultiplierDown": "0.8", "askMultiplierUp": "1.3",
+         "askMultiplierDown": "0.7", "avgPriceMins": 4},
+    ])
+    rule = parse_binance_spot_market_rule(json.dumps({"symbols": [item]}).encode(), "BTCUSDT")
+    assert rule["market_lot_step_size"] == "0.001"
+    assert rule["market_lot_min_quantity"] == "0.001"
+    assert rule["market_lot_max_quantity"] == "50"
+    assert rule["notional_filter_type"] == "NOTIONAL"
+    assert rule["notional_max"] == "100000"
+    assert rule["notional_apply_min_to_market"] == 1
+    assert rule["notional_apply_max_to_market"] == 0
+    assert rule["notional_avg_price_mins"] == 7
+    assert rule["percent_price_by_side_bid_multiplier_up"] == "1.2"
+    assert rule["percent_price_by_side_bid_multiplier_down"] == "0.8"
+    assert rule["percent_price_by_side_ask_multiplier_up"] == "1.3"
+    assert rule["percent_price_by_side_ask_multiplier_down"] == "0.7"
+    assert rule["percent_price_by_side_avg_price_mins"] == 4
+
+
+def test_store_roundtrips_complete_market_filter_contract(tmp_path):
+    item = json.loads(_payload())[ "symbols"][0]
+    item["filters"] = [f for f in item["filters"] if f["filterType"] != "MIN_NOTIONAL"]
+    item["filters"].extend([
+        {"filterType": "MARKET_LOT_SIZE", "minQty": "0.001", "maxQty": "50", "stepSize": "0.001"},
+        {"filterType": "NOTIONAL", "minNotional": "5", "maxNotional": "100000",
+         "applyMinToMarket": True, "applyMaxToMarket": False, "avgPriceMins": 7},
+        {"filterType": "PERCENT_PRICE_BY_SIDE", "bidMultiplierUp": "1.2",
+         "bidMultiplierDown": "0.8", "askMultiplierUp": "1.3",
+         "askMultiplierDown": "0.7", "avgPriceMins": 4},
+    ])
+    payload = json.dumps({"symbols": [item]}).encode()
+    path = tmp_path / "paper.sqlite3"
+    store = SQLiteMarketRulesStore(path)
+    rule = parse_binance_spot_market_rule(payload, "BTCUSDT", captured_at="2026-12-11T00:00:00Z")
+    saved = store.save(rule)
+    assert saved["market_lot_step_size"] == "0.001"
+    assert saved["notional_filter_type"] == "NOTIONAL"
+    assert saved["notional_max"] == "100000"
+    assert saved["notional_apply_max_to_market"] == 0
+    assert saved["percent_price_by_side_ask_multiplier_down"] == "0.7"
+    assert store.latest("BTCUSDT")["filter_contract_version"] == 2
+
+
+@pytest.mark.parametrize("filter_entry", [
+    {"filterType": "MARKET_LOT_SIZE", "minQty": "0.001", "maxQty": "0", "stepSize": "0.001"},
+    {"filterType": "NOTIONAL", "minNotional": "5", "maxNotional": "4",
+     "applyMinToMarket": True, "applyMaxToMarket": True, "avgPriceMins": 5},
+    {"filterType": "PERCENT_PRICE_BY_SIDE", "bidMultiplierUp": "1.2",
+     "bidMultiplierDown": "0.8", "askMultiplierUp": "1.3", "avgPriceMins": 4},
+])
+def test_parser_rejects_invalid_extended_market_filters(filter_entry):
+    item = json.loads(_payload())[ "symbols"][0]
+    item["filters"] = [f for f in item["filters"] if f["filterType"] not in
+                       ("MIN_NOTIONAL", "MARKET_LOT_SIZE", "NOTIONAL", "PERCENT_PRICE_BY_SIDE")]
+    if filter_entry["filterType"] == "NOTIONAL":
+        item["filters"].append(filter_entry)
+    elif filter_entry["filterType"] == "MARKET_LOT_SIZE":
+        item["filters"].append(filter_entry)
+        item["filters"].append({"filterType": "MIN_NOTIONAL", "minNotional": "5",
+                                "applyToMarket": True, "avgPriceMins": 5})
+    else:
+        item["filters"].append(filter_entry)
+        item["filters"].append({"filterType": "MIN_NOTIONAL", "minNotional": "5",
+                                "applyToMarket": True, "avgPriceMins": 5})
+    with pytest.raises(PublicMarketRulesError):
+        parse_binance_spot_market_rule(json.dumps({"symbols": [item]}).encode(), "BTCUSDT")
