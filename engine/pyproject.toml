@@ -7,6 +7,7 @@ name = "trading-inteligente-engine"
 version = "0.1.0"
 description = "Dominio y motor aislado de Trading Inteligente."
 requires-python = ">=3.11"
+dependencies = ["cryptography>=42,<47"]
 
 [tool.setuptools.packages.find]
 where = ["."]

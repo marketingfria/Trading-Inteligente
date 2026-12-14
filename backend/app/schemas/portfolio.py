@@ -38,6 +38,8 @@ class PortfolioResponse(BaseModel):
     id: UUID
     currency: Literal["USDT"]
     initial_balance: Decimal
+    ledger_balance: Decimal
+    reserved_cash: Decimal
     available_balance: Decimal
     ledger: tuple[LedgerEntry, ...]
     persistence: Literal["POSTGRESQL", "SQLITE_LOCAL"]

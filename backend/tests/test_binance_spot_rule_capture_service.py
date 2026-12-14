@@ -1,0 +1,283 @@
+import json
+from datetime import datetime, timezone
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select, func
+
+from app.db.base import Base
+from app.db.models import PaperTradingRuleModel
+from app.db.session import SessionLocal, engine
+from app.services.binance_spot_rule_capture_service import (
+    BinanceRuleSourceError,
+    BinanceRuleSymbolUnavailableError,
+    BinanceRuleUnsupportedFilterError,
+    BinanceSpotRuleCaptureService,
+)
+
+
+@pytest.fixture(autouse=True)
+def create_tables():
+    Base.metadata.create_all(bind=engine)
+
+
+def _payload(symbol="BTCUSDT", **overrides):
+    row = {
+        "symbol": symbol,
+        "status": "TRADING",
+        "quoteAsset": "USDT",
+        "isSpotTradingAllowed": True,
+        "permissions": ["SPOT"],
+        "filters": [
+            {"filterType": "PRICE_FILTER", "tickSize": "0.01000000"},
+            {"filterType": "LOT_SIZE", "stepSize": "0.00001000", "minQty": "0.00001000", "maxQty": "9000.00000000"},
+            {"filterType": "MIN_NOTIONAL", "minNotional": "5.00000000", "applyToMarket": True},
+            {"filterType": "MARKET_LOT_SIZE", "stepSize": "0.00000000", "minQty": "0.00000000", "maxQty": "0.00000000"},
+            {"filterType": "ICEBERG_PARTS", "limit": 10},
+        ],
+    }
+    row.update(overrides)
+    return {"timezone": "UTC", "symbols": [row]}
+
+
+def _service(payload=None, *, clock=None):
+    raw = json.dumps(payload or _payload(), separators=(",", ":")).encode()
+    return BinanceSpotRuleCaptureService(
+        fetcher=lambda symbol: raw,
+        clock=clock or (lambda: datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)),
+    ), raw
+
+
+def test_capture_creates_unapproved_draft_with_exact_decimals_and_hash():
+    service, raw = _service()
+    result = service.capture_symbol("btcusdt")
+
+    assert result.symbol == "BTCUSDT"
+    assert result.rule.status == "DRAFT"
+    assert result.rule.approved_at is None
+    assert result.rule.provider == "BINANCE_SPOT"
+    assert result.rule.tick_size == Decimal("0.01000000")
+    assert result.rule.step_size == Decimal("0.00001000")
+    assert result.rule.min_quantity == Decimal("0.00001000")
+    assert result.rule.max_quantity == Decimal("9000.00000000")
+    assert result.rule.min_notional == Decimal("5.00000000")
+    assert result.response_sha256 in result.rule.source_reference
+    assert result.created is True
+
+
+def test_capture_recovers_same_source_draft_after_concurrent_insert_wins():
+    from app.services.paper_trading_rule_approval_service import PaperTradingRuleApprovalService
+
+    symbol = f"RACE{uuid4().hex[:8].upper()}USDT"
+    approval = PaperTradingRuleApprovalService()
+
+    class InsertThenLoseRace:
+        def create_draft(self, **kwargs):
+            approval.create_draft(**kwargs)
+            # Simulate this worker losing the unique market/version insert race
+            # after another transaction has persisted the identical source.
+            raise RuntimeError("simulated concurrent unique constraint conflict")
+
+        @staticmethod
+        def _snapshot(rule):
+            return approval._snapshot(rule)
+
+    raw = json.dumps(_payload(symbol=symbol), separators=(",", ":")).encode()
+    service = BinanceSpotRuleCaptureService(
+        approval_service=InsertThenLoseRace(),
+        fetcher=lambda requested: raw,
+        clock=lambda: datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc),
+    )
+
+    result = service.capture_symbol(symbol)
+
+    assert result.created is False
+    assert result.rule.status == "DRAFT"
+    assert result.rule.symbol == symbol
+    with SessionLocal() as session:
+        count = session.scalar(
+            select(func.count()).select_from(PaperTradingRuleModel).where(
+                PaperTradingRuleModel.symbol == symbol
+            )
+        )
+    assert count == 1
+
+
+def test_capture_is_idempotent_for_same_symbol_and_response():
+    symbol = f"IDEM{uuid4().hex[:8].upper()}USDT"
+    service, _ = _service(_payload(symbol=symbol))
+    first = service.capture_symbol(symbol)
+    second = service.capture_symbol(symbol)
+
+    assert first.rule.id == second.rule.id
+    assert first.rule.version == second.rule.version == 1
+    assert first.created is True
+    assert second.created is False
+    with SessionLocal() as session:
+        count = session.scalar(
+            select(func.count()).select_from(PaperTradingRuleModel).where(
+                PaperTradingRuleModel.symbol == symbol
+            )
+        )
+    assert count == 1
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        [{"filterType": "PRICE_FILTER", "tickSize": "0.01"}],
+        [
+            {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
+            {"filterType": "PRICE_FILTER", "tickSize": "0.02"},
+            {"filterType": "LOT_SIZE", "stepSize": "0.001", "minQty": "0.001", "maxQty": "10"},
+            {"filterType": "MIN_NOTIONAL", "minNotional": "5"},
+        ],
+        [
+            {"filterType": "PRICE_FILTER", "tickSize": "NaN"},
+            {"filterType": "LOT_SIZE", "stepSize": "0.001", "minQty": "0.001", "maxQty": "10"},
+            {"filterType": "MIN_NOTIONAL", "minNotional": "5"},
+        ],
+        [
+            {"filterType": "PRICE_FILTER", "tickSize": "0.000000001"},
+            {"filterType": "LOT_SIZE", "stepSize": "0.001", "minQty": "0.001", "maxQty": "10"},
+            {"filterType": "MIN_NOTIONAL", "minNotional": "5"},
+        ],
+    ],
+)
+def test_capture_rejects_missing_duplicate_invalid_or_overprecision_filters(filters):
+    payload = _payload(filters=filters)
+    service, _ = _service(payload)
+    with pytest.raises(BinanceRuleSourceError):
+        service.capture_symbol("BTCUSDT")
+
+
+def test_capture_rejects_unknown_or_unmodelled_price_or_position_filter():
+    # These filters can constrain a plain Spot LIMIT BUY. Until the paper
+    # validator models them, capture must fail closed rather than discard them.
+    for filter_type in (
+        "FUTURE_FILTER", "PERCENT_PRICE_BY_SIDE",
+        "MAX_POSITION", "MAX_NUM_ORDERS",
+    ):
+        payload = _payload()
+        payload["symbols"][0]["filters"].append({"filterType": filter_type})
+        service, _ = _service(payload)
+        with pytest.raises(BinanceRuleUnsupportedFilterError):
+            service.capture_symbol("BTCUSDT")
+
+
+def test_capture_rejects_notional_maximum_that_model_cannot_enforce():
+    payload = _payload()
+    payload["symbols"][0]["filters"] = [
+        row for row in payload["symbols"][0]["filters"]
+        if row["filterType"] != "MIN_NOTIONAL"
+    ]
+    payload["symbols"][0]["filters"].append({
+        "filterType": "NOTIONAL", "minNotional": "5", "maxNotional": "100000",
+    })
+    service, _ = _service(payload)
+    with pytest.raises(BinanceRuleUnsupportedFilterError):
+        service.capture_symbol("BTCUSDT")
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"status": "HALT"},
+        {"quoteAsset": "BTC"},
+        {"isSpotTradingAllowed": False},
+        {"permissions": ["MARGIN"]},
+    ],
+)
+def test_capture_rejects_non_trading_or_non_spot_symbols(overrides):
+    service, _ = _service(_payload(**overrides))
+    with pytest.raises(BinanceRuleSymbolUnavailableError):
+        service.capture_symbol("BTCUSDT")
+
+
+def test_capture_rejects_duplicate_symbol_rows_and_invalid_json():
+    service, _ = _service({"symbols": [_payload()["symbols"][0], _payload()["symbols"][0]]})
+    with pytest.raises(BinanceRuleSymbolUnavailableError):
+        service.capture_symbol("BTCUSDT")
+
+    invalid = BinanceSpotRuleCaptureService(fetcher=lambda symbol: b"{not-json")
+    with pytest.raises(BinanceRuleSourceError):
+        invalid.capture_symbol("BTCUSDT")
+
+
+def test_capture_normalizes_naive_clock_to_utc():
+    service, _ = _service(clock=lambda: datetime(2026, 12, 5, 12, 0))
+    result = service.capture_symbol("BTCUSDT")
+    assert result.captured_at.tzinfo is not None
+    assert result.captured_at.utcoffset().total_seconds() == 0
+
+
+def test_capture_does_not_call_exchange_when_fetcher_is_injected():
+    calls = []
+    raw = json.dumps(_payload()).encode()
+    service = BinanceSpotRuleCaptureService(
+        fetcher=lambda symbol: calls.append(symbol) or raw,
+        clock=lambda: datetime.now(timezone.utc),
+    )
+    service.capture_symbol("BTCUSDT")
+    assert calls == ["BTCUSDT"]
+
+
+
+def test_capture_percent_price_persists_parameters_but_keeps_rule_pending():
+    from app.services.paper_trading_rule_approval_service import (
+        PaperTradingRuleApprovalService,
+        TradingRuleStateError,
+    )
+
+    payload = _payload()
+    payload["symbols"][0]["filters"].append({
+        "filterType": "PERCENT_PRICE",
+        "multiplierUp": "1.30000000",
+        "multiplierDown": "0.70000000",
+        "avgPriceMins": 5,
+    })
+    service, _ = _service(payload)
+    result = service.capture_symbol("BTCUSDT")
+
+    assert result.rule.percent_price_multiplier_up == Decimal("1.30000000")
+    assert result.rule.percent_price_multiplier_down == Decimal("0.70000000")
+    assert result.rule.percent_price_avg_price_mins == 5
+    assert result.rule.validation_status == "PENDING"
+    with pytest.raises(TradingRuleStateError, match="validación pendiente"):
+        PaperTradingRuleApprovalService().approve(
+            result.rule.id, approved_by="test-operator",
+            approval_reason="PERCENT_PRICE must remain blocked",
+        )
+
+
+@pytest.mark.parametrize(
+    "percent_filter",
+    [
+        {"filterType": "PERCENT_PRICE", "multiplierUp": "1.2", "multiplierDown": "0.8"},
+        {"filterType": "PERCENT_PRICE", "multiplierUp": "NaN", "multiplierDown": "0.8", "avgPriceMins": 5},
+        {"filterType": "PERCENT_PRICE", "multiplierUp": "1.2", "multiplierDown": "0", "avgPriceMins": 5},
+        {"filterType": "PERCENT_PRICE", "multiplierUp": "1.2", "multiplierDown": "0.8", "avgPriceMins": -1},
+        {"filterType": "PERCENT_PRICE", "multiplierUp": "1.2", "multiplierDown": "0.8", "avgPriceMins": True},
+    ],
+)
+def test_capture_rejects_malformed_percent_price_parameters(percent_filter):
+    payload = _payload()
+    payload["symbols"][0]["filters"].append(percent_filter)
+    service, _ = _service(payload)
+    with pytest.raises(BinanceRuleSourceError):
+        service.capture_symbol("BTCUSDT")
+
+
+def test_capture_percent_price_allows_zero_interval_but_keeps_rule_pending():
+    payload = _payload()
+    payload["symbols"][0]["filters"].append({
+        "filterType": "PERCENT_PRICE",
+        "multiplierUp": "1.2",
+        "multiplierDown": "0.8",
+        "avgPriceMins": 0,
+    })
+    service, _ = _service(payload)
+    result = service.capture_symbol("BTCUSDT")
+    assert result.rule.percent_price_avg_price_mins == 0
+    assert result.rule.validation_status == "PENDING"

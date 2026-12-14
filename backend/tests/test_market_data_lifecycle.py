@@ -67,3 +67,15 @@ def test_enabled_feed_requires_at_least_one_symbol():
     with pytest.raises(ValueError, match="requiere MARKET_DATA_SYMBOLS"):
         with TestClient(application):
             pass
+
+
+def test_market_data_health_endpoint_reports_disabled_without_authorizing_execution():
+    application = create_app(market_data_enabled=False, market_data_symbols=["BTCUSDT"])
+    with TestClient(application) as client:
+        response = client.get("/api/v1/market-data/health")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "DISABLED"
+    assert payload["symbols"][0]["status"] == "DISABLED"
+    assert payload["execution_authorized"] is False

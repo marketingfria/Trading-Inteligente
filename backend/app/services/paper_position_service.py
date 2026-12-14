@@ -38,6 +38,12 @@ class PositionIdempotencyConflictError(Exception):
     pass
 
 
+class UnsupportedPaperPositionSideError(Exception):
+    """SHORT positions are not supported by the LONG Spot paper accounting model."""
+
+    pass
+
+
 class PaperPositionService:
     """Internal-only transactional guard. No HTTP endpoint or order execution."""
 
@@ -45,6 +51,10 @@ class PaperPositionService:
         self._session_factory = session_factory
 
     def open_position(self, request: OpenPaperPositionRequest) -> PaperPositionResponse:
+        # The approved first execution model is LONG Spot USDT only. SHORT requires
+        # a separate margin/borrow/collateral/liquidation ledger and must fail closed.
+        if request.side != "LONG":
+            raise UnsupportedPaperPositionSideError
         try:
             with self._session_factory.begin() as session:
                 portfolio = self._locked_portfolio(session)

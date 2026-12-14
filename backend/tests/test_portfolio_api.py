@@ -1,17 +1,21 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from decimal import Decimal
 from threading import Barrier
+from uuid import uuid4
 
 import pytest
+from sqlalchemy.exc import DBAPIError
 from fastapi.testclient import TestClient
 
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
 from app.main import app
-from app.db.models import PortfolioModel
+from app.db.models import LedgerEntryModel, PaperCashReservationModel, PaperCostPolicyModel, PaperOrderModel, PaperTradingRuleModel, PortfolioModel
 from app.schemas.portfolio import LedgerMovementRequest
 from app.services.portfolio_service import (
     InsufficientBalanceError,
+    PortfolioLedgerInvariantError,
     PortfolioService,
     portfolio_service,
 )
@@ -228,3 +232,272 @@ def test_concurrent_duplicate_deposits_are_recorded_once_postgresql():
     portfolio = PortfolioService().get()
     assert portfolio.available_balance == Decimal("1125.00")
     assert len(portfolio.ledger) == 2
+
+
+
+def _create_active_reservation(amount: Decimal, *, currency: str = "USDT"):
+    order_id = str(uuid4())
+    now = datetime.now(timezone.utc)
+    symbol = f"BTC{uuid4().hex[:8].upper()}USDT"
+    policy_id = str(uuid4())
+    with SessionLocal.begin() as session:
+        portfolio = session.query(PortfolioModel).one()
+        policy = PaperCostPolicyModel(
+            id=policy_id,
+            symbol=symbol,
+            quote_currency="USDT",
+            version=1,
+            fee_rate=Decimal("0"),
+            slippage_buffer_rate=Decimal("0"),
+            status="APPROVED",
+            created_at=now,
+            approved_at=now,
+            approved_by="portfolio-test-operator",
+            approval_reason="Test fixture policy for cash reservation.",
+        )
+        order = PaperOrderModel(
+            id=order_id,
+            portfolio_id=portfolio.id,
+            symbol=symbol,
+            side="LONG",
+            order_type="LIMIT",
+            quantity=Decimal("1"),
+            limit_price=amount,
+            stop_price=Decimal("1"),
+            status="AWAITING_PRICE",
+            idempotency_key=f"reserved-order-{uuid4()}",
+            created_at=now,
+        )
+        rule = PaperTradingRuleModel(
+            id=str(uuid4()), symbol=symbol, quote_currency="USDT", version=1,
+            provider="TEST_FIXTURE",
+            source_reference="https://example.invalid/portfolio-market-rule-fixture",
+            captured_at=now, tick_size=Decimal("0.01"), step_size=Decimal("0.001"),
+            min_quantity=Decimal("0.001"), max_quantity=Decimal("100"),
+            min_notional=Decimal("1"), status="APPROVED", created_at=now,
+            approved_at=now, approved_by="portfolio-test-operator",
+            approval_reason="Synthetic test-only market filters.",
+        )
+        session.add_all([policy, rule, order])
+        session.flush()
+        session.add(
+            PaperCashReservationModel(
+                id=str(uuid4()),
+                portfolio_id=portfolio.id,
+                order_id=order_id,
+                cost_policy_id=policy_id,
+                cost_policy_version=1,
+                notional=amount,
+                fee_allowance=Decimal("0"),
+                slippage_allowance=Decimal("0"),
+                trading_rule_id=rule.id, trading_rule_version=rule.version,
+                tick_size=rule.tick_size, step_size=rule.step_size,
+                min_quantity=rule.min_quantity, max_quantity=rule.max_quantity,
+                min_notional=rule.min_notional,
+                amount=amount,
+                currency=currency,
+                status="ACTIVE",
+                idempotency_key=f"cash-reservation-{uuid4()}",
+                created_at=now,
+                resolved_at=None,
+            )
+        )
+        session.flush()
+
+def test_portfolio_separates_ledger_reserved_and_available_cash():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("500"))
+
+    payload = client.get("/api/v1/portfolio").json()
+    assert Decimal(payload["ledger_balance"]) == Decimal("1000")
+    assert Decimal(payload["reserved_cash"]) == Decimal("500")
+    assert Decimal(payload["available_balance"]) == Decimal("500")
+
+
+def test_withdrawal_cannot_consume_reserved_cash():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("500"))
+
+    rejected = client.post(
+        "/api/v1/portfolio/withdrawals",
+        json={"amount": "600", "idempotency_key": "withdraw-reserved-cash-01"},
+    )
+    assert rejected.status_code == 409
+    assert Decimal(client.get("/api/v1/portfolio").json()["available_balance"]) == Decimal("500")
+
+    accepted = client.post(
+        "/api/v1/portfolio/withdrawals",
+        json={"amount": "400", "idempotency_key": "withdraw-free-cash-01"},
+    )
+    assert accepted.status_code == 200
+    payload = accepted.json()
+    assert Decimal(payload["ledger_balance"]) == Decimal("600")
+    assert Decimal(payload["reserved_cash"]) == Decimal("500")
+    assert Decimal(payload["available_balance"]) == Decimal("100")
+
+
+def test_concurrent_withdrawals_cannot_consume_active_reservations_postgresql():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("500"))
+    barrier = Barrier(2)
+
+    def withdraw(key: str):
+        barrier.wait(timeout=10)
+        return PortfolioService().withdraw(
+            LedgerMovementRequest(
+                amount=Decimal("300"),
+                idempotency_key=key,
+                description="Retiro concurrente con efectivo reservado",
+            )
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(withdraw, "reserved-concurrent-withdraw-01"),
+            executor.submit(withdraw, "reserved-concurrent-withdraw-02"),
+        ]
+
+    outcomes = []
+    for future in futures:
+        try:
+            future.result(timeout=20)
+            outcomes.append("SUCCESS")
+        except InsufficientBalanceError:
+            outcomes.append("INSUFFICIENT_BALANCE")
+
+    assert outcomes.count("SUCCESS") == 1
+    assert outcomes.count("INSUFFICIENT_BALANCE") == 1
+    portfolio = PortfolioService().get()
+    assert portfolio.ledger_balance == Decimal("700.00000000")
+    assert portfolio.reserved_cash == Decimal("500.00000000")
+    assert portfolio.available_balance == Decimal("200.00000000")
+
+
+def test_reconciliation_includes_active_reservations():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("500"))
+
+    payload = client.get("/api/v1/portfolio/reconciliation").json()
+    assert payload["status"] == "CONSISTENT"
+    assert Decimal(payload["calculated_balance"]) == Decimal("1000")
+    assert Decimal(payload["active_reserved_cash"]) == Decimal("500")
+    assert Decimal(payload["available_cash"]) == Decimal("500")
+    assert payload["issues"] == []
+
+
+def test_reconciliation_detects_reservations_exceeding_ledger_cash():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("1200"))
+
+    payload = client.get("/api/v1/portfolio/reconciliation").json()
+    assert payload["status"] == "INCONSISTENT"
+    assert Decimal(payload["active_reserved_cash"]) == Decimal("1200")
+    assert Decimal(payload["available_cash"]) == Decimal("-200")
+    assert "RESERVATIONS_EXCEED_LEDGER_CASH" in [
+        issue["code"] for issue in payload["issues"]
+    ]
+
+
+def test_database_rejects_reservation_currency_mismatch_with_market_rule():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+
+    with pytest.raises(DBAPIError):
+        _create_active_reservation(Decimal("100"), currency="USDC")
+
+
+def test_database_rejects_mutation_of_active_reservation_market_rule_snapshot():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("250"))
+
+    with pytest.raises(DBAPIError):
+        with SessionLocal.begin() as session:
+            reservation = session.query(PaperCashReservationModel).one()
+            reservation.step_size = Decimal("0.02")
+
+    payload = client.get("/api/v1/portfolio/reconciliation").json()
+    assert payload["status"] == "CONSISTENT"
+    assert payload["issues"] == []
+
+
+@pytest.mark.parametrize("movement_type", ["deposit", "withdraw"])
+def test_cash_movements_fail_closed_when_ledger_initial_snapshot_is_corrupt(
+    movement_type,
+):
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    with SessionLocal.begin() as session:
+        portfolio = session.query(PortfolioModel).one()
+        portfolio.initial_balance = Decimal("1200")
+
+    request = LedgerMovementRequest(
+        amount=Decimal("10"),
+        idempotency_key=f"corrupt-ledger-{movement_type}-0001",
+        description="Must not change an inconsistent ledger",
+    )
+    service = PortfolioService()
+    operation = service.deposit if movement_type == "deposit" else service.withdraw
+
+    with pytest.raises(PortfolioLedgerInvariantError):
+        operation(request)
+
+    with SessionLocal() as session:
+        entries = session.query(LedgerEntryModel).all()
+        assert len(entries) == 1
+
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "key"),
+    [
+        ("/api/v1/portfolio/deposits", "api-corrupt-ledger-deposit"),
+        ("/api/v1/portfolio/withdrawals", "api-corrupt-ledger-withdraw"),
+    ],
+)
+def test_cash_movement_api_returns_conflict_when_ledger_is_inconsistent(endpoint, key):
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    with SessionLocal.begin() as session:
+        portfolio = session.query(PortfolioModel).one()
+        portfolio.initial_balance = Decimal("1200")
+
+    response = client.post(
+        endpoint,
+        json={"amount": "10", "idempotency_key": key, "description": "API invariant test"},
+    )
+    assert response.status_code == 409
+    assert "inconsistencias" in response.json()["detail"]
+
+    with SessionLocal() as session:
+        assert session.query(LedgerEntryModel).count() == 1
+
+
+def test_get_portfolio_returns_conflict_when_active_reservation_order_is_incompatible():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("100"))
+    with SessionLocal.begin() as session:
+        order = session.query(PaperOrderModel).one()
+        order.status = "CANCELLED"
+
+    response = client.get("/api/v1/portfolio")
+    assert response.status_code == 409
+    assert "reservas incompatibles" in response.json()["detail"]
+
+
+def test_cash_movement_api_returns_conflict_when_active_reservation_is_incompatible():
+    assert client.post("/api/v1/portfolio", json={"initial_balance": "1000"}).status_code == 201
+    _create_active_reservation(Decimal("100"))
+    with SessionLocal.begin() as session:
+        order = session.query(PaperOrderModel).one()
+        order.status = "CANCELLED"
+
+    response = client.post(
+        "/api/v1/portfolio/withdrawals",
+        json={
+            "amount": "10",
+            "idempotency_key": "api-incompatible-reservation-withdraw",
+            "description": "API reservation invariant test",
+        },
+    )
+    assert response.status_code == 409
+    assert "inconsistencias" in response.json()["detail"]
+
+    with SessionLocal() as session:
+        assert session.query(LedgerEntryModel).count() == 1

@@ -1,0 +1,301 @@
+from dataclasses import replace
+from datetime import datetime, timezone
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from app.db.base import Base
+from app.db.models import PaperTradingRuleModel, PaperOrderModel
+from app.db.session import SessionLocal, engine
+from app.services.paper_trading_rule_approval_service import (
+    PaperTradingRuleApprovalService,
+    TradingRuleInputError,
+    TradingRuleStateError,
+)
+from app.services.paper_trading_rule_validator import (
+    TradingRulePriceTickError,
+    TradingRuleQuantityBoundsError,
+    TradingRuleQuantityStepError,
+    TradingRuleMinimumNotionalError,
+    TradingRulePercentPriceNotIntegratedError,
+    PaperTradingRuleValidator,
+)
+
+
+@pytest.fixture(autouse=True)
+def create_rule_table():
+    Base.metadata.create_all(bind=engine)
+
+
+def _draft(service=None, **overrides):
+    service = service or PaperTradingRuleApprovalService()
+    values = {
+        "symbol": f"TEST{uuid4().hex[:8].upper()}USDT",
+        "quote_currency": "USDT",
+        "provider": "TEST_FIXTURE",
+        "source_reference": "https://example.invalid/test-fixture",
+        "captured_at": datetime.now(timezone.utc),
+        "tick_size": Decimal("0.01"),
+        "step_size": Decimal("0.001"),
+        "min_quantity": Decimal("0.001"),
+        "max_quantity": Decimal("10"),
+        "min_notional": Decimal("5"),
+        "validation_status": "VALIDATED",
+    }
+    values.update(overrides)
+    return service.create_draft(**values)
+
+
+def _order(symbol, *, quantity=Decimal("0.100"), price=Decimal("100.00")):
+    return PaperOrderModel(
+        id=str(uuid4()),
+        portfolio_id=str(uuid4()),
+        symbol=symbol,
+        side="LONG",
+        order_type="LIMIT",
+        quantity=quantity,
+        limit_price=price,
+        stop_price=Decimal("90"),
+        status="AWAITING_PRICE",
+        idempotency_key=f"test-{uuid4()}",
+        created_at=datetime.now(timezone.utc),
+    )
+
+
+def test_rule_draft_is_not_approved_and_versions_are_incremented():
+    service = PaperTradingRuleApprovalService()
+    symbol = f"VERSION{uuid4().hex[:8].upper()}USDT"
+    first = _draft(service, symbol=symbol)
+    second = _draft(service, symbol=symbol)
+
+    assert first.status == "DRAFT"
+    assert first.approved_at is None
+    assert first.version == 1
+    assert second.version == 2
+    assert service.get_approved(symbol=symbol) is None
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"tick_size": Decimal("0")},
+        {"step_size": Decimal("-0.01")},
+        {"min_quantity": Decimal("0")},
+        {"max_quantity": Decimal("0.0001")},
+        {"min_notional": Decimal("0")},
+        {"tick_size": Decimal("NaN")},
+        {"step_size": Decimal("Infinity")},
+        {"provider": ""},
+        {"source_reference": ""},
+        {"quote_currency": "BTC"},
+    ],
+)
+def test_rule_draft_rejects_invalid_or_unverifiable_inputs(overrides):
+    with pytest.raises(TradingRuleInputError):
+        _draft(**overrides)
+
+
+def test_rule_approval_fails_closed_when_validation_is_pending():
+    service = PaperTradingRuleApprovalService()
+    draft = _draft(service, validation_status="PENDING")
+    with pytest.raises(TradingRuleStateError, match="validación pendiente"):
+        service.approve(
+            draft.id, approved_by="operator", approval_reason="Should be blocked"
+        )
+
+
+def test_rule_approval_retires_previous_version_without_rewriting_filters():
+    service = PaperTradingRuleApprovalService()
+    symbol = f"APPROVE{uuid4().hex[:8].upper()}USDT"
+    first = _draft(service, symbol=symbol)
+    approved_first = service.approve(
+        first.id, approved_by="test-operator", approval_reason="Verified source fixture"
+    )
+    second = _draft(service, symbol=symbol, tick_size=Decimal("0.05"))
+    approved_second = service.approve(
+        second.id, approved_by="test-operator", approval_reason="New verified source fixture"
+    )
+
+    assert approved_first.status == "APPROVED"
+    assert approved_second.status == "APPROVED"
+    assert approved_second.version == 2
+    with SessionLocal() as session:
+        saved_first = session.get(PaperTradingRuleModel, str(first.id))
+        assert saved_first.status == "RETIRED"
+        assert saved_first.tick_size == Decimal("0.01000000")
+        assert session.scalar(
+            select(PaperTradingRuleModel).where(
+                PaperTradingRuleModel.symbol == symbol,
+                PaperTradingRuleModel.status == "APPROVED",
+            )
+        ).id == str(second.id)
+
+
+def test_database_rejects_duplicate_approved_market_rule():
+    symbol = f"UNIQUE{uuid4().hex[:8].upper()}USDT"
+    service = PaperTradingRuleApprovalService()
+    first = _draft(service, symbol=symbol)
+    second = _draft(service, symbol=symbol)
+    service.approve(first.id, approved_by="operator", approval_reason="Test approval")
+
+    with pytest.raises(IntegrityError):
+        with SessionLocal.begin() as session:
+            row = session.get(PaperTradingRuleModel, str(second.id))
+            row.status = "APPROVED"
+            row.approved_at = datetime.now(timezone.utc)
+            row.approved_by = "operator"
+            row.approval_reason = "Invalid direct approval"
+            session.flush()
+
+
+def test_validator_accepts_exact_decimal_boundaries():
+    rule = _draft(
+        symbol=f"VALID{uuid4().hex[:8].upper()}USDT",
+        min_quantity=Decimal("0.100"),
+        max_quantity=Decimal("1.000"),
+        min_notional=Decimal("10"),
+    )
+    approved = PaperTradingRuleApprovalService().approve(
+        rule.id, approved_by="operator", approval_reason="Fixture only"
+    )
+    order = _order(approved.symbol, quantity=Decimal("0.100"), price=Decimal("100.00"))
+
+    result = PaperTradingRuleValidator().validate(order, approved)
+    assert result.notional == Decimal("10.00000")
+    assert result.rule_version == 1
+
+
+@pytest.mark.parametrize(
+    ("quantity", "price", "error"),
+    [
+        (Decimal("0.1005"), Decimal("100.00"), TradingRuleQuantityStepError),
+        (Decimal("0.100"), Decimal("100.005"), None),
+        (Decimal("0.050"), Decimal("100.00"), TradingRuleQuantityBoundsError),
+        (Decimal("2.000"), Decimal("100.00"), TradingRuleQuantityBoundsError),
+        (Decimal("0.100"), Decimal("10.00"), TradingRuleMinimumNotionalError),
+    ],
+)
+def test_validator_rejects_market_filter_violations(quantity, price, error):
+    rule = _draft(
+        symbol=f"FILTER{uuid4().hex[:8].upper()}USDT",
+        min_quantity=Decimal("0.100"),
+        max_quantity=Decimal("1.000"),
+        min_notional=(
+            Decimal("20") if error is TradingRuleMinimumNotionalError else Decimal("5")
+        ),
+    )
+    approved = PaperTradingRuleApprovalService().approve(
+        rule.id, approved_by="operator", approval_reason="Fixture only"
+    )
+    order = _order(approved.symbol, quantity=quantity, price=price)
+
+    expected = TradingRulePriceTickError if error is None else error
+    with pytest.raises(expected):
+        PaperTradingRuleValidator().validate(order, approved)
+
+
+
+def test_percent_price_rule_forces_pending_even_when_caller_requests_validated():
+    service = PaperTradingRuleApprovalService()
+    draft = _draft(
+        service,
+        symbol=f"PCTPENDING{uuid4().hex[:8].upper()}USDT",
+        percent_price_multiplier_up=Decimal("1.05"),
+        percent_price_multiplier_down=Decimal("0.95"),
+        percent_price_avg_price_mins=5,
+        validation_status="VALIDATED",
+    )
+
+    assert draft.percent_price_multiplier_up == Decimal("1.05")
+    assert draft.percent_price_multiplier_down == Decimal("0.95")
+    assert draft.percent_price_avg_price_mins == 5
+    assert draft.validation_status == "PENDING"
+    assert draft.status == "DRAFT"
+
+
+def test_percent_price_rule_cannot_be_approved_before_dynamic_evaluation_is_ready():
+    service = PaperTradingRuleApprovalService()
+    draft = _draft(
+        service,
+        symbol=f"PCTBLOCK{uuid4().hex[:8].upper()}USDT",
+        percent_price_multiplier_up=Decimal("1.10"),
+        percent_price_multiplier_down=Decimal("0.90"),
+        percent_price_avg_price_mins=0,
+        validation_status="VALIDATED",
+    )
+
+    with pytest.raises(TradingRuleStateError, match="validación pendiente"):
+        service.approve(
+            draft.id,
+            approved_by="test-operator",
+            approval_reason="Must remain blocked until integrated evaluation",
+        )
+
+    assert service.get_approved(symbol=draft.symbol) is None
+
+
+
+def test_percent_price_rule_remains_blocked_from_reservation_validation():
+    draft = _draft(
+        symbol=f"PCTRESERVE{uuid4().hex[:8].upper()}USDT",
+        percent_price_multiplier_up=Decimal("1.05"),
+        percent_price_multiplier_down=Decimal("0.95"),
+        percent_price_avg_price_mins=5,
+    )
+    validated_approved_snapshot = replace(
+        draft, status="APPROVED", validation_status="VALIDATED"
+    )
+    order = _order(draft.symbol)
+
+    with pytest.raises(TradingRulePercentPriceNotIntegratedError):
+        PaperTradingRuleValidator().validate(order, validated_approved_snapshot)
+
+
+def test_concurrent_rule_approvals_leave_exactly_one_approved_rule():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.services.paper_trading_rule_approval_service import (
+        TradingRuleApprovalConflictError,
+    )
+
+    symbol = f"RACE{uuid4().hex[:8].upper()}USDT"
+    service = PaperTradingRuleApprovalService()
+    first = _draft(service, symbol=symbol)
+    second = _draft(service, symbol=symbol)
+    barrier = Barrier(2)
+
+    def approve(rule_id, reason):
+        barrier.wait(timeout=10)
+        return PaperTradingRuleApprovalService().approve(
+            rule_id,
+            approved_by="concurrency-test",
+            approval_reason=reason,
+        )
+
+    outcomes = []
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(approve, first.id, "Concurrent approval A"),
+            executor.submit(approve, second.id, "Concurrent approval B"),
+        ]
+        for future in futures:
+            try:
+                outcomes.append(("APPROVED", future.result(timeout=20)))
+            except TradingRuleApprovalConflictError as exc:
+                outcomes.append(("CONFLICT", exc))
+
+    assert [kind for kind, _ in outcomes].count("APPROVED") == 1
+    assert [kind for kind, _ in outcomes].count("CONFLICT") == 1
+    with SessionLocal() as session:
+        approved = session.scalars(
+            select(PaperTradingRuleModel).where(
+                PaperTradingRuleModel.symbol == symbol,
+                PaperTradingRuleModel.quote_currency == "USDT",
+                PaperTradingRuleModel.status == "APPROVED",
+            )
+        ).all()
+        assert len(approved) == 1
