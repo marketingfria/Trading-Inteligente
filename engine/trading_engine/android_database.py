@@ -603,6 +603,11 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             BEGIN SELECT RAISE(ABORT, 'local task events are append-only'); END""",
         ),
     ),
+    SQLiteMigration(
+        version=17,
+        name="link_analysis_snapshots_to_local_tasks",
+        statements=("ALTER TABLE market_analysis_latest ADD COLUMN task_id TEXT",),
+    ),
 )
  
 def _utc_timestamp() -> str:
