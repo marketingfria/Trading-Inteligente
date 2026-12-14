@@ -50,6 +50,8 @@ class MainActivity : Activity() {
     private lateinit var cancelOrderButton: Button
     private val worker = Executors.newSingleThreadExecutor()
     private var dashboardAvailable = false
+    private var hasPendingPaperOrder = false
+    private var isBusy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1146,7 +1148,8 @@ class MainActivity : Activity() {
     private fun renderPaperOrders(orders: org.json.JSONArray?) {
         if (orders == null || orders.length() == 0) {
             ordersValue.text = "Todavía no hay órdenes PAPER locales."
-            cancelOrderButton.isEnabled = false
+            hasPendingPaperOrder = false
+            updateCancelOrderButtonState()
             return
         }
         val lines = mutableListOf<String>()
@@ -1160,7 +1163,8 @@ class MainActivity : Activity() {
             if (order.optString("status") == "AWAITING_PRICE") hasPending = true
         }
         ordersValue.text = lines.joinToString("\n")
-        cancelOrderButton.isEnabled = hasPending
+        hasPendingPaperOrder = hasPending
+        updateCancelOrderButtonState()
     }
 
     private fun showCreateOrderDialog() {
@@ -1286,7 +1290,12 @@ class MainActivity : Activity() {
     }
 
 
+    private fun updateCancelOrderButtonState() {
+        cancelOrderButton.isEnabled = !isBusy && dashboardAvailable && hasPendingPaperOrder
+    }
+
     private fun setBusy(busy: Boolean) {
+        isBusy = busy
         refreshButton.isEnabled = !busy
         diagnosticButton.isEnabled = !busy
         walletButton.isEnabled = !busy && dashboardAvailable
@@ -1300,7 +1309,7 @@ class MainActivity : Activity() {
         multiTimeframeButton.isEnabled = !busy && dashboardAvailable
         sessionVwapButton.isEnabled = !busy && dashboardAvailable
         orderButton.isEnabled = !busy && dashboardAvailable
-        cancelOrderButton.isEnabled = !busy && dashboardAvailable && cancelOrderButton.isEnabled
+        updateCancelOrderButtonState()
     }
 
     override fun onDestroy() {
