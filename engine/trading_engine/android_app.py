@@ -402,6 +402,23 @@ def fetch_and_store_market_ticker(private_data_dir: str, symbol: str = "BTCUSDT"
         )
 
 
+def _save_analysis_for_task(store, result, task_id: str, connection):
+    saved = store.save(result, task_id=task_id, connection=connection)
+    if saved.get("task_id") != task_id:
+        raise ValueError("El análisis no es nuevo; no puede completar esta tarea.")
+    return saved
+
+
+def _save_analysis_batch_for_task(store, snapshots, *, capture_id, captured_at, task_id, connection):
+    saved = store.save_batch(
+        snapshots, capture_id=capture_id, captured_at=captured_at,
+        task_id=task_id, connection=connection,
+    )
+    if any(item.get("task_id") != task_id for item in saved):
+        raise ValueError("La captura multitemporal no quedó vinculada a esta tarea.")
+    return saved
+
+
 def fetch_and_analyze_market_history(
     private_data_dir: str,
     symbol: str = "BTCUSDT",
@@ -438,7 +455,9 @@ def fetch_and_analyze_market_history(
         )
         saved, _completed = task_store.complete_with_result(
             task.task_id,
-            lambda connection: store.save(result, task_id=task.task_id, connection=connection),
+            lambda connection: _save_analysis_for_task(
+                store, result, task.task_id, connection
+            ),
         )
         return json.dumps(
             {
@@ -515,11 +534,9 @@ def fetch_and_analyze_market_history_multi_interval(
         captured_at_text = captured_at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
         saved, _completed = task_store.complete_with_result(
             task.task_id,
-            lambda connection: store.save_batch(
-                snapshots,
-                capture_id=uuid4().hex,
-                captured_at=captured_at_text,
-                task_id=task.task_id,
+            lambda connection: _save_analysis_batch_for_task(
+                store, snapshots, capture_id=uuid4().hex,
+                captured_at=captured_at_text, task_id=task.task_id,
                 connection=connection,
             ),
         )
