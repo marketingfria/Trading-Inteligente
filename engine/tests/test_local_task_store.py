@@ -69,6 +69,26 @@ def test_running_task_is_marked_interrupted_after_store_reopen(tmp_path):
     assert reopened.recover_interrupted_tasks() == ()
 
 
+
+
+def test_pending_task_is_marked_interrupted_after_process_death(tmp_path):
+    path, store = _setup(tmp_path)
+    pending = store.create_task(
+        "TECHNICAL_ANALYSIS", idempotency_key="analysis-pending-0001"
+    )
+
+    reopened = SQLiteLocalTaskStore(path)
+    recovered = reopened.recover_interrupted_tasks()
+
+    assert len(recovered) == 1
+    assert recovered[0].task_id == pending.task_id
+    assert recovered[0].status == "INTERRUPTED"
+    events = reopened.events(pending.task_id)
+    assert events[-1]["event_type"] == "INTERRUPTED"
+    assert events[-1]["from_status"] == "PENDING"
+    assert reopened.recover_interrupted_tasks() == ()
+
+
 def test_checkpoint_survives_interruption_and_resume_requires_revalidation(tmp_path):
     path, store = _setup(tmp_path)
     task = store.create_task("OHLCV_DOWNLOAD", idempotency_key="ohlcv-task-0001")
