@@ -18,6 +18,7 @@ import java.math.BigDecimal
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
+    private var localTaskRecoveryChecked = false
     private lateinit var content: LinearLayout
     private lateinit var engineValue: TextView
     private lateinit var diagnosticValue: TextView
@@ -267,6 +268,10 @@ class MainActivity : Activity() {
             val result = runCatching {
                 val module = Python.getInstance().getModule("trading_engine.android_app")
                 module.callAttr("prepare_local_database", filesDir.absolutePath)
+                if (!localTaskRecoveryChecked) {
+                    module.callAttr("recover_interrupted_local_tasks", filesDir.absolutePath)
+                    localTaskRecoveryChecked = true
+                }
                 readDashboardSnapshot { JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString()) }
             }
             runOnUiThread {
