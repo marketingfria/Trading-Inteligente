@@ -416,3 +416,32 @@ def test_analysis_write_rolls_back_if_task_completion_fails(tmp_path):
 
     assert tasks.get_task(task.task_id).status == "RUNNING"
     assert store.snapshot("BTCUSDT", "1m") is None
+
+
+def test_multitimeframe_result_batch_is_linked_to_task_atomically(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLiteTechnicalAnalysisStore(path)
+    tasks = SQLiteLocalTaskStore(path)
+    task = tasks.create_task(
+        "TECHNICAL_ANALYSIS", idempotency_key="analysis-batch-atomic-01"
+    )
+    tasks.start_task(task.task_id)
+
+    saved, completed = tasks.complete_with_result(
+        task.task_id,
+        lambda connection: store.save_batch(
+            _batch_items(0),
+            capture_id="capture-task-atomic",
+            captured_at="2026-01-01T00:16:00Z",
+            task_id=task.task_id,
+            connection=connection,
+        ),
+    )
+
+    assert completed.status == "COMPLETED"
+    assert len(saved) == 3
+    assert {item["task_id"] for item in saved} == {task.task_id}
+    assert {
+        store.snapshot("BTCUSDT", interval)["task_id"]
+        for interval in ("1m", "5m", "15m")
+    } == {task.task_id}
