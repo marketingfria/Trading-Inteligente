@@ -19,6 +19,9 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private companion object {
+        // Work belongs to the Android process, not to an Activity instance.
+        // Recreating the screen must not interrupt an in-flight local PAPER task.
+        private val worker = Executors.newSingleThreadExecutor()
         @Volatile
         private var localTaskRecoveryChecked = false
         private val localTaskRecoveryLock = Any()
@@ -54,7 +57,6 @@ class MainActivity : Activity() {
     private lateinit var sessionVwapButton: Button
     private lateinit var orderButton: Button
     private lateinit var cancelOrderButton: Button
-    private val worker = Executors.newSingleThreadExecutor()
     private var dashboardAvailable = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1337,8 +1339,4 @@ class MainActivity : Activity() {
         cancelOrderButton.isEnabled = !busy && dashboardAvailable && cancelOrderButton.isEnabled
     }
 
-    override fun onDestroy() {
-        worker.shutdownNow()
-        super.onDestroy()
-    }
 }
