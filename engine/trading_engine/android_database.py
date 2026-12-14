@@ -548,6 +548,31 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
             "ALTER TABLE market_analysis_latest ADD COLUMN captured_at TEXT",
         ),
     ),
+    SQLiteMigration(
+        version=16,
+        name="persist_complete_spot_order_filter_contract",
+        statements=(
+            "ALTER TABLE paper_local_market_rules ADD COLUMN filter_contract_version INTEGER",
+            "ALTER TABLE paper_local_market_rules ADD COLUMN market_lot_step_size TEXT",
+            "ALTER TABLE paper_local_market_rules ADD COLUMN market_lot_min_quantity TEXT",
+            "ALTER TABLE paper_local_market_rules ADD COLUMN market_lot_max_quantity TEXT",
+            """ALTER TABLE paper_local_market_rules ADD COLUMN notional_filter_type TEXT
+            CHECK (notional_filter_type IS NULL OR notional_filter_type IN ('MIN_NOTIONAL', 'NOTIONAL'))""",
+            "ALTER TABLE paper_local_market_rules ADD COLUMN notional_max TEXT",
+            """ALTER TABLE paper_local_market_rules ADD COLUMN notional_apply_min_to_market INTEGER
+            CHECK (notional_apply_min_to_market IS NULL OR notional_apply_min_to_market IN (0, 1))""",
+            """ALTER TABLE paper_local_market_rules ADD COLUMN notional_apply_max_to_market INTEGER
+            CHECK (notional_apply_max_to_market IS NULL OR notional_apply_max_to_market IN (0, 1))""",
+            """ALTER TABLE paper_local_market_rules ADD COLUMN notional_avg_price_mins INTEGER
+            CHECK (notional_avg_price_mins IS NULL OR notional_avg_price_mins >= 0)""",
+            "ALTER TABLE paper_local_market_rules ADD COLUMN percent_price_by_side_bid_multiplier_up TEXT",
+            "ALTER TABLE paper_local_market_rules ADD COLUMN percent_price_by_side_bid_multiplier_down TEXT",
+            "ALTER TABLE paper_local_market_rules ADD COLUMN percent_price_by_side_ask_multiplier_up TEXT",
+            "ALTER TABLE paper_local_market_rules ADD COLUMN percent_price_by_side_ask_multiplier_down TEXT",
+            """ALTER TABLE paper_local_market_rules ADD COLUMN percent_price_by_side_avg_price_mins INTEGER
+            CHECK (percent_price_by_side_avg_price_mins IS NULL OR percent_price_by_side_avg_price_mins >= 0)""",
+        ),
+    ),
 )
  
 def _utc_timestamp() -> str:
