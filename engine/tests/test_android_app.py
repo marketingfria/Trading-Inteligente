@@ -619,13 +619,13 @@ def test_startup_prepares_existing_v8_database_before_read_only_dashboard(tmp_pa
     connection = sqlite3.connect(database)
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-7]) == 8
+        assert migrate_database(connection, migrations=MIGRATIONS[:-8]) == 8
     finally:
         connection.close()
 
     assert prepare_local_database(str(tmp_path)) is True
     with sqlite3.connect(database) as upgraded:
-        assert upgraded.execute("PRAGMA user_version").fetchone()[0] == 15
+        assert upgraded.execute("PRAGMA user_version").fetchone()[0] == 16
         columns = {
             row[1] for row in upgraded.execute("PRAGMA table_info(market_analysis_latest)")
         }
