@@ -313,7 +313,7 @@ def test_snapshot_reads_market_rules_costs_and_quotes_per_order_symbol(tmp_path)
                 "filters": [
                     {"filterType": "PRICE_FILTER", "tickSize": tick, "minPrice": "0", "maxPrice": "0"},
                     {"filterType": "LOT_SIZE", "stepSize": "0.001", "minQty": "0.001", "maxQty": "1000"},
-                    {"filterType": "MIN_NOTIONAL", "minNotional": "5"},
+                    {"filterType": "MIN_NOTIONAL", "minNotional": "5", "applyToMarket": True, "avgPriceMins": 5},
                 ],
             }]
         }
