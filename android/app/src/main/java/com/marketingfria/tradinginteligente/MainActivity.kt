@@ -815,7 +815,23 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun localTaskRequestId(key: String): String {
+        val preferences = getSharedPreferences("local_task_requests", MODE_PRIVATE)
+        val existing = preferences.getString(key, null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = UUID.randomUUID().toString()
+        preferences.edit().putString(key, created).commit()
+        return created
+    }
+
+    private fun clearLocalTaskRequestId(key: String) {
+        getSharedPreferences("local_task_requests", MODE_PRIVATE)
+            .edit().remove(key).commit()
+    }
+
     private fun analyzeMarketHistory() {
+        val requestKey = "technical-analysis-btcusdt-1m"
+        val requestId = localTaskRequestId(requestKey)
         setBusy(true)
         technicalValue.text = "Descargando y validando velas públicas…"
         worker.execute {
@@ -827,9 +843,11 @@ class MainActivity : Activity() {
                         filesDir.absolutePath,
                         "BTCUSDT",
                         "1m",
-                        500
+                        500,
+                        requestId
                     ).toString()
                 )
+                clearLocalTaskRequestId(requestKey)
                 val dashboard = readDashboardSnapshot {
                     JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
                 }
@@ -857,6 +875,8 @@ class MainActivity : Activity() {
 
 
     private fun analyzeMultiTimeframeMarketHistory() {
+        val requestKey = "technical-analysis-btcusdt-multitimeframe"
+        val requestId = localTaskRequestId(requestKey)
         setBusy(true)
         multiTimeframeValue.text = "Descargando y validando 500 velas cerradas por intervalo…"
         worker.execute {
@@ -867,9 +887,11 @@ class MainActivity : Activity() {
                         "fetch_and_analyze_market_history_multi_interval",
                         filesDir.absolutePath,
                         "BTCUSDT",
-                        500
+                        500,
+                        requestId
                     ).toString()
                 )
+                clearLocalTaskRequestId(requestKey)
                 val dashboard = readDashboardSnapshot {
                     JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
                 }
