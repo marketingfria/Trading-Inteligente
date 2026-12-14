@@ -606,7 +606,7 @@ MIGRATIONS: tuple[SQLiteMigration, ...] = (
     SQLiteMigration(
         version=17,
         name="link_analysis_snapshots_to_local_tasks",
-        statements=("ALTER TABLE market_analysis_latest ADD COLUMN task_id TEXT",),
+        statements=("ALTER TABLE market_analysis_latest ADD COLUMN task_id TEXT REFERENCES paper_local_tasks(task_id)",),
     ),
 )
  
