@@ -251,6 +251,9 @@ class SQLiteLocalTaskStore:
             connection.close()
 
     def complete_task(self, task_id: str) -> LocalTask:
+        task = self.get_task(task_id)
+        if task.status != "RUNNING":
+            raise LocalTaskStateError("Solo una tarea RUNNING puede completarse.")
         return self._finish(task_id, status="COMPLETED", event_type="COMPLETED")
 
     def fail_task(self, task_id: str, *, error_code: str) -> LocalTask:
