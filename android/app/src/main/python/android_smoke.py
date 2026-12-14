@@ -131,7 +131,8 @@ def run_probe(private_data_dir: str) -> str:
 
         # Exercise the new versioned PAPER database foundation in the
         # Android app-private directory, including WAL and close/reopen.
-        paper_db_path = root / "paper-store.sqlite3"
+        # Use the exact app database path; the diagnostic must exercise the wallet the dashboard reads.
+        paper_db_path = Path(private_data_dir) / "trading-inteligente" / "paper-wallet.sqlite3"
         paper_connection = connect_local_database(paper_db_path)
         previous_paper_process_id = None
         try:
