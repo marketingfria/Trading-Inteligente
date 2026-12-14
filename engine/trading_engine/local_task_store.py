@@ -340,20 +340,22 @@ class SQLiteLocalTaskStore:
         try:
             connection.execute("BEGIN IMMEDIATE")
             rows = connection.execute(
-                "SELECT task_id FROM paper_local_tasks WHERE status='RUNNING' ORDER BY created_at"
+                """SELECT task_id, status FROM paper_local_tasks
+                WHERE status IN ('PENDING', 'RUNNING') ORDER BY created_at"""
             ).fetchall()
             recovered: list[LocalTask] = []
             for row in rows:
                 task_id = row["task_id"]
+                previous_status = row["status"]
                 connection.execute(
                     """UPDATE paper_local_tasks SET status='INTERRUPTED', updated_at=?
-                    WHERE task_id=? AND status='RUNNING'""",
+                    WHERE task_id=? AND status IN ('PENDING', 'RUNNING')""",
                     (now, task_id),
                 )
                 if connection.execute("SELECT changes()").fetchone()[0] == 1:
                     self._event(
                         connection, task_id=task_id, event_type="INTERRUPTED",
-                        from_status="RUNNING", to_status="INTERRUPTED",
+                        from_status=previous_status, to_status="INTERRUPTED",
                         details={"reason": "PROCESS_RESTART"},
                     )
                     recovered.append(self._load(connection, task_id))
