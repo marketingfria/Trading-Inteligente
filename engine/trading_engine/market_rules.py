@@ -317,7 +317,7 @@ class SQLiteMarketRulesStore:
                  percent_price_by_side_bid_multiplier_down,percent_price_by_side_ask_multiplier_up,
                  percent_price_by_side_ask_multiplier_down,percent_price_by_side_avg_price_mins,
                  validation_status,status,created_at,approved_at,approved_by,approval_reason)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'PENDING','DRAFT',?,NULL,NULL,NULL)""",
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'PENDING','DRAFT',?,NULL,NULL,NULL)""",
                 (rule_id, rule["symbol"], "USDT", rule["base_asset"], version, rule["provider"],
                  rule["source_reference"], rule["captured_at"], numeric["tick_size"], numeric["min_price"],
                  numeric["max_price"], numeric["step_size"], numeric["min_quantity"], numeric["max_quantity"],
