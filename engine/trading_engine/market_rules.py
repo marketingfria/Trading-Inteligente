@@ -319,7 +319,9 @@ class SQLiteMarketRulesStore:
                 (rule_id, rule["symbol"], "USDT", rule["base_asset"], version, rule["provider"],
                  rule["source_reference"], rule["captured_at"], numeric["tick_size"], numeric["min_price"],
                  numeric["max_price"], numeric["step_size"], numeric["min_quantity"], numeric["max_quantity"],
-                 numeric["min_notional"], percent_up, percent_down, percent_mins, _utc_now()),
+                 numeric["min_notional"], percent_up, percent_down, percent_mins,
+                 2, *market_lot_values, notional_type, rule.get("notional_max"),
+                 apply_min, apply_max, notional_avg, *by_side_values, _utc_now()),
             )
             row = connection.execute("SELECT * FROM paper_local_market_rules WHERE rule_id=?", (rule_id,)).fetchone()
             connection.commit()
@@ -371,6 +373,8 @@ class SQLiteMarketRulesStore:
         if age_seconds > 900:
             raise LocalMarketRulesError("Las reglas tienen más de 15 minutos; actualízalas antes de validar.")
         try:
+            if row.get("filter_contract_version") != 2:
+                raise ValueError("legacy filter contract")
             values = {
                 key: Decimal(str(row[key]))
                 for key in ("tick_size", "min_price", "max_price", "step_size",
@@ -383,6 +387,46 @@ class SQLiteMarketRulesStore:
                     or values["min_notional"] <= 0
                     or (values["max_price"] > 0 and values["max_price"] < values["min_price"])):
                 raise ValueError
+            market_lot = (row.get("market_lot_step_size"), row.get("market_lot_min_quantity"),
+                          row.get("market_lot_max_quantity"))
+            if any(value is not None for value in market_lot):
+                if not all(value is not None for value in market_lot):
+                    raise ValueError
+                market_step, market_min, market_max = (Decimal(str(value)) for value in market_lot)
+                if (any(not value.is_finite() for value in (market_step, market_min, market_max))
+                        or market_step <= 0 or market_min <= 0 or market_max < market_min):
+                    raise ValueError
+            notional_type = row.get("notional_filter_type")
+            apply_min, apply_max = row.get("notional_apply_min_to_market"), row.get("notional_apply_max_to_market")
+            avg_minutes = row.get("notional_avg_price_mins")
+            if (notional_type not in ("MIN_NOTIONAL", "NOTIONAL")
+                    or isinstance(apply_min, bool) or apply_min not in (0, 1)
+                    or isinstance(avg_minutes, bool) or not isinstance(avg_minutes, int) or avg_minutes < 0):
+                raise ValueError
+            if notional_type == "MIN_NOTIONAL":
+                if apply_max is not None or row.get("notional_max") is not None:
+                    raise ValueError
+            else:
+                if isinstance(apply_max, bool) or apply_max not in (0, 1):
+                    raise ValueError
+                maximum = Decimal(str(row["notional_max"]))
+                if not maximum.is_finite() or maximum < values["min_notional"]:
+                    raise ValueError
+            by_side = (
+                row.get("percent_price_by_side_bid_multiplier_up"),
+                row.get("percent_price_by_side_bid_multiplier_down"),
+                row.get("percent_price_by_side_ask_multiplier_up"),
+                row.get("percent_price_by_side_ask_multiplier_down"),
+                row.get("percent_price_by_side_avg_price_mins"),
+            )
+            if any(value is not None for value in by_side):
+                if not all(value is not None for value in by_side):
+                    raise ValueError
+                multipliers = tuple(Decimal(str(value)) for value in by_side[:4])
+                if any(not value.is_finite() or value <= 0 for value in multipliers):
+                    raise ValueError
+                if isinstance(by_side[4], bool) or not isinstance(by_side[4], int) or by_side[4] < 0:
+                    raise ValueError
             percent = (row.get("percent_price_multiplier_up"),
                        row.get("percent_price_multiplier_down"),
                        row.get("percent_price_avg_price_mins"))
