@@ -103,6 +103,18 @@ class MarketDataService:
                     source_event_at=source_at, received_at=now,
                 ))
                 session.flush()
+            elif (
+                existing.bid_price != bid
+                or existing.ask_price != ask
+                or existing.last_price != last
+            ):
+                # The event timestamp is the persisted identity for a ticker
+                # snapshot. An exact replay is idempotent; different prices
+                # under the same identity are ambiguous and must not be
+                # acknowledged as a fresh accepted quote by the stream.
+                raise InvalidMarketQuoteError(
+                    "Conflicto: el mismo evento de mercado contiene precios distintos."
+                )
         return quote
 
     def get_latest_quote(
@@ -159,8 +171,12 @@ class MarketDataService:
             raise InvalidMarketQuoteError(f"Precio {field} inválido.") from exc
         if not number.is_finite() or number <= 0:
             raise InvalidMarketQuoteError(f"Precio {field} debe ser positivo y finito.")
-        if number.as_tuple().exponent < -8:
-            raise InvalidMarketQuoteError(f"Precio {field} supera 8 decimales.")
+        parts = number.as_tuple()
+        integer_digits = max(0, len(parts.digits) + parts.exponent)
+        if parts.exponent < -8 or len(parts.digits) > 24 or integer_digits > 16:
+            raise InvalidMarketQuoteError(
+                f"Precio {field} supera la precisión Numeric(24,8) soportada."
+            )
         return number
 
     @staticmethod

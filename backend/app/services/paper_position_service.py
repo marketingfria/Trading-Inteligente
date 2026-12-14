@@ -9,10 +9,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.db.models import (
     LedgerEntryModel, PaperPositionModel, PortfolioModel, PositionAuditModel
 )
-from app.schemas.positions import (
-    ClosePaperPositionRequest, OpenPaperPositionRequest, PaperPositionResponse
+from app.schemas.positions import PaperPositionResponse
+from app.adapters.domain_contracts import (
+    close_paper_position_to_domain, open_paper_position_to_domain,
 )
-from app.schemas.risk import RiskCheckRequest
+from trading_engine.domain_contracts import ClosePaperPosition, OpenPaperPosition, RiskCheck
 from app.services.risk_service import calculate_position_size
 
 
@@ -51,7 +52,7 @@ class PaperPositionService:
             raise ValueError("Se requiere una fábrica de sesiones para gestionar posiciones PAPER.")
         self._session_factory = session_factory
 
-    def open_position(self, request: OpenPaperPositionRequest) -> PaperPositionResponse:
+    def open_position(self, request: OpenPaperPosition) -> PaperPositionResponse:
         # The approved first execution model is LONG Spot USDT only. SHORT requires
         # a separate margin/borrow/collateral/liquidation ledger and must fail closed.
         if request.side != "LONG":
@@ -76,7 +77,7 @@ class PaperPositionService:
                 if prior_audit is not None:
                     raise PositionIdempotencyConflictError
 
-                equity_value = session.scalar(select(func.coalesce(
+                ledger_cash_value = session.scalar(select(func.coalesce(
                     func.sum(LedgerEntryModel.amount), 0
                 )).where(LedgerEntryModel.portfolio_id == portfolio.id))
                 exposure_value = session.scalar(select(func.coalesce(
@@ -85,9 +86,9 @@ class PaperPositionService:
                     PaperPositionModel.portfolio_id == portfolio.id,
                     PaperPositionModel.status == "OPEN",
                 ))
-                equity = Decimal(str(equity_value or 0))
+                ledger_cash = Decimal(str(ledger_cash_value or 0))
                 exposure = Decimal(str(exposure_value or 0))
-                risk_request = RiskCheckRequest(
+                risk_request = RiskCheck(
                     side=request.side, entry_price=request.entry_price,
                     stop_price=request.stop_price,
                     round_trip_fee_bps=request.round_trip_fee_bps,
@@ -95,7 +96,7 @@ class PaperPositionService:
                     round_trip_slippage_bps=request.round_trip_slippage_bps,
                 )
                 risk = calculate_position_size(
-                    risk_request, equity=equity, existing_exposure=exposure
+                    risk_request, ledger_cash=ledger_cash, existing_exposure=exposure
                 )
                 if request.quantity > risk.suggested_quantity:
                     raise PositionRiskRejectedError(risk.suggested_quantity)
@@ -115,9 +116,11 @@ class PaperPositionService:
                     id=str(uuid4()), position_id=position_id, action="OPEN",
                     idempotency_key=request.idempotency_key,
                     payload={
-                        "request": request.model_dump(mode="json"),
-                        "equity_used": str(equity),
+                        "request": self._open_request_snapshot(request),
+                        "ledger_cash_used": str(ledger_cash),
+                        "valuation_basis": "LEDGER_CASH_ONLY",
                         "existing_exposure": str(exposure),
+                        "exposure_basis": "RECORDED_POSITION_NOTIONAL",
                         "suggested_quantity": str(risk.suggested_quantity),
                         "estimated_total_loss": str(
                             request.quantity * (risk.risk_per_unit + risk.estimated_cost_per_unit)
@@ -131,7 +134,7 @@ class PaperPositionService:
             raise PositionIdempotencyConflictError from exc
 
     def close_position(
-        self, position_id: UUID, request: ClosePaperPositionRequest
+        self, position_id: UUID, request: ClosePaperPosition
     ) -> PaperPositionResponse:
         with self._session_factory.begin() as session:
             portfolio = self._locked_portfolio(session)
@@ -173,15 +176,30 @@ class PaperPositionService:
 
     @staticmethod
     def _same_open_request(
-        position: PaperPositionModel, audit: PositionAuditModel, request: OpenPaperPositionRequest
+        position: PaperPositionModel, audit: PositionAuditModel, request: OpenPaperPosition
     ) -> bool:
         return (
             position.symbol == request.symbol and position.side == request.side
             and position.quantity == request.quantity
             and position.entry_price == request.entry_price
             and position.stop_price == request.stop_price
-            and audit.payload.get("request") == request.model_dump(mode="json")
+            and audit.payload.get("request") == PaperPositionService._open_request_snapshot(request)
         )
+
+    @staticmethod
+    def _open_request_snapshot(request: OpenPaperPosition) -> dict:
+        """Preserve the exact JSON field names and decimal strings of the former Pydantic DTO."""
+        return {
+            "side": request.side,
+            "entry_price": str(request.entry_price),
+            "stop_price": str(request.stop_price),
+            "round_trip_fee_bps": str(request.round_trip_fee_bps),
+            "round_trip_spread_bps": str(request.round_trip_spread_bps),
+            "round_trip_slippage_bps": str(request.round_trip_slippage_bps),
+            "symbol": request.symbol,
+            "quantity": str(request.quantity),
+            "idempotency_key": request.idempotency_key,
+        }
 
     @staticmethod
     def _response(position: PaperPositionModel, decision: str) -> PaperPositionResponse:

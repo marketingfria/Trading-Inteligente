@@ -1,13 +1,18 @@
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from app.db.models import (
     LedgerEntryModel,
     PaperCashReservationModel,
+    PaperCashReservationMovementModel,
+    PaperCashReservationStateModel,
+    PaperOrderLifecycleModel,
+    PaperExecutionEventModel,
+    PaperFillModel,
     PaperCostPolicyModel,
     PaperOrderEventModel,
     PaperOrderEvaluationModel,
@@ -19,11 +24,10 @@ from app.db.models import (
 )
 from app.schemas.reconciliation import ReconciliationIssue, ReconciliationResponse
 from app.schemas.portfolio import (
-    CreatePortfolioRequest,
     LedgerEntry,
-    LedgerMovementRequest,
     PortfolioResponse,
 )
+from trading_engine.domain_contracts import CreateVirtualPortfolio, LedgerMovement
 
 
 class PortfolioAlreadyExistsError(Exception):
@@ -57,7 +61,7 @@ class PortfolioService:
             raise ValueError("session_factory es obligatorio para PortfolioService.")
         self._session_factory = session_factory
 
-    def create(self, request: CreatePortfolioRequest) -> PortfolioResponse:
+    def create(self, request: CreateVirtualPortfolio) -> PortfolioResponse:
         portfolio_id = uuid4()
         try:
             with self._session_factory.begin() as session:
@@ -85,14 +89,14 @@ class PortfolioService:
             raise PortfolioAlreadyExistsError from exc
         return self.get()
 
-    def deposit(self, request: LedgerMovementRequest) -> PortfolioResponse:
+    def deposit(self, request: LedgerMovement) -> PortfolioResponse:
         return self._record_movement("DEPOSIT", request)
 
-    def withdraw(self, request: LedgerMovementRequest) -> PortfolioResponse:
+    def withdraw(self, request: LedgerMovement) -> PortfolioResponse:
         return self._record_movement("WITHDRAWAL", request)
 
     def _record_movement(
-        self, entry_type: str, request: LedgerMovementRequest
+        self, entry_type: str, request: LedgerMovement
     ) -> PortfolioResponse:
         try:
             with self._session_factory.begin() as session:
@@ -172,19 +176,9 @@ class PortfolioService:
 
         running_balance = Decimal("0")
         for entry in entries:
-            if entry.currency != portfolio.currency:
+            if not self._valid_ledger_entry(entry, portfolio):
                 raise PortfolioLedgerInvariantError(
-                    "El libro contiene una moneda incompatible."
-                )
-            if entry.entry_type in {"INITIAL_DEPOSIT", "DEPOSIT"}:
-                valid_sign = entry.amount > 0
-            elif entry.entry_type == "WITHDRAWAL":
-                valid_sign = entry.amount < 0
-            else:
-                valid_sign = False
-            if not valid_sign:
-                raise PortfolioLedgerInvariantError(
-                    "El libro contiene un asiento de tipo o signo inválido."
+                    "El libro contiene un asiento de tipo, signo, moneda o referencias inválidas."
                 )
             running_balance += entry.amount
             if running_balance < 0:
@@ -204,6 +198,24 @@ class PortfolioService:
             raise PortfolioLedgerInvariantError(
                 "El saldo contable y las reservas activas no concuerdan."
             )
+
+    @staticmethod
+    def _valid_ledger_entry(entry: LedgerEntryModel, portfolio: PortfolioModel) -> bool:
+        if entry.currency != portfolio.currency:
+            return False
+        if entry.entry_type in {"INITIAL_DEPOSIT", "DEPOSIT"}:
+            return entry.amount > 0 and entry.order_id is None and entry.fill_id is None
+        if entry.entry_type == "WITHDRAWAL":
+            return entry.amount < 0 and entry.order_id is None and entry.fill_id is None
+        if entry.entry_type == "PAPER_BUY_SETTLEMENT":
+            return (
+                portfolio.currency == "USDT"
+                and entry.currency == "USDT"
+                and entry.amount < 0
+                and entry.order_id is not None
+                and entry.fill_id is not None
+            )
+        return False
 
     def _active_reserved_cash(
         self, session: Session, portfolio: PortfolioModel
@@ -230,12 +242,18 @@ class PortfolioService:
 
         reserved_cash = Decimal("0")
         for reservation, order, policy, trading_rule in rows:
+            lifecycle = session.scalar(
+                select(PaperOrderLifecycleModel).where(
+                    PaperOrderLifecycleModel.order_id == order.id
+                )
+            )
             if (
                 reservation.currency != portfolio.currency
                 or order.portfolio_id != portfolio.id
                 or order.side != "LONG"
                 or order.order_type != "LIMIT"
-                or order.status != "AWAITING_PRICE"
+                or lifecycle is None
+                or lifecycle.status != "AWAITING_PRICE"
                 or policy is None
                 or policy.version != reservation.cost_policy_version
                 or policy.symbol != order.symbol
@@ -265,7 +283,65 @@ class PortfolioService:
                     "Existe una reserva activa incompatible con la cartera o su orden; "
                     "se bloquea el cálculo de efectivo disponible."
                 )
-            reserved_cash += reservation.amount
+            reservation_state = session.scalar(
+                select(PaperCashReservationStateModel).where(
+                    PaperCashReservationStateModel.reservation_id == reservation.id
+                )
+            )
+            movements = session.scalars(
+                select(PaperCashReservationMovementModel)
+                .where(PaperCashReservationMovementModel.reservation_id == reservation.id)
+                .order_by(PaperCashReservationMovementModel.movement_sequence)
+            ).all()
+            if (
+                lifecycle is None
+                or lifecycle.status != "AWAITING_PRICE"
+                or reservation_state is None
+                or reservation_state.status != "ACTIVE"
+                or not movements
+                or movements[0].movement_type != "RESERVED"
+                or movements[0].movement_sequence != 1
+                or movements[0].amount != reservation.amount
+                or movements[0].currency != reservation.currency
+            ):
+                raise PortfolioReservationInvariantError(
+                    "La proyección o el movimiento inicial de una reserva activa no concuerda."
+                )
+            if any(
+                movement.movement_sequence != index
+                or movement.currency != reservation.currency
+                or movement.amount <= 0
+                for index, movement in enumerate(movements, start=1)
+            ):
+                raise PortfolioReservationInvariantError(
+                    "La secuencia o moneda de movimientos de reserva es inválida."
+                )
+            consumed = sum(
+                (movement.amount for movement in movements if movement.movement_type == "CONSUMED"),
+                Decimal("0"),
+            )
+            released = sum(
+                (movement.amount for movement in movements if movement.movement_type == "RELEASED"),
+                Decimal("0"),
+            )
+            if any(
+                movement.movement_type not in {"RESERVED", "CONSUMED", "RELEASED"}
+                for movement in movements
+            ):
+                raise PortfolioReservationInvariantError(
+                    "Una reserva activa contiene un movimiento de cierre legacy inesperado."
+                )
+            expected_remaining = reservation.amount - consumed - released
+            if (
+                expected_remaining <= 0
+                or reservation_state.remaining_amount != expected_remaining
+                or reservation_state.status != "ACTIVE"
+                or consumed + released >= reservation.amount
+            ):
+                raise PortfolioReservationInvariantError(
+                    "El remanente proyectado no concuerda con los movimientos append-only."
+                )
+            reserved_cash += expected_remaining
         return reserved_cash
 
     def _response_from_session(
@@ -371,13 +447,7 @@ class PortfolioService:
                             description=f"El movimiento {entry.id} tiene una moneda distinta a la cartera.",
                         )
                     )
-                if entry.entry_type in {"INITIAL_DEPOSIT", "DEPOSIT"}:
-                    valid_sign = entry.amount > 0
-                elif entry.entry_type == "WITHDRAWAL":
-                    valid_sign = entry.amount < 0
-                else:
-                    valid_sign = False
-                if not valid_sign:
+                if not self._valid_ledger_entry(entry, portfolio):
                     issues.append(
                         ReconciliationIssue(
                             code="INVALID_ENTRY",
@@ -417,9 +487,22 @@ class PortfolioService:
                     PaperCashReservationModel.status == "ACTIVE",
                 )
             ).all()
-            active_reserved_cash = Decimal("0")
+            try:
+                active_reserved_cash = self._active_reserved_cash(session, portfolio)
+            except PortfolioReservationInvariantError:
+                # On any projection/movement inconsistency, retain the full original
+                # reservation as a conservative hold; never overstate available cash.
+                active_reserved_cash = sum(
+                    (reservation.amount for reservation, *_ in reservation_rows),
+                    Decimal("0"),
+                )
+                issues.append(
+                    ReconciliationIssue(
+                        code="RESERVATION_MOVEMENT_MISMATCH",
+                        description="Las proyecciones o movimientos append-only no concuerdan; se conserva el importe original como reserva conservadora.",
+                    )
+                )
             for reservation, order, policy, trading_rule in reservation_rows:
-                active_reserved_cash += reservation.amount
                 if reservation.currency != portfolio.currency:
                     issues.append(
                         ReconciliationIssue(
@@ -427,11 +510,17 @@ class PortfolioService:
                             description=f"La reserva {reservation.id} usa una moneda distinta a la cartera.",
                         )
                     )
+                lifecycle = session.scalar(
+                    select(PaperOrderLifecycleModel).where(
+                        PaperOrderLifecycleModel.order_id == order.id
+                    )
+                )
                 if (
                     order.portfolio_id != portfolio.id
                     or order.side != "LONG"
                     or order.order_type != "LIMIT"
-                    or order.status != "AWAITING_PRICE"
+                    or lifecycle is None
+                    or lifecycle.status != "AWAITING_PRICE"
                 ):
                     issues.append(
                         ReconciliationIssue(
@@ -502,14 +591,47 @@ class PortfolioService:
             )
 
     def reset_for_tests(self) -> None:
-        """Clear local test data; never exposed as an API operation."""
+        """Clear isolated test data without weakening production append-only guarantees."""
         from app.db.base import Base
+
         bind = self._session_factory.kw.get("bind")
         if bind is None:
             raise RuntimeError("La fábrica de sesiones de pruebas necesita un bind explícito.")
         Base.metadata.create_all(bind=bind)
+
         with self._session_factory.begin() as session:
+            if bind.dialect.name == "postgresql":
+                # TRUNCATE bypasses row-level append-only triggers and is safe here
+                # because this helper is restricted to isolated test databases.
+                names = [
+                    bind.dialect.identifier_preparer.quote(table.name)
+                    for table in Base.metadata.sorted_tables
+                ]
+                if names:
+                    session.execute(text(
+                        f"TRUNCATE TABLE {', '.join(names)} RESTART IDENTITY CASCADE"
+                    ))
+                return
+
+            sqlite_triggers = (
+                ("trg_paper_cash_reservation_movements_immutable_update",
+                 "trg_paper_cash_reservation_movements_immutable_delete"),
+                ("trg_paper_execution_events_immutable_update",
+                 "trg_paper_execution_events_immutable_delete"),
+                ("trg_paper_fills_immutable_update",
+                 "trg_paper_fills_immutable_delete"),
+            )
+            if bind.dialect.name == "sqlite":
+                for pair in sqlite_triggers:
+                    for trigger_name in pair:
+                        session.execute(text(f"DROP TRIGGER IF EXISTS {trigger_name}"))
+
             session.query(PaperOrderEvaluationModel).delete()
+            session.query(PaperCashReservationMovementModel).delete()
+            session.query(PaperFillModel).delete()
+            session.query(PaperCashReservationStateModel).delete()
+            session.query(PaperOrderLifecycleModel).delete()
+            session.query(PaperExecutionEventModel).delete()
             session.query(PaperCashReservationModel).delete()
             session.query(PaperOrderEventModel).delete()
             session.query(PaperOrderModel).delete()
@@ -518,3 +640,19 @@ class PortfolioService:
             session.query(LedgerEntryModel).delete()
             session.query(PortfolioModel).delete()
 
+            if bind.dialect.name == "sqlite":
+                for table in (
+                    "paper_cash_reservation_movements",
+                    "paper_execution_events",
+                    "paper_fills",
+                ):
+                    session.execute(text(f"""
+                        CREATE TRIGGER trg_{table}_immutable_update
+                        BEFORE UPDATE ON {table}
+                        BEGIN SELECT RAISE(ABORT, 'paper execution records are immutable'); END
+                    """))
+                    session.execute(text(f"""
+                        CREATE TRIGGER trg_{table}_immutable_delete
+                        BEFORE DELETE ON {table}
+                        BEGIN SELECT RAISE(ABORT, 'paper execution records are immutable'); END
+                    """))

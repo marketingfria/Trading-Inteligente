@@ -27,12 +27,21 @@ class LedgerEntryModel(Base):
     __tablename__ = "ledger_entries"
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_ledger_entries_idempotency_key"),
+        Index("uq_ledger_entries_fill_id", "fill_id", unique=True),
+        Index("ix_ledger_entries_order_id", "order_id"),
+        CheckConstraint(
+            "(order_id IS NULL AND fill_id IS NULL AND entry_type IN ('INITIAL_DEPOSIT', 'DEPOSIT', 'WITHDRAWAL')) OR "
+            "(order_id IS NOT NULL AND fill_id IS NOT NULL AND entry_type = 'PAPER_BUY_SETTLEMENT' AND amount < 0 AND currency = 'USDT')",
+            name="ck_ledger_entries_paper_settlement_shape",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     portfolio_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    order_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    fill_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     entry_type: Mapped[str] = mapped_column(String(32), nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     currency: Mapped[str] = mapped_column(String(8), nullable=False)
@@ -115,11 +124,14 @@ class PaperOrderModel(Base):
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_paper_orders_idempotency_key"),
         CheckConstraint("side IN ('LONG', 'SHORT')", name="ck_paper_orders_side"),
+        CheckConstraint("trade_action IS NULL OR trade_action IN ('BUY', 'SELL')", name="ck_paper_orders_trade_action"),
         CheckConstraint("order_type IN ('MARKET', 'LIMIT')", name="ck_paper_orders_type"),
         CheckConstraint("status IN ('AWAITING_PRICE', 'CANCELLED')", name="ck_paper_orders_status"),
         CheckConstraint("quantity > 0", name="ck_paper_orders_quantity_positive"),
         CheckConstraint("stop_price > 0", name="ck_paper_orders_stop_positive"),
         CheckConstraint("limit_price IS NULL OR limit_price > 0", name="ck_paper_orders_limit_positive"),
+        Index("uq_paper_orders_id_portfolio", "id", "portfolio_id", unique=True),
+        Index("uq_paper_orders_id_symbol_side_action", "id", "symbol", "side", "trade_action", unique=True),
         CheckConstraint(
             "(order_type = 'MARKET' AND limit_price IS NULL) OR "
             "(order_type = 'LIMIT' AND limit_price IS NOT NULL)",
@@ -133,6 +145,7 @@ class PaperOrderModel(Base):
     )
     symbol: Mapped[str] = mapped_column(String(32), nullable=False)
     side: Mapped[str] = mapped_column(String(8), nullable=False)
+    trade_action: Mapped[str | None] = mapped_column(String(8), nullable=True)
     order_type: Mapped[str] = mapped_column(String(8), nullable=False)
     quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     limit_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
@@ -274,8 +287,10 @@ class PaperTradingRuleModel(Base):
             "symbol", "quote_currency", "version",
             name="uq_paper_trading_rules_market_version",
         ),
+        Index("uq_paper_trading_rules_identity_snapshot", "id", "version", "symbol", "quote_currency", "base_asset", unique=True),
         CheckConstraint("version > 0", name="ck_paper_trading_rules_version_positive"),
         CheckConstraint("tick_size > 0", name="ck_paper_trading_rules_tick_positive"),
+        CheckConstraint("(min_price IS NULL AND max_price IS NULL) OR (min_price IS NOT NULL AND min_price >= 0 AND max_price IS NOT NULL AND max_price >= 0 AND (max_price = 0 OR min_price <= max_price))", name="ck_paper_trading_rules_price_range"),
         CheckConstraint("step_size > 0", name="ck_paper_trading_rules_step_positive"),
         CheckConstraint("min_quantity > 0", name="ck_paper_trading_rules_min_quantity_positive"),
         CheckConstraint("max_quantity >= min_quantity", name="ck_paper_trading_rules_quantity_range"),
@@ -310,11 +325,16 @@ class PaperTradingRuleModel(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     symbol: Mapped[str] = mapped_column(String(32), nullable=False)
     quote_currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    # Nullable only for historical rows that predate authoritative asset identity.
+    base_asset: Mapped[str | None] = mapped_column(String(20), nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     source_reference: Mapped[str] = mapped_column(String(500), nullable=False)
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     tick_size: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    # Nullable only for historical rules captured before PRICE_FILTER bounds were modeled.
+    min_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    max_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     step_size: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     min_quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     max_quantity: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
@@ -378,6 +398,7 @@ class PaperCashReservationModel(Base):
     __table_args__ = (
         UniqueConstraint("order_id", name="uq_paper_cash_reservations_order_id"),
         UniqueConstraint("idempotency_key", name="uq_paper_cash_reservations_idempotency_key"),
+        Index("uq_paper_cash_reservations_id_order", "id", "order_id", unique=True),
         CheckConstraint("amount > 0", name="ck_paper_cash_reservations_amount_positive"),
         CheckConstraint(
             "status IN ('ACTIVE', 'RELEASED', 'CONSUMED')",
@@ -399,11 +420,12 @@ class PaperCashReservationModel(Base):
         ),
         CheckConstraint(
             "(trading_rule_id IS NULL AND trading_rule_version IS NULL AND tick_size IS NULL "
-            "AND step_size IS NULL AND min_quantity IS NULL AND max_quantity IS NULL AND min_notional IS NULL) OR "
+            "AND step_size IS NULL AND min_quantity IS NULL AND max_quantity IS NULL AND min_notional IS NULL AND min_price IS NULL AND max_price IS NULL) OR "
             "(trading_rule_id IS NOT NULL AND trading_rule_version IS NOT NULL AND trading_rule_version > 0 "
             "AND tick_size IS NOT NULL AND tick_size > 0 AND step_size IS NOT NULL AND step_size > 0 "
             "AND min_quantity IS NOT NULL AND min_quantity > 0 AND max_quantity IS NOT NULL "
-            "AND max_quantity >= min_quantity AND min_notional IS NOT NULL AND min_notional > 0)",
+            "AND max_quantity >= min_quantity AND min_notional IS NOT NULL AND min_notional > 0 "
+            "AND min_price IS NOT NULL AND min_price >= 0 AND max_price IS NOT NULL AND max_price >= 0 AND (max_price = 0 OR min_price <= max_price))",
             name="ck_paper_cash_reservations_trading_rule_snapshot",
         ),
     )
@@ -431,6 +453,8 @@ class PaperCashReservationModel(Base):
     min_quantity: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     max_quantity: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     min_notional: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    min_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
+    max_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 8), nullable=True)
     percent_price_evidence: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
     currency: Mapped[str] = mapped_column(String(8), nullable=False)
@@ -554,7 +578,17 @@ class PaperFillModel(Base):
     __table_args__ = (
         UniqueConstraint("idempotency_key", name="uq_paper_fills_idempotency_key"),
         UniqueConstraint("order_id", "fill_sequence", name="uq_paper_fills_order_sequence"),
+        Index("uq_paper_fills_id_order", "id", "order_id", unique=True),
+        Index("uq_paper_fills_id_order_quote", "id", "order_id", "quote_asset", unique=True),
+        Index("uq_paper_fills_id_order_base", "id", "order_id", "base_asset", unique=True),
         ForeignKeyConstraint(["execution_event_id", "order_id"], ["paper_execution_events.id", "paper_execution_events.order_id"], name="fk_paper_fills_event_order", ondelete="RESTRICT"),
+        ForeignKeyConstraint(["order_id", "symbol", "side", "trade_action"], ["paper_orders.id", "paper_orders.symbol", "paper_orders.side", "paper_orders.trade_action"], name="fk_paper_fills_order_identity", ondelete="RESTRICT"),
+        ForeignKeyConstraint(["trading_rule_id", "trading_rule_version", "symbol", "quote_asset", "base_asset"], ["paper_trading_rules.id", "paper_trading_rules.version", "paper_trading_rules.symbol", "paper_trading_rules.quote_currency", "paper_trading_rules.base_asset"], name="fk_paper_fills_rule_identity", ondelete="RESTRICT"),
+        CheckConstraint(
+            "(symbol IS NULL AND side IS NULL AND trade_action IS NULL AND base_asset IS NULL AND quote_asset IS NULL AND trading_rule_id IS NULL AND trading_rule_version IS NULL) OR "
+            "(symbol IS NOT NULL AND side IS NOT NULL AND trade_action IS NOT NULL AND base_asset IS NOT NULL AND quote_asset IS NOT NULL AND trading_rule_id IS NOT NULL AND trading_rule_version IS NOT NULL)",
+            name="ck_paper_fills_identity_complete",
+        ),
         CheckConstraint("fill_sequence > 0", name="ck_paper_fills_sequence_positive"),
         CheckConstraint("quantity > 0", name="ck_paper_fills_quantity_positive"),
         CheckConstraint("price > 0", name="ck_paper_fills_price_positive"),
@@ -568,6 +602,13 @@ class PaperFillModel(Base):
         String(36), ForeignKey("paper_orders.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     execution_event_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    symbol: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    side: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    trade_action: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    base_asset: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    quote_asset: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    trading_rule_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    trading_rule_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_quote_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("market_quotes.id", ondelete="RESTRICT"), nullable=True
     )
@@ -583,3 +624,178 @@ class PaperFillModel(Base):
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
 
+
+
+
+
+
+class PaperAssetMovementModel(Base):
+    """Append-only base-asset movement tied to one immutable PAPER fill."""
+
+    __tablename__ = "paper_asset_movements"
+    __table_args__ = (
+        UniqueConstraint("fill_id", name="uq_paper_asset_movements_fill_id"),
+        UniqueConstraint("idempotency_key", name="uq_paper_asset_movements_idempotency_key"),
+        ForeignKeyConstraint(["order_id", "portfolio_id"], ["paper_orders.id", "paper_orders.portfolio_id"], name="fk_paper_asset_movements_order_portfolio", ondelete="RESTRICT"),
+        ForeignKeyConstraint(["fill_id", "order_id", "asset"], ["paper_fills.id", "paper_fills.order_id", "paper_fills.base_asset"], name="fk_paper_asset_movements_fill_asset", ondelete="RESTRICT"),
+        CheckConstraint("movement_type = 'FILL_BUY'", name="ck_paper_asset_movements_type"),
+        CheckConstraint("amount > 0", name="ck_paper_asset_movements_amount_positive"),
+        CheckConstraint("length(trim(asset)) > 0 AND asset = upper(asset)", name="ck_paper_asset_movements_asset_present"),
+        Index("ix_paper_asset_movements_portfolio_asset", "portfolio_id", "asset", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    portfolio_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    order_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    fill_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    asset: Mapped[str] = mapped_column(String(20), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    movement_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+
+class PaperCashReservationMovementModel(Base):
+    """Append-only cash reservation movement; does not itself settle a fill."""
+
+    __tablename__ = "paper_cash_reservation_movements"
+    __table_args__ = (
+        UniqueConstraint(
+            "reservation_id", "movement_sequence",
+            name="uq_paper_cash_reservation_movements_sequence",
+        ),
+        UniqueConstraint(
+            "idempotency_key",
+            name="uq_paper_cash_reservation_movements_idempotency_key",
+        ),
+        ForeignKeyConstraint(
+            ["reservation_id", "order_id"],
+            ["paper_cash_reservations.id", "paper_cash_reservations.order_id"],
+            name="fk_paper_cash_reservation_movements_reservation_order",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["fill_id", "order_id"],
+            ["paper_fills.id", "paper_fills.order_id"],
+            name="fk_paper_cash_reservation_movements_fill_order",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["execution_event_id", "order_id"],
+            ["paper_execution_events.id", "paper_execution_events.order_id"],
+            name="fk_paper_cash_reservation_movements_event_order",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "movement_type IN ('RESERVED', 'CONSUMED', 'RELEASED', 'LEGACY_CLOSED')",
+            name="ck_paper_cash_reservation_movements_type",
+        ),
+        CheckConstraint("movement_sequence > 0", name="ck_paper_cash_reservation_movements_sequence_positive"),
+        CheckConstraint("amount > 0", name="ck_paper_cash_reservation_movements_amount_positive"),
+        CheckConstraint("length(currency) > 0", name="ck_paper_cash_reservation_movements_currency_present"),
+        CheckConstraint("length(reason) > 0", name="ck_paper_cash_reservation_movements_reason_present"),
+        CheckConstraint(
+            "(movement_type IN ('RESERVED', 'LEGACY_CLOSED') AND fill_id IS NULL AND execution_event_id IS NULL) OR "
+            "(movement_type = 'CONSUMED' AND fill_id IS NOT NULL AND execution_event_id IS NOT NULL) OR "
+            "(movement_type = 'RELEASED' AND fill_id IS NULL AND execution_event_id IS NOT NULL)",
+            name="ck_paper_cash_reservation_movements_references",
+        ),
+        Index(
+            "uq_paper_cash_reservation_movements_reserved",
+            "reservation_id",
+            unique=True,
+            sqlite_where=text("movement_type = 'RESERVED'"),
+            postgresql_where=text("movement_type = 'RESERVED'"),
+        ),
+        Index(
+            "uq_paper_cash_reservation_movements_fill_consumed",
+            "fill_id",
+            unique=True,
+            sqlite_where=text("movement_type = 'CONSUMED' AND fill_id IS NOT NULL"),
+            postgresql_where=text("movement_type = 'CONSUMED' AND fill_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_paper_cash_reservation_movements_event_release",
+            "reservation_id", "execution_event_id",
+            unique=True,
+            sqlite_where=text("movement_type = 'RELEASED' AND execution_event_id IS NOT NULL"),
+            postgresql_where=text("movement_type = 'RELEASED' AND execution_event_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_paper_cash_reservation_movements_order_sequence",
+            "order_id", "movement_sequence",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    reservation_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    order_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    movement_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    movement_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    fill_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    execution_event_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    reason: Mapped[str] = mapped_column(String(240), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+
+
+
+class PaperOrderLifecycleModel(Base):
+    """Mutable lifecycle projection; execution events remain the append-only history."""
+
+    __tablename__ = "paper_order_lifecycle"
+    __table_args__ = (
+        UniqueConstraint("order_id", name="uq_paper_order_lifecycle_order_id"),
+        CheckConstraint(
+            "status IN ('AWAITING_PRICE', 'OPEN', 'PARTIALLY_FILLED', 'FILLED', "
+            "'CANCELLED', 'EXPIRED', 'REJECTED')",
+            name="ck_paper_order_lifecycle_status",
+        ),
+        CheckConstraint("version > 0", name="ck_paper_order_lifecycle_version_positive"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    order_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("paper_orders.id", ondelete="RESTRICT"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class PaperCashReservationStateModel(Base):
+    """Mutable reservation-state projection; movements remain the economic source of truth."""
+
+    __tablename__ = "paper_cash_reservation_state"
+    __table_args__ = (
+        UniqueConstraint(
+            "reservation_id", name="uq_paper_cash_reservation_state_reservation_id"
+        ),
+        CheckConstraint(
+            "status IN ('ACTIVE', 'RESOLVED')",
+            name="ck_paper_cash_reservation_state_status",
+        ),
+        CheckConstraint(
+            "remaining_amount >= 0",
+            name="ck_paper_cash_reservation_state_remaining_nonnegative",
+        ),
+        CheckConstraint("version > 0", name="ck_paper_cash_reservation_state_version_positive"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    reservation_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("paper_cash_reservations.id", ondelete="RESTRICT", name="fk_pcr_state_reservation"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    remaining_amount: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )

@@ -50,8 +50,13 @@ def test_authenticated_walk_forward_plan_binds_manifest_dataset_and_windows():
         authenticated, trusted_public_keys=keys
     )
 
-    assert authenticated.plan.source_dataset_sha256 == authenticated.source_dataset.manifest.content_sha256
-    assert authenticated.plan.source_bar_count == len(authenticated.source_dataset.bars)
+    assert authenticated.plan.source_dataset_sha256 == authenticated.development_set.dataset.manifest.content_sha256
+    assert authenticated.plan.source_bar_count == len(authenticated.development_set.dataset.bars)
+    assert authenticated.plan.reserved_holdout_sha256 == authenticated.development_set.holdout_dataset_sha256
+    assert authenticated.holdout_set.dataset.manifest.content_sha256 == authenticated.plan.reserved_holdout_sha256
+    assert authenticated.holdout_set.dataset.bars[0].open_time == authenticated.development_set.holdout_start
+    assert authenticated.plan.source_bar_open_times[-1] < authenticated.development_set.holdout_start
+    assert authenticated.development_set.dataset.bars[-1].close_time < authenticated.development_set.holdout_start
     assert authenticated.binding_sha256
 
 
@@ -308,3 +313,29 @@ def test_replay_store_restricts_database_file_permissions_on_posix(tmp_path):
     assert database.exists()
     if os.name == "posix":
         assert stat.S_IMODE(database.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("invalid_digest", ["g" * 64, "A" * 64, "f" * 63])
+def test_sqlite_replay_store_rejects_malformed_dataset_digest(tmp_path, invalid_digest):
+    from trading_engine.replay_protection import ReplayStoreError, SQLiteReplayProtectionStore
+
+    authenticated, _ = _authenticated_plan()
+    store = SQLiteReplayProtectionStore(tmp_path / "invalid-digest.sqlite3")
+
+    with pytest.raises(ReplayStoreError, match="SHA-256 hexadecimal"):
+        store.claim(authenticated.source_manifest, dataset_sha256=invalid_digest)
+
+
+def test_authenticated_holdout_cannot_be_substituted_or_detached():
+    authenticated, keys = _authenticated_plan()
+    from dataclasses import replace
+    forged_holdout = object.__new__(type(authenticated.holdout_set))
+    for name in (
+        "source_dataset_sha256", "development_dataset_sha256",
+        "holdout_start", "split_sha256",
+    ):
+        object.__setattr__(forged_holdout, name, getattr(authenticated.holdout_set, name))
+    object.__setattr__(forged_holdout, "dataset", make_dataset(5))
+    altered = replace(authenticated, holdout_set=forged_holdout)
+    with pytest.raises(AuthenticatedWalkForwardError, match="no corresponde exactamente"):
+        validate_authenticated_walk_forward_plan(altered, trusted_public_keys=keys)

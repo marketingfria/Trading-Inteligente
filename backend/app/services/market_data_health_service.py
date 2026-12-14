@@ -26,6 +26,7 @@ class MarketDataHealthService:
         connected: bool,
         feed_active: bool,
         last_message_at: datetime | None = None,
+        last_message_at_by_symbol: dict[str, datetime] | None = None,
         now: datetime | None = None,
     ) -> dict:
         current = now or datetime.now(timezone.utc)
@@ -60,11 +61,29 @@ class MarketDataHealthService:
 
         results = []
         for symbol in symbols:
+            symbol_message_at = (
+                last_message_at_by_symbol.get(symbol)
+                if last_message_at_by_symbol is not None else last_message_at
+            )
+            symbol_message_age = None
+            if symbol_message_at is not None:
+                message_time = symbol_message_at
+                if message_time.tzinfo is None:
+                    message_time = message_time.replace(tzinfo=timezone.utc)
+                symbol_message_age = (
+                    current - message_time.astimezone(timezone.utc)
+                ).total_seconds()
+
             item = {
                 "symbol": symbol,
                 "status": "DISABLED" if not enabled else "UNAVAILABLE",
                 "source_event_at": None,
                 "age_seconds": None,
+                "feed_message_at": symbol_message_at.isoformat() if symbol_message_at else None,
+                "feed_message_age_seconds": (
+                    round(max(0.0, symbol_message_age), 3)
+                    if symbol_message_age is not None else None
+                ),
                 "bid_price": None,
                 "ask_price": None,
                 "last_price": None,
@@ -81,6 +100,15 @@ class MarketDataHealthService:
                         "ask_price": str(quote.ask_price),
                         "last_price": str(quote.last_price),
                     })
+                    # A stored quote from a previous connection session is not
+                    # fresh for this session, even while its storage TTL remains valid.
+                    if last_message_at_by_symbol is not None:
+                        if symbol_message_age is None:
+                            item["status"] = "WAITING_FOR_DATA"
+                        elif symbol_message_age < -2.0:
+                            item["status"] = "INVALID"
+                        elif symbol_message_age > self.max_age_seconds:
+                            item["status"] = "STALE"
                 except StaleMarketQuoteError:
                     item["status"] = "STALE"
                 except InvalidMarketQuoteError:
@@ -107,6 +135,8 @@ class MarketDataHealthService:
                 overall = "DEGRADED"
             elif any(row["status"] in {"STALE", "INVALID", "ERROR", "UNAVAILABLE"} for row in results):
                 overall = "DEGRADED"
+            elif any(row["status"] == "WAITING_FOR_DATA" for row in results):
+                overall = "WAITING_FOR_DATA"
             elif any(row["status"] != "FRESH" for row in results):
                 overall = "WAITING_FOR_DATA"
             else:

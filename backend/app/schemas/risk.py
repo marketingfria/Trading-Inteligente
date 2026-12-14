@@ -32,7 +32,9 @@ class RiskCheckResponse(BaseModel):
     assessment_id: UUID | None = None
     created_at: datetime | None = None
     approved_for_simulation: Literal[False] = False
-    equity_used: Decimal
+    ledger_cash_used: Decimal
+    valuation_basis: Literal["LEDGER_CASH_ONLY"] = "LEDGER_CASH_ONLY"
+    exposure_basis: Literal["RECORDED_POSITION_NOTIONAL"] = "RECORDED_POSITION_NOTIONAL"
     risk_limit_percent: Decimal
     max_risk_amount: Decimal
     risk_per_unit: Decimal

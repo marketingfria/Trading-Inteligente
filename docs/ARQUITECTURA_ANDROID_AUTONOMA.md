@@ -1,6 +1,6 @@
 # Arquitectura objetivo: Android autónomo y VPS reutilizable
 
-**Estado:** diseño técnico; no implementado.  
+**Estado:** diseño objetivo parcialmente materializado; existe un prototipo Android Kotlin + Chaquopy, pero el Foreground Service y la integración del runtime PAPER siguen sin implementarse.  
 **Base de diseño:** rama `feature/paper-execution-orchestration`, commit `e525305f358071cd15ff1188710f2b40a0283795`.  
 **Modo de operación:** PAPER exclusivamente.
 
@@ -107,4 +107,4 @@ Cada etapa tendrá commits y CI independientes. No se modifica `main`, no se fus
 - Las pruebas de memoria, batería y estabilidad se realizan en el teléfono real.
 - La suite PAPER sigue pasando en CI.
 
-**Estado actual:** este documento define la arquitectura objetivo. No existe todavía módulo Android, APK, Foreground Service ni empaquetado Python móvil. El backend y el motor actuales siguen siendo componentes de servidor/desarrollo hasta completar las etapas anteriores.
+**Estado actual actualizado (2026-12-09):** ya existe un módulo Android mínimo Kotlin + Chaquopy, con APK de diagnóstico y pruebas locales de compatibilidad Python/SQLite/contratos. No existe todavía Foreground Service, ciclo PAPER autónomo ni integración de los servicios de cartera/riesgo/órdenes con Android. La APK de CI no se considera validada en el teléfono hasta completar la instalación y la prueba real en dispositivo. Este prototipo no cambia el alcance PAPER-only.

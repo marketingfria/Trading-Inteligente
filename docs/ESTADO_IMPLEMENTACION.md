@@ -1,13 +1,13 @@
 # Estado de implementación — Trading Inteligente
 
-**Actualizado:** 7 de diciembre de 2026  
+**Snapshot histórico:** 7 de diciembre de 2026. Para el estado posterior de Android, runtime compartido y contratos portables, consultar `docs/ESTADO_Y_CONTINUIDAD.md` y `docs/AUDITORIA_CONTINUIDAD_2026-12-09.md`.  
 **Rama:** feature/market-data-health-monitoring (PR #1; pendiente de integración en main)  
 **Plataforma objetivo inicial:** Android + backend Python  
 **Modo permitido en esta fase:** PAPER (simulación), sin dinero real.
 
 ## Resumen ejecutivo
 
-El repositorio contiene una API FastAPI, persistencia SQLAlchemy/Alembic validada en CI con SQLite y PostgreSQL 16, servicios de cartera/riesgo/reservas PAPER y un motor Python que permanece detenido. Las entregas 18A–18C incorporan descarga histórica OHLCV Binance Spot de solo lectura, firma Ed25519, persistencia/recuperación verificable y backtesting walk-forward autenticado desde datos persistidos. Estas capacidades son internas y no exponen endpoints de ingestión/backtest ni activan un bot autónomo. El feed en vivo sigue desactivado por defecto; no se ha verificado conectividad real con Binance, no hay matching/fills ni órdenes reales. No existe todavía una aplicación Android ni un despliegue permanente.
+El repositorio contiene una API FastAPI, persistencia SQLAlchemy/Alembic validada en CI con SQLite y PostgreSQL 16, servicios de cartera/riesgo/reservas PAPER y un motor Python que permanece detenido. Las entregas 18A–18C incorporan descarga histórica OHLCV Binance Spot de solo lectura, firma Ed25519, persistencia/recuperación verificable y backtesting walk-forward autenticado desde datos persistidos. Estas capacidades son internas y no exponen endpoints de ingestión/backtest ni activan un bot autónomo. El feed en vivo sigue desactivado por defecto; no se ha verificado conectividad real con Binance, no hay matching/fills ni órdenes reales. Existe un prototipo Android Kotlin + Chaquopy con APK de diagnóstico en una rama de trabajo; no tiene Foreground Service ni ciclo PAPER integrado. No existe un despliegue permanente.
 
 ## Componentes y estado real
 
@@ -23,7 +23,7 @@ El repositorio contiene una API FastAPI, persistencia SQLAlchemy/Alembic validad
 | Datos de mercado | Adaptador integrado, activación opt-in | Binance Spot público; desactivado por defecto. Sin conexión real verificada ni integración con órdenes. |
 | Registro de posiciones paper | Servicio interno inicial | Apertura/cierre transaccional, idempotencia y auditoría; sin endpoints públicos, sin órdenes ni integración con el motor. |
 | Órdenes paper | Intenciones internas iniciales | Registra MARKET/LIMIT como `AWAITING_PRICE` y permite cancelación local; no evalúa riesgo, no reserva exposición ni ejecuta/fill. |
-| Android | Pendiente | No se ha creado el proyecto móvil. |
+| Android | Prototipo de diagnóstico | Kotlin + Chaquopy y APK de diagnóstico existen en rama de trabajo; no hay Foreground Service ni ciclo PAPER integrado. Ver bitácora actualizada. |
 
 | Proveedores de referencia PERCENT_PRICE | Implementados de forma aislada | Referencia Binance, promedio exacto, última operación y VWAP exacto; todavía sin integración en evaluación ni aprobación. |
 | Selector de referencia PERCENT_PRICE | Implementado; CI #332 success | Aplica precedencia de referencia primaria, promedio exacto, VWAP exacto por ventana y última operación cuando avgPriceMins=0. Fail-closed ante fuentes inválidas. |

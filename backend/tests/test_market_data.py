@@ -53,7 +53,7 @@ def test_ingests_and_reads_fresh_binance_quote_with_decimal_precision(market_ser
     assert loaded.source_event_at == now
 
 
-@pytest.mark.parametrize("bad_price", ["0", "-1", "NaN", "Infinity", "1.123456789", "not-a-price"])
+@pytest.mark.parametrize("bad_price", ["0", "-1", "NaN", "Infinity", "1.123456789", "10000000000000000", "not-a-price"])
 def test_rejects_invalid_prices(market_service, bad_price):
     now = datetime.now(timezone.utc)
     with pytest.raises(InvalidMarketQuoteError):
@@ -123,6 +123,24 @@ def test_duplicate_source_event_is_idempotent(market_service):
     with market_service._session_factory() as session:
         from app.db.models import MarketQuoteModel
         assert session.query(MarketQuoteModel).count() == 1
+
+
+def test_same_source_event_with_different_prices_is_rejected(market_service):
+    now = datetime.now(timezone.utc)
+    original = ticker(now)
+    conflicting = ticker(
+        now, b="65010.12000000", a="65010.13000000", c="65010.12500000"
+    )
+
+    market_service.ingest_binance_ticker(original, received_at=now)
+
+    with pytest.raises(InvalidMarketQuoteError, match="mismo evento"):
+        market_service.ingest_binance_ticker(conflicting, received_at=now)
+
+    stored = market_service.get_latest_quote("BTCUSDT", now=now)
+    assert stored.bid_price == Decimal("65000.12000000")
+    assert stored.ask_price == Decimal("65000.13000000")
+    assert stored.last_price == Decimal("65000.12500000")
 
 
 

@@ -85,6 +85,138 @@ def _metrics_identity(metrics: PerformanceMetrics) -> dict[str, object]:
     }
 
 
+def validate_walk_forward_evaluation(
+    evaluation: WalkForwardEvaluation,
+    plan: WalkForwardPlan,
+) -> None:
+    """Verify that a walk-forward evidence object matches its plan and digest.
+
+    This detects inconsistent or modified evidence objects. It is an integrity
+    check, not a signature or a sandbox against a caller that fabricates an
+    entirely new, internally consistent evaluation.
+    """
+    if not isinstance(evaluation, WalkForwardEvaluation):
+        raise WalkForwardEvaluationError("Se requiere WalkForwardEvaluation.")
+    try:
+        validate_walk_forward_plan(plan)
+    except SplitError as exc:
+        raise WalkForwardEvaluationError(f"Plan walk-forward inválido: {exc}") from exc
+
+    if (
+        evaluation.plan_sha256 != plan.plan_sha256
+        or evaluation.source_dataset_sha256 != plan.source_dataset_sha256
+        or evaluation.window_count != len(plan.windows)
+        or len(evaluation.windows) != len(plan.windows)
+    ):
+        raise WalkForwardEvaluationError("La evidencia walk-forward no corresponde al plan completo.")
+
+    if (
+        not isinstance(evaluation.windows, tuple)
+        or not evaluation.windows
+        or not isinstance(evaluation.windows[0], WalkForwardWindowEvaluation)
+        or not isinstance(evaluation.windows[0].metrics, PerformanceMetrics)
+    ):
+        raise WalkForwardEvaluationError("La evidencia walk-forward no contiene ventanas válidas.")
+    for name, value in (
+        ("configuration_count", evaluation.configuration_count),
+        ("maximum_configurations", evaluation.maximum_configurations),
+        ("minimum_windows", evaluation.minimum_windows),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise WalkForwardEvaluationError(f"{name} debe ser un entero positivo.")
+    if evaluation.configuration_count > evaluation.maximum_configurations:
+        raise WalkForwardEvaluationError("La evidencia declara más configuraciones que su máximo.")
+
+    expected_overlap = plan.step_bars < plan.validation_bars
+    expected_status = (
+        "OVERLAPPING_VALIDATION_WINDOWS" if expected_overlap
+        else "INSUFFICIENT_WINDOWS" if len(plan.windows) < evaluation.minimum_windows
+        else "OK"
+    )
+    if (
+        isinstance(evaluation.minimum_windows, bool)
+        or not isinstance(evaluation.minimum_windows, int)
+        or evaluation.minimum_windows < 1
+        or evaluation.validation_windows_overlap != expected_overlap
+        or evaluation.sample_status != expected_status
+        or evaluation.multiple_configuration_warning != (evaluation.configuration_count > 1)
+        or evaluation.total_closed_trades != sum(item.closed_trades for item in evaluation.windows)
+    ):
+        raise WalkForwardEvaluationError("Los metadatos de la evidencia walk-forward son inconsistentes.")
+
+    reference_metrics = evaluation.windows[0].metrics
+    metric_policy = (
+        reference_metrics.periods_per_year,
+        reference_metrics.minimum_observations,
+        reference_metrics.minimum_closed_trades,
+        reference_metrics.minimum_ratio_observations,
+        reference_metrics.minimum_ratio_trades,
+        reference_metrics.risk_free_rate_per_period,
+        reference_metrics.minimum_acceptable_return_per_period,
+    )
+    for planned, observed in zip(plan.windows, evaluation.windows):
+        if (
+            observed.window_index != planned.index
+            or observed.validation_dataset_sha256 != planned.validation.manifest.content_sha256
+            or not isinstance(observed.metrics, PerformanceMetrics)
+            or observed.closed_trades != observed.metrics.closed_trades
+            or (
+                observed.metrics.periods_per_year,
+                observed.metrics.minimum_observations,
+                observed.metrics.minimum_closed_trades,
+                observed.metrics.minimum_ratio_observations,
+                observed.metrics.minimum_ratio_trades,
+                observed.metrics.risk_free_rate_per_period,
+                observed.metrics.minimum_acceptable_return_per_period,
+            ) != metric_policy
+            or not isinstance(observed.result_sha256, str)
+            or len(observed.result_sha256) != 64
+            or any(char not in "0123456789abcdef" for char in observed.result_sha256)
+        ):
+            raise WalkForwardEvaluationError("Una ventana de evidencia no coincide con el plan o sus huellas.")
+
+    identity = {
+        "plan_sha256": evaluation.plan_sha256,
+        "source_dataset_sha256": evaluation.source_dataset_sha256,
+        "configuration_count": evaluation.configuration_count,
+        "maximum_configurations": evaluation.maximum_configurations,
+        "minimum_windows": evaluation.minimum_windows,
+        "periods_per_year": reference_metrics.periods_per_year,
+        "minimum_observations": reference_metrics.minimum_observations,
+        "minimum_closed_trades": reference_metrics.minimum_closed_trades,
+        "minimum_ratio_observations": reference_metrics.minimum_ratio_observations,
+        "minimum_ratio_trades": reference_metrics.minimum_ratio_trades,
+        "risk_free_rate_per_period": str(reference_metrics.risk_free_rate_per_period),
+        "minimum_acceptable_return_per_period": str(reference_metrics.minimum_acceptable_return_per_period),
+        "sample_status": evaluation.sample_status,
+        "validation_windows_overlap": evaluation.validation_windows_overlap,
+        "median_return": str(evaluation.median_return),
+        "return_dispersion": str(evaluation.return_dispersion),
+        "minimum_return": str(evaluation.minimum_return),
+        "maximum_return": str(evaluation.maximum_return),
+        "positive_window_rate": str(evaluation.positive_window_rate),
+        "median_max_drawdown": str(evaluation.median_max_drawdown),
+        "worst_max_drawdown": str(evaluation.worst_max_drawdown),
+        "windows": [
+            {
+                "index": item.window_index,
+                "dataset_sha256": item.validation_dataset_sha256,
+                "result_sha256": item.result_sha256,
+                "return": str(item.total_return),
+                "max_drawdown": str(item.max_drawdown),
+                "closed_trades": item.closed_trades,
+                "metrics": _metrics_identity(item.metrics),
+            }
+            for item in evaluation.windows
+        ],
+    }
+    digest = hashlib.sha256(
+        json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    if digest != evaluation.evaluation_sha256:
+        raise WalkForwardEvaluationError("El hash de evidencia no coincide con su contenido.")
+
+
 def evaluate_walk_forward_results(
     plan: WalkForwardPlan,
     results: Sequence[BacktestResult],

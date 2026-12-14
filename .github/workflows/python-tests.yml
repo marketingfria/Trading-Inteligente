@@ -2,13 +2,16 @@ name: Python checks
 
 on:
   push:
-    branches: [main, feature/paper-execution-orchestration, feature/shared-python-persistence-runtime]
+    branches: [main, feature/paper-execution-orchestration, feature/shared-python-persistence-runtime, feature/platform-neutral-domain-contracts]
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16

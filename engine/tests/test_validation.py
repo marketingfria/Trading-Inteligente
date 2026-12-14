@@ -79,3 +79,36 @@ def test_chronological_split_rejects_samples_too_small_for_margins():
             purge_bars=1,
             embargo_bars=1,
         )
+
+
+def make_development_set(dataset):
+    return split_dataset_chronologically(
+        dataset,
+        train_fraction=Decimal("0.7"),
+        validation_fraction=Decimal("0.2"),
+    ).development
+
+
+def test_split_emits_distinct_development_and_holdout_contracts():
+    data = make_dataset(40)
+    split = split_dataset_chronologically(
+        data,
+        train_fraction=Decimal("0.6"),
+        validation_fraction=Decimal("0.2"),
+    )
+    assert split.development.dataset.bars[-1].close_time < split.holdout.dataset.bars[0].open_time
+    assert split.development.dataset.manifest.content_sha256 == split.holdout.development_dataset_sha256
+    assert split.holdout.dataset.manifest.content_sha256 == split.development.holdout_dataset_sha256
+    assert split.development.source_dataset_sha256 == data.manifest.content_sha256
+    assert split.holdout.source_dataset_sha256 == data.manifest.content_sha256
+    assert split.development.split_sha256 == split.holdout.split_sha256
+
+
+def test_development_and_holdout_contracts_cannot_be_constructed_directly():
+    from trading_engine.validation import DevelopmentSet, HoldoutSet
+
+    data = make_dataset(20)
+    with pytest.raises(SplitError, match="solo puede proceder"):
+        DevelopmentSet(data, "0" * 64, "1" * 64, START, Decimal("0.7"), Decimal("0.2"), 0, 0, "2" * 64)
+    with pytest.raises(SplitError, match="solo puede proceder"):
+        HoldoutSet(data, "0" * 64, "1" * 64, START, "2" * 64)

@@ -52,6 +52,7 @@ def execution_db():
             portfolio_id=portfolio_id,
             symbol="BTCUSDT",
             side="LONG",
+            trade_action="BUY",
             order_type="LIMIT",
             quantity=Decimal("0.01000000"),
             limit_price=Decimal("60000.00000000"),

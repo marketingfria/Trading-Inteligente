@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class CreatePortfolioRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    initial_balance: Decimal = Field(default=Decimal("1000.00"), gt=0, le=Decimal("1000000000"))
+    initial_balance: Decimal = Field(default=Decimal("1000.00"), gt=0, le=Decimal("1000000000"), max_digits=24, decimal_places=8)
     currency: Literal["USDT"] = "USDT"
 
 
@@ -25,7 +25,7 @@ class LedgerEntry(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     id: UUID
-    entry_type: Literal["INITIAL_DEPOSIT", "DEPOSIT", "WITHDRAWAL"]
+    entry_type: Literal["INITIAL_DEPOSIT", "DEPOSIT", "WITHDRAWAL", "PAPER_BUY_SETTLEMENT"]
     amount: Decimal
     currency: Literal["USDT"]
     description: str

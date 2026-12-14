@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import hashlib
 import sqlite3
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -74,8 +75,8 @@ class SQLiteReplayProtectionStore:
         """
         if not isinstance(manifest, SourceDatasetManifest):
             raise ReplayStoreError("Se requiere un manifiesto de origen válido.")
-        if not isinstance(dataset_sha256, str) or len(dataset_sha256) != 64:
-            raise ReplayStoreError("La huella del dataset no es válida.")
+        if not isinstance(dataset_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", dataset_sha256):
+            raise ReplayStoreError("La huella del dataset debe ser SHA-256 hexadecimal en minúsculas.")
         signed_bytes = (
             canonical_manifest_bytes(manifest)
             + b"\x00"

@@ -1,4 +1,6 @@
+import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app.db.runtime import create_database_runtime
 
@@ -18,9 +20,32 @@ def test_create_database_runtime_uses_isolated_sqlite_file(tmp_path):
         runtime.dispose()
 
 
-def test_create_database_runtime_rejects_empty_url():
-    import pytest
+def test_sqlite_runtime_enforces_foreign_keys_on_every_connection(tmp_path):
+    runtime = create_database_runtime(f"sqlite:///{tmp_path / 'foreign-keys.sqlite3'}")
 
+    try:
+        with runtime.engine.begin() as connection:
+            assert connection.scalar(text("PRAGMA foreign_keys")) == 1
+            connection.execute(text("CREATE TABLE runtime_parent (id INTEGER PRIMARY KEY)"))
+            connection.execute(text(
+                "CREATE TABLE runtime_child (parent_id INTEGER NOT NULL "
+                "REFERENCES runtime_parent(id))"
+            ))
+
+        with pytest.raises(IntegrityError):
+            with runtime.engine.begin() as connection:
+                connection.execute(text(
+                    "INSERT INTO runtime_child (parent_id) VALUES (999)"
+                ))
+
+        runtime.engine.dispose()
+        with runtime.engine.connect() as connection:
+            assert connection.scalar(text("PRAGMA foreign_keys")) == 1
+    finally:
+        runtime.dispose()
+
+
+def test_create_database_runtime_rejects_empty_url():
     with pytest.raises(ValueError, match="URL de base de datos"):
         create_database_runtime("   ")
 
@@ -54,7 +79,6 @@ def test_host_owned_runtimes_isolate_and_persist_sqlite_data(tmp_path):
     finally:
         reopened_first.dispose()
         reopened_second.dispose()
-
 
 
 def test_database_runtime_dispose_is_idempotent_and_engine_can_reconnect(tmp_path):

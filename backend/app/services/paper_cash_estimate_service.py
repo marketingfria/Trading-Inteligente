@@ -9,7 +9,12 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db.models import PaperCostPolicyModel, PaperOrderModel, PortfolioModel
+from app.db.models import (
+    PaperCostPolicyModel,
+    PaperOrderLifecycleModel,
+    PaperOrderModel,
+    PortfolioModel,
+)
 
 
 CASH_QUANTUM = Decimal("0.00000001")
@@ -88,16 +93,23 @@ class PaperCashEstimateService:
         """Calculate inside a caller-owned transaction and reuse its row locks."""
         if order.id != str(order_id) or order.portfolio_id != portfolio.id:
             raise CostEstimateOrderNotFoundError
+        lifecycle = session.scalar(
+            select(PaperOrderLifecycleModel).where(
+                PaperOrderLifecycleModel.order_id == order.id
+            )
+        )
         if (
-            order.status != "AWAITING_PRICE"
+            lifecycle is None
+            or lifecycle.status != "AWAITING_PRICE"
             or order.side != "LONG"
+            or order.trade_action != "BUY"
             or order.order_type != "LIMIT"
             or order.limit_price is None
             or portfolio.currency != "USDT"
             or not order.symbol.endswith("USDT")
         ):
             raise UnsupportedCashEstimateOrderError(
-                "Solo se estiman órdenes LIMIT LONG pendientes, Spot y cotizadas en USDT."
+                "Solo se estiman órdenes BUY LIMIT LONG pendientes, Spot y cotizadas en USDT."
             )
 
         policies = session.scalars(

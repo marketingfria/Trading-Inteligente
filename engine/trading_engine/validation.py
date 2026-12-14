@@ -14,11 +14,73 @@ class SplitError(ValueError):
     """No es posible crear particiones cronológicas válidas."""
 
 
+_SPLIT_CONSTRUCTION_TOKEN = object()
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class DevelopmentSet:
+    """Tramo de desarrollo emitido por el split; nunca contiene el holdout."""
+
+    dataset: ValidatedDataset
+    source_dataset_sha256: str
+    holdout_dataset_sha256: str
+    holdout_start: datetime
+    train_fraction: Decimal
+    validation_fraction: Decimal
+    purge_bars: int
+    embargo_bars: int
+    split_sha256: str
+
+    def __init__(
+        self, dataset: ValidatedDataset, source_dataset_sha256: str,
+        holdout_dataset_sha256: str, holdout_start: datetime,
+        train_fraction: Decimal, validation_fraction: Decimal,
+        purge_bars: int, embargo_bars: int, split_sha256: str, *, _token=None,
+    ):
+        if _token is not _SPLIT_CONSTRUCTION_TOKEN:
+            raise SplitError("DevelopmentSet solo puede proceder de un split cronológico validado.")
+        object.__setattr__(self, "dataset", dataset)
+        object.__setattr__(self, "source_dataset_sha256", source_dataset_sha256)
+        object.__setattr__(self, "holdout_dataset_sha256", holdout_dataset_sha256)
+        object.__setattr__(self, "holdout_start", holdout_start)
+        object.__setattr__(self, "train_fraction", train_fraction)
+        object.__setattr__(self, "validation_fraction", validation_fraction)
+        object.__setattr__(self, "purge_bars", purge_bars)
+        object.__setattr__(self, "embargo_bars", embargo_bars)
+        object.__setattr__(self, "split_sha256", split_sha256)
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class HoldoutSet:
+    """Periodo final reservado; separado del tramo de desarrollo."""
+
+    dataset: ValidatedDataset
+    source_dataset_sha256: str
+    development_dataset_sha256: str
+    holdout_start: datetime
+    split_sha256: str
+
+    def __init__(
+        self, dataset: ValidatedDataset, source_dataset_sha256: str,
+        development_dataset_sha256: str, holdout_start: datetime, split_sha256: str, *, _token=None,
+    ):
+        if _token is not _SPLIT_CONSTRUCTION_TOKEN:
+            raise SplitError("HoldoutSet solo puede proceder de un split cronológico validado.")
+        object.__setattr__(self, "dataset", dataset)
+        object.__setattr__(self, "source_dataset_sha256", source_dataset_sha256)
+        object.__setattr__(self, "development_dataset_sha256", development_dataset_sha256)
+        object.__setattr__(self, "holdout_start", holdout_start)
+        object.__setattr__(self, "split_sha256", split_sha256)
+
+
 @dataclass(frozen=True, slots=True)
 class ChronologicalSplit:
     train: ValidatedDataset
     validation: ValidatedDataset
     test: ValidatedDataset
+    development: DevelopmentSet
+    holdout: HoldoutSet
+    source_dataset: ValidatedDataset
     excluded_open_times: tuple
     train_fraction: Decimal
     validation_fraction: Decimal
@@ -111,10 +173,45 @@ def split_dataset_chronologically(
         bars[train_end:validation_start]
         + bars[validation_end:test_start]
     )
+    train_data = _subset(dataset, train_bars)
+    validation_data = _subset(dataset, validation_bars)
+    test_data = _subset(dataset, test_bars)
+    development_bars = bars[:validation_end]
+    development_data = _subset(dataset, development_bars)
+    split_identity = {
+        "source_dataset_sha256": dataset.manifest.content_sha256,
+        "development_dataset_sha256": development_data.manifest.content_sha256,
+        "holdout_dataset_sha256": test_data.manifest.content_sha256,
+        "development_bar_count": len(development_data.bars),
+        "holdout_bar_count": len(test_data.bars),
+        "holdout_start": test_data.bars[0].open_time.isoformat(),
+        "excluded": [bar.open_time.isoformat() for bar in excluded],
+        "train_fraction": str(train_fraction),
+        "validation_fraction": str(validation_fraction),
+        "purge_bars": purge_bars,
+        "embargo_bars": embargo_bars,
+    }
+    split_hash = hashlib.sha256(
+        json.dumps(split_identity, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    development = DevelopmentSet(
+        development_data, dataset.manifest.content_sha256,
+        test_data.manifest.content_sha256, test_data.bars[0].open_time,
+        train_fraction, validation_fraction, purge_bars, embargo_bars, split_hash,
+        _token=_SPLIT_CONSTRUCTION_TOKEN,
+    )
+    holdout = HoldoutSet(
+        test_data, dataset.manifest.content_sha256,
+        development_data.manifest.content_sha256, test_data.bars[0].open_time, split_hash,
+        _token=_SPLIT_CONSTRUCTION_TOKEN,
+    )
     return ChronologicalSplit(
-        train=_subset(dataset, train_bars),
-        validation=_subset(dataset, validation_bars),
-        test=_subset(dataset, test_bars),
+        train=train_data,
+        validation=validation_data,
+        test=test_data,
+        development=development,
+        holdout=holdout,
+        source_dataset=dataset,
         excluded_open_times=tuple(bar.open_time for bar in excluded),
         train_fraction=train_fraction,
         validation_fraction=validation_fraction,
@@ -140,6 +237,9 @@ class WalkForwardWindow:
 @dataclass(frozen=True, slots=True)
 class WalkForwardPlan:
     source_dataset_sha256: str
+    development_split_sha256: str
+    reserved_holdout_sha256: str
+    reserved_holdout_start: datetime
     source_bar_count: int
     source_bar_open_times: tuple[datetime, ...]
     source_bar_sha256: tuple[str, ...]
@@ -153,7 +253,7 @@ class WalkForwardPlan:
 
 
 def build_walk_forward_plan(
-    dataset: ValidatedDataset,
+    dataset: DevelopmentSet,
     *,
     train_bars: int,
     validation_bars: int,
@@ -168,8 +268,12 @@ def build_walk_forward_plan(
     (train/validation); el holdout final se debe reservar por separado y no
     pasarse a esta función. Cada validación es posterior a su entrenamiento.
     """
-    if not isinstance(dataset, ValidatedDataset) or not dataset.bars:
-        raise SplitError("Se requiere un ValidatedDataset no vacío.")
+    if not isinstance(dataset, DevelopmentSet):
+        raise SplitError("Walk-forward requiere DevelopmentSet; no acepta datasets arbitrarios ni HoldoutSet.")
+    development = dataset
+    dataset = development.dataset
+    if not dataset.bars:
+        raise SplitError("DevelopmentSet no puede estar vacío.")
     for name, value in (
         ("train_bars", train_bars),
         ("validation_bars", validation_bars),
@@ -240,6 +344,9 @@ def build_walk_forward_plan(
         raise SplitError("No se pudo construir ninguna ventana walk-forward.")
     plan_identity = {
         "source_dataset_sha256": dataset.manifest.content_sha256,
+        "development_split_sha256": development.split_sha256,
+        "reserved_holdout_sha256": development.holdout_dataset_sha256,
+        "reserved_holdout_start": development.holdout_start.isoformat(),
         "source_bar_count": len(dataset.bars),
         "source_bar_open_times": [bar.open_time.isoformat() for bar in dataset.bars],
         "source_bar_sha256": [ohlcv_bar_sha256(bar) for bar in dataset.bars],
@@ -255,6 +362,9 @@ def build_walk_forward_plan(
     ).hexdigest()
     return WalkForwardPlan(
         source_dataset_sha256=dataset.manifest.content_sha256,
+        development_split_sha256=development.split_sha256,
+        reserved_holdout_sha256=development.holdout_dataset_sha256,
+        reserved_holdout_start=development.holdout_start,
         source_bar_count=len(dataset.bars),
         source_bar_open_times=tuple(bar.open_time for bar in dataset.bars),
         source_bar_sha256=tuple(ohlcv_bar_sha256(bar) for bar in dataset.bars),
@@ -290,7 +400,15 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
     if plan.purge_bars >= plan.train_bars:
         raise SplitError("purge_bars debe ser menor que train_bars.")
     if not _is_sha256(plan.source_dataset_sha256):
-        raise SplitError("El hash del dataset de origen no es SHA-256 válido.")
+        raise SplitError("El hash del dataset de desarrollo no es SHA-256 válido.")
+    if not _is_sha256(plan.development_split_sha256) or not _is_sha256(plan.reserved_holdout_sha256):
+        raise SplitError("La identidad del split y del holdout debe ser SHA-256 válido.")
+    if (
+        not isinstance(plan.reserved_holdout_start, datetime)
+        or plan.reserved_holdout_start.tzinfo is None
+        or plan.reserved_holdout_start.utcoffset() != timedelta(0)
+    ):
+        raise SplitError("El inicio del holdout reservado debe ser datetime UTC.")
     if (
         isinstance(plan.source_bar_count, bool)
         or not isinstance(plan.source_bar_count, int)
@@ -318,6 +436,8 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
         raise SplitError("Los timestamps del índice de origen deben estar en orden estricto.")
     if any(not _is_sha256(value) for value in plan.source_bar_sha256):
         raise SplitError("Cada fingerprint del índice de origen debe ser SHA-256 válido.")
+    if plan.source_bar_open_times[-1] >= plan.reserved_holdout_start:
+        raise SplitError("El dataset del plan incluye barras del holdout reservado.")
 
     common_metadata = None
     window_hashes = []
@@ -467,6 +587,9 @@ def validate_walk_forward_plan(plan: WalkForwardPlan) -> None:
 
     plan_identity = {
         "source_dataset_sha256": plan.source_dataset_sha256,
+        "development_split_sha256": plan.development_split_sha256,
+        "reserved_holdout_sha256": plan.reserved_holdout_sha256,
+        "reserved_holdout_start": plan.reserved_holdout_start.isoformat(),
         "source_bar_count": plan.source_bar_count,
         "source_bar_open_times": [value.isoformat() for value in plan.source_bar_open_times],
         "source_bar_sha256": list(plan.source_bar_sha256),

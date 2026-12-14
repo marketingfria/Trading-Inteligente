@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import json
 from typing import Mapping, Protocol
@@ -22,9 +23,12 @@ from .source_manifest import (
     verify_source_dataset_manifest,
 )
 from .validation import (
+    DevelopmentSet,
+    HoldoutSet,
     SplitError,
     WalkForwardPlan,
     build_walk_forward_plan,
+    split_dataset_chronologically,
     validate_walk_forward_plan,
 )
 
@@ -35,10 +39,12 @@ class AuthenticatedWalkForwardError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class AuthenticatedWalkForwardPlan:
-    """A walk-forward plan plus the signed source evidence it was derived from."""
+    """A walk-forward plan plus its signed source and isolated development split."""
 
     plan: WalkForwardPlan
     source_dataset: ValidatedDataset
+    development_set: DevelopmentSet
+    holdout_set: HoldoutSet
     source_manifest: SourceDatasetManifest
     binding_sha256: str
 
@@ -52,6 +58,10 @@ def _binding_sha256(
     identity = {
         "plan_sha256": plan.plan_sha256,
         "source_dataset_sha256": dataset.manifest.content_sha256,
+        "development_dataset_sha256": plan.source_dataset_sha256,
+        "development_split_sha256": plan.development_split_sha256,
+        "reserved_holdout_sha256": plan.reserved_holdout_sha256,
+        "holdout_start": plan.reserved_holdout_start.isoformat(),
         "manifest_sha256": hashlib.sha256(signed_manifest).hexdigest(),
         "manifest_id": manifest.manifest_id,
         "ingestion_id": manifest.ingestion_id,
@@ -74,6 +84,8 @@ def build_authenticated_walk_forward_plan(
     embargo_bars: int = 0,
     max_windows: int | None = None,
     raw_payload: bytes | None = None,
+    train_fraction: Decimal = Decimal("0.7"),
+    validation_fraction: Decimal = Decimal("0.2"),
 ) -> AuthenticatedWalkForwardPlan:
     """Verify the signed source before deriving any walk-forward windows."""
     try:
@@ -83,8 +95,15 @@ def build_authenticated_walk_forward_plan(
             trusted_public_keys=trusted_public_keys,
             raw_payload=raw_payload,
         )
-        plan = build_walk_forward_plan(
+        split = split_dataset_chronologically(
             dataset,
+            train_fraction=train_fraction,
+            validation_fraction=validation_fraction,
+            purge_bars=purge_bars,
+            embargo_bars=embargo_bars,
+        )
+        plan = build_walk_forward_plan(
+            split.development,
             train_bars=train_bars,
             validation_bars=validation_bars,
             step_bars=step_bars,
@@ -100,6 +119,8 @@ def build_authenticated_walk_forward_plan(
     return AuthenticatedWalkForwardPlan(
         plan=plan,
         source_dataset=dataset,
+        development_set=split.development,
+        holdout_set=split.holdout,
         source_manifest=source_manifest,
         binding_sha256=_binding_sha256(plan, dataset, source_manifest),
     )
@@ -118,6 +139,10 @@ def validate_authenticated_walk_forward_plan(
     """
     if not isinstance(authenticated_plan, AuthenticatedWalkForwardPlan):
         raise AuthenticatedWalkForwardError("Se requiere AuthenticatedWalkForwardPlan.")
+    if not isinstance(authenticated_plan.development_set, DevelopmentSet):
+        raise AuthenticatedWalkForwardError("Se requiere DevelopmentSet emitido por split cronológico.")
+    if not isinstance(authenticated_plan.holdout_set, HoldoutSet):
+        raise AuthenticatedWalkForwardError("Se requiere HoldoutSet emitido por split cronológico.")
     try:
         verify_source_dataset_manifest(
             authenticated_plan.source_manifest,
@@ -133,11 +158,38 @@ def validate_authenticated_walk_forward_plan(
 
     plan = authenticated_plan.plan
     dataset = authenticated_plan.source_dataset
+    development = authenticated_plan.development_set
+    holdout = authenticated_plan.holdout_set
+    try:
+        expected_split = split_dataset_chronologically(
+            dataset,
+            train_fraction=development.train_fraction,
+            validation_fraction=development.validation_fraction,
+            purge_bars=development.purge_bars,
+            embargo_bars=development.embargo_bars,
+        )
+    except SplitError as exc:
+        raise AuthenticatedWalkForwardError(
+            "No se pudo reconstruir la separación autenticada de desarrollo y holdout."
+        ) from exc
     if (
-        plan.source_dataset_sha256 != dataset.manifest.content_sha256
-        or plan.source_bar_count != len(dataset.bars)
-        or plan.source_bar_open_times != tuple(bar.open_time for bar in dataset.bars)
-        or plan.source_bar_sha256 != tuple(ohlcv_bar_sha256(bar) for bar in dataset.bars)
+        development.source_dataset_sha256 != dataset.manifest.content_sha256
+        or development.dataset != expected_split.development.dataset
+        or development.holdout_dataset_sha256 != expected_split.holdout.dataset.manifest.content_sha256
+        or development.holdout_start != expected_split.holdout.holdout_start
+        or development.split_sha256 != expected_split.development.split_sha256
+        or holdout.dataset != expected_split.holdout.dataset
+        or holdout.source_dataset_sha256 != dataset.manifest.content_sha256
+        or holdout.development_dataset_sha256 != development.dataset.manifest.content_sha256
+        or holdout.holdout_start != development.holdout_start
+        or holdout.split_sha256 != development.split_sha256
+        or plan.source_dataset_sha256 != development.dataset.manifest.content_sha256
+        or plan.development_split_sha256 != development.split_sha256
+        or plan.reserved_holdout_sha256 != holdout.dataset.manifest.content_sha256
+        or plan.reserved_holdout_start != holdout.holdout_start
+        or plan.source_bar_count != len(development.dataset.bars)
+        or plan.source_bar_open_times != tuple(bar.open_time for bar in development.dataset.bars)
+        or plan.source_bar_sha256 != tuple(ohlcv_bar_sha256(bar) for bar in development.dataset.bars)
     ):
         raise AuthenticatedWalkForwardError(
             "El plan no corresponde exactamente al dataset autenticado."
@@ -192,6 +244,8 @@ def build_authenticated_walk_forward_plan_from_store(
     embargo_bars: int = 0,
     max_windows: int | None = None,
     raw_payload: bytes | None = None,
+    train_fraction: Decimal = Decimal("0.7"),
+    validation_fraction: Decimal = Decimal("0.2"),
 ) -> AuthenticatedWalkForwardPlan:
     """Build a plan using only keys currently active in the configured store."""
     keys = _load_trusted_keys(trusted_key_store)
@@ -206,6 +260,8 @@ def build_authenticated_walk_forward_plan_from_store(
         embargo_bars=embargo_bars,
         max_windows=max_windows,
         raw_payload=raw_payload,
+        train_fraction=train_fraction,
+        validation_fraction=validation_fraction,
     )
 
 

@@ -10,7 +10,7 @@ from trading_engine.walk_forward import (
     evaluate_walk_forward_results,
 )
 
-from test_validation import make_dataset
+from test_validation import make_dataset, make_development_set
 
 
 COSTS = CostModel(
@@ -22,7 +22,7 @@ COSTS = CostModel(
 
 def make_plan(*, step_bars=4):
     return build_walk_forward_plan(
-        make_dataset(30),
+        make_development_set(make_dataset(30)),
         train_bars=10,
         validation_bars=4,
         step_bars=step_bars,
