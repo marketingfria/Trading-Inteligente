@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private var dashboardAvailable = false
     private var hasPendingPaperOrder = false
+    private var isBusy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1289,7 +1290,12 @@ class MainActivity : Activity() {
     }
 
 
+    private fun updateCancelOrderButtonState() {
+        cancelOrderButton.isEnabled = !isBusy && dashboardAvailable && hasPendingPaperOrder
+    }
+
     private fun setBusy(busy: Boolean) {
+        isBusy = busy
         refreshButton.isEnabled = !busy
         diagnosticButton.isEnabled = !busy
         walletButton.isEnabled = !busy && dashboardAvailable
@@ -1303,7 +1309,7 @@ class MainActivity : Activity() {
         multiTimeframeButton.isEnabled = !busy && dashboardAvailable
         sessionVwapButton.isEnabled = !busy && dashboardAvailable
         orderButton.isEnabled = !busy && dashboardAvailable
-        cancelOrderButton.isEnabled = !busy && dashboardAvailable && hasPendingPaperOrder
+        updateCancelOrderButtonState()
     }
 
     override fun onDestroy() {
