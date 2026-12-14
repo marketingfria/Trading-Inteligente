@@ -256,6 +256,40 @@ class SQLiteLocalTaskStore:
             raise LocalTaskStateError("Solo una tarea RUNNING puede completarse.")
         return self._finish(task_id, status="COMPLETED", event_type="COMPLETED", allowed_from={"RUNNING"})
 
+    def complete_with_result(self, task_id: str, persist_result):
+        """Atomically persist a task result and mark its task COMPLETED."""
+        now = _now()
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            current = self._load(connection, task_id)
+            if current.status != "RUNNING":
+                raise LocalTaskStateError(
+                    f"No se puede guardar el resultado de una tarea en estado {current.status}."
+                )
+            result = persist_result(connection)
+            connection.execute(
+                """UPDATE paper_local_tasks
+                SET status='COMPLETED', last_error_code=NULL, updated_at=?, finished_at=?
+                WHERE task_id=? AND status='RUNNING'""",
+                (now, now, task_id),
+            )
+            if connection.execute("SELECT changes()").fetchone()[0] != 1:
+                raise LocalTaskStateError("La tarea cambió durante el guardado del resultado.")
+            self._event(
+                connection, task_id=task_id, event_type="COMPLETED",
+                from_status="RUNNING", to_status="COMPLETED",
+                details={"result_persisted": True},
+            )
+            completed = self._load(connection, task_id)
+            connection.commit()
+            return result, completed
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def fail_task(self, task_id: str, *, error_code: str) -> LocalTask:
         if not isinstance(error_code, str) or not 1 <= len(error_code) <= 128:
             raise ValueError("error_code debe contener entre 1 y 128 caracteres.")
