@@ -849,7 +849,11 @@ class MainActivity : Activity() {
                         requestId
                     ).toString()
                 )
-                clearLocalTaskRequestId(requestKey)
+                if (response.optString("task_status") in setOf(
+                        "COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"
+                    )) {
+                    clearLocalTaskRequestId(requestKey)
+                }
                 val dashboard = readDashboardSnapshot {
                     JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
                 }
@@ -893,7 +897,11 @@ class MainActivity : Activity() {
                         requestId
                     ).toString()
                 )
-                clearLocalTaskRequestId(requestKey)
+                if (response.optString("task_status") in setOf(
+                        "COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED"
+                    )) {
+                    clearLocalTaskRequestId(requestKey)
+                }
                 val dashboard = readDashboardSnapshot {
                     JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
                 }
