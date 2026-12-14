@@ -36,6 +36,7 @@ from trading_engine.local_risk_policy import SQLiteRiskPolicyStore
 from trading_engine.local_snapshot import read_local_snapshot
 from trading_engine.android_database import connect_local_database
 from trading_engine.paper_evaluation import PaperEvaluationFacts, evaluate_paper_readiness
+from trading_engine.local_task_store import SQLiteLocalTaskStore
 
 
 def _store_path(private_data_dir: str) -> Path:
@@ -113,6 +114,30 @@ def prepare_local_database(private_data_dir: str) -> bool:
         return True
     finally:
         connection.close()
+
+
+def recover_interrupted_local_tasks(private_data_dir: str) -> str:
+    """Mark tasks left RUNNING by a previous process as INTERRUPTED.
+
+    This is a startup recovery step only. It never resumes work automatically.
+    """
+    path = _store_path(private_data_dir)
+    if not path.exists():
+        return json.dumps(
+            {"status": "NO_DATABASE", "recovered_count": 0, "execution_authorized": False},
+            separators=(",", ":"), sort_keys=True,
+        )
+    store = SQLiteLocalTaskStore(path)
+    recovered = store.recover_interrupted_tasks()
+    return json.dumps(
+        {
+            "status": "RECOVERED",
+            "recovered_count": len(recovered),
+            "task_ids": [task.task_id for task in recovered],
+            "execution_authorized": False,
+        },
+        separators=(",", ":"), sort_keys=True,
+    )
 
 
 def dashboard_snapshot(private_data_dir: str) -> str:
