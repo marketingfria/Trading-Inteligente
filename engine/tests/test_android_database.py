@@ -508,3 +508,45 @@ def test_v14_database_migrates_to_v16_and_preserves_legacy_rows_without_capture_
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 16
     finally:
         connection.close()
+
+
+
+def test_v15_market_rules_migrate_to_v16_without_fabricating_new_filter_values(tmp_path):
+    connection = sqlite3.connect(tmp_path / "legacy-v15.sqlite3")
+    connection.row_factory = sqlite3.Row
+    try:
+        assert migrate_database(connection, migrations=MIGRATIONS[:-1]) == 15
+        connection.execute(
+            """INSERT INTO paper_local_market_rules (
+                rule_id, symbol, quote_currency, base_asset, version, provider,
+                source_reference, captured_at, tick_size, min_price, max_price,
+                step_size, min_quantity, max_quantity, min_notional,
+                validation_status, status, created_at
+            ) VALUES (
+                'legacy-rule', 'BTCUSDT', 'USDT', 'BTC', 1, 'BINANCE_SPOT',
+                'exchangeInfo:BTCUSDT', '2026-12-11T00:00:00Z', '0.01', '0.01',
+                '0', '0.00001', '0.00001', '9000', '5',
+                'PENDING', 'DRAFT', '2026-12-11T00:00:00Z'
+            )"""
+        )
+        connection.commit()
+        assert migrate_database(connection) == 16
+        row = connection.execute(
+            "SELECT * FROM paper_local_market_rules WHERE rule_id='legacy-rule'"
+        ).fetchone()
+        assert row["filter_contract_version"] is None
+        assert row["market_lot_step_size"] is None
+        assert row["market_lot_min_quantity"] is None
+        assert row["market_lot_max_quantity"] is None
+        assert row["notional_filter_type"] is None
+        assert row["notional_max"] is None
+        assert row["notional_apply_min_to_market"] is None
+        assert row["notional_apply_max_to_market"] is None
+        assert row["notional_avg_price_mins"] is None
+        assert row["percent_price_by_side_bid_multiplier_up"] is None
+        assert row["percent_price_by_side_bid_multiplier_down"] is None
+        assert row["percent_price_by_side_ask_multiplier_up"] is None
+        assert row["percent_price_by_side_ask_multiplier_down"] is None
+        assert row["percent_price_by_side_avg_price_mins"] is None
+    finally:
+        connection.close()
