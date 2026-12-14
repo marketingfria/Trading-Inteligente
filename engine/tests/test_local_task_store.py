@@ -1,5 +1,7 @@
 from decimal import Decimal
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -139,3 +141,40 @@ def test_invalid_task_types_and_oversized_checkpoints_are_rejected(tmp_path):
     store.start_task(task.task_id)
     with pytest.raises(ValueError, match="16 KiB"):
         store.save_checkpoint(task.task_id, {"data": "x" * 17000})
+
+
+
+def test_competing_terminal_transitions_are_serialized_and_audited_once(tmp_path):
+    _path, store = _setup(tmp_path)
+    task = store.create_task("TECHNICAL_ANALYSIS", idempotency_key="analysis-race-0001")
+    store.start_task(task.task_id)
+    barrier = Barrier(2)
+
+    def complete():
+        barrier.wait()
+        try:
+            return store.complete_task(task.task_id).status
+        except LocalTaskStateError:
+            return "REJECTED"
+
+    def fail():
+        barrier.wait()
+        try:
+            return store.fail_task(task.task_id, error_code="TEST_FAILURE").status
+        except LocalTaskStateError:
+            return "REJECTED"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = [executor.submit(complete), executor.submit(fail)]
+        outcomes = [future.result(timeout=10) for future in results]
+
+    final = store.get_task(task.task_id)
+    assert final.status in {"COMPLETED", "FAILED"}
+    assert outcomes.count("REJECTED") == 1
+    assert sum(outcome in {"COMPLETED", "FAILED"} for outcome in outcomes) == 1
+    terminal_events = [
+        event for event in store.events(task.task_id)
+        if event["event_type"] in {"COMPLETED", "FAILED", "CANCELLED"}
+    ]
+    assert len(terminal_events) == 1
+    assert terminal_events[0]["to_status"] == final.status
