@@ -7,6 +7,7 @@ from trading_engine.technical_analysis_store import (
     SQLiteTechnicalAnalysisStore,
     TechnicalAnalysisStoreError,
 )
+from trading_engine.local_task_store import SQLiteLocalTaskStore
 
 
 def _analysis(**changes):
@@ -372,3 +373,46 @@ def test_snapshot_batch_marks_missing_intervals_incomplete(tmp_path):
     assert result["status"] == "INCOMPLETE"
     assert result["capture_id"] is None
     assert result["missing_intervals"] == ("1m", "5m", "15m")
+
+
+def test_analysis_result_and_task_completion_commit_atomically(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLiteTechnicalAnalysisStore(path)
+    tasks = SQLiteLocalTaskStore(path)
+    task = tasks.create_task(
+        "TECHNICAL_ANALYSIS", idempotency_key="analysis-atomic-success-01"
+    )
+    tasks.start_task(task.task_id)
+
+    saved, completed = tasks.complete_with_result(
+        task.task_id,
+        lambda connection: store.save(
+            _analysis(), task_id=task.task_id, connection=connection
+        ),
+    )
+
+    assert completed.status == "COMPLETED"
+    assert saved["task_id"] == task.task_id
+    persisted = store.snapshot("BTCUSDT", "1m")
+    assert persisted["task_id"] == task.task_id
+    assert tasks.events(task.task_id)[-1]["event_type"] == "COMPLETED"
+
+
+def test_analysis_write_rolls_back_if_task_completion_fails(tmp_path):
+    path = tmp_path / "paper.sqlite3"
+    store = SQLiteTechnicalAnalysisStore(path)
+    tasks = SQLiteLocalTaskStore(path)
+    task = tasks.create_task(
+        "TECHNICAL_ANALYSIS", idempotency_key="analysis-atomic-rollback-01"
+    )
+    tasks.start_task(task.task_id)
+
+    def persist_then_fail(connection):
+        store.save(_analysis(), task_id=task.task_id, connection=connection)
+        raise RuntimeError("simulated interruption before commit")
+
+    with pytest.raises(RuntimeError, match="simulated interruption"):
+        tasks.complete_with_result(task.task_id, persist_then_fail)
+
+    assert tasks.get_task(task.task_id).status == "RUNNING"
+    assert store.snapshot("BTCUSDT", "1m") is None
