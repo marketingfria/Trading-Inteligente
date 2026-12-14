@@ -248,6 +248,7 @@ class MainActivity : Activity() {
                         "Ed25519" to report.optString("ed25519", "NOT_TESTED"),
                         "Claves confiables" to report.optString("trusted_keys", "NOT_TESTED"),
                         "Anti-repetición" to report.optString("replay_protection", "NOT_TESTED"),
+                        "Almacén de evidencias de estrategias" to report.optString("selection_evidence_store", "NOT_TESTED"),
                         "Persistencia tras reinicio" to report.optString("persistence", "NOT_TESTED")
                     )
                     diagnosticValue.text = buildString {
