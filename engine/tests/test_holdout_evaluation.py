@@ -290,7 +290,7 @@ def test_holdout_rejects_selection_evidence_from_another_evaluation(tmp_path):
         parameters_json=config.parameters_json,
         development_dataset_sha256=config.development_dataset_sha256,
         development_split_sha256=config.development_split_sha256,
-        selection_evidence_sha256="b" * 64,
+        selection_evidence_sha256=config.development_evaluation_sha256,
         development_evaluation_sha256=config.development_evaluation_sha256,
     )
     with pytest.raises(HoldoutEvaluationError, match="evidencia completa"):
