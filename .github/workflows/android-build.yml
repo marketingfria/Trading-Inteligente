@@ -1,11 +1,13 @@
 name: Android prototype checks
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - feature/shared-python-persistence-runtime
       - feature/platform-neutral-domain-contracts
       - feature/selection-evidence-sqlite-store
+      - feature/holdout-selection-evidence-binding
     paths:
       - "android/**"
       - "engine/**"

@@ -2,7 +2,7 @@ name: Python checks
 
 on:
   push:
-    branches: [main, feature/paper-execution-orchestration, feature/shared-python-persistence-runtime, feature/platform-neutral-domain-contracts, feature/selection-evidence-sqlite-store]
+    branches: [main, feature/paper-execution-orchestration, feature/shared-python-persistence-runtime, feature/platform-neutral-domain-contracts, feature/selection-evidence-sqlite-store, feature/holdout-selection-evidence-binding]
   pull_request:
     branches: [main]
 
