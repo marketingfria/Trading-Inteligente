@@ -18,8 +18,6 @@ _ALLOWED_TASK_TYPES = {
     "MARKET_SCAN", "OHLCV_DOWNLOAD", "TECHNICAL_ANALYSIS",
     "PAPER_EVALUATION", "DIAGNOSTIC",
 }
-_TERMINAL = {"COMPLETED", "FAILED", "CANCELLED"}
-
 
 class LocalTaskError(RuntimeError):
     """Base error for local task registry operations."""
@@ -241,7 +239,7 @@ class SQLiteLocalTaskStore:
             self._event(
                 connection, task_id=task_id, event_type="CHECKPOINT",
                 from_status="RUNNING", to_status="RUNNING",
-                details={"checkpoint": checkpoint},
+                details={"checkpoint_keys": sorted(str(key) for key in checkpoint)},
             )
             result = self._load(connection, task_id)
             connection.commit()
