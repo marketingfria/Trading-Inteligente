@@ -4,8 +4,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import base64
+import hashlib
 import json
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 import uuid
@@ -14,6 +16,19 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy import create_engine, text
 
 from trading_engine.android_database import connect_local_database
+from trading_engine.backtest import CostModel, MarketSignal, SignalAction
+from trading_engine.ohlcv import OHLCVBar, validate_ohlcv_dataset
+from trading_engine.selection_evidence import (
+    SelectionCandidate,
+    SelectionCriterion,
+    SelectionRule,
+    build_selection_evidence,
+)
+from trading_engine.validation import (
+    build_walk_forward_plan,
+    split_dataset_chronologically,
+)
+from trading_engine.walk_forward_runner import run_walk_forward_backtest
 from trading_engine.android_persistence import (
     PERSISTENCE_PASS,
     check_android_persistence,
@@ -38,6 +53,95 @@ from trading_engine.source_manifest import (
     canonical_manifest_bytes,
 )
 from trading_engine.trusted_keys import SQLiteTrustedKeyStore
+
+
+# Deterministic, synthetic research fixture. It never uses exchange or wallet data.
+def _build_android_selection_evidence():
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    captured = start + timedelta(days=1)
+    bars = tuple(
+        OHLCVBar(
+            symbol="BTCUSDT",
+            interval="1m",
+            open_time=start + timedelta(minutes=index),
+            close_time=start + timedelta(minutes=index, seconds=59, milliseconds=999),
+            open=Decimal("100"),
+            high=Decimal("105"),
+            low=Decimal("95"),
+            close=Decimal("102"),
+            volume=Decimal("1.25"),
+            source="android-selection-smoke-v1",
+            ingested_at=captured,
+        )
+        for index in range(30)
+    )
+    dataset = validate_ohlcv_dataset(
+        bars,
+        requested_start=start,
+        requested_end=start + timedelta(minutes=31),
+        captured_at=captured,
+    )
+    split = split_dataset_chronologically(
+        dataset,
+        train_fraction=Decimal("0.7"),
+        validation_fraction=Decimal("0.2"),
+    )
+    plan = build_walk_forward_plan(
+        split.development,
+        train_bars=10,
+        validation_bars=4,
+        step_bars=4,
+    )
+
+    class _FittedAlternatingStrategy:
+        def generate_signal(self, bar, *, has_open_position):
+            if has_open_position:
+                return MarketSignal(SignalAction.EXIT_LONG, bar.close_time)
+            return MarketSignal(
+                SignalAction.ENTER_LONG, bar.close_time, Decimal("1")
+            )
+
+    class _AlternatingStrategy:
+        def fit(self, training_data):
+            return _FittedAlternatingStrategy()
+
+    evaluation = run_walk_forward_backtest(
+        plan,
+        _AlternatingStrategy,
+        starting_cash=Decimal("1000"),
+        costs=CostModel(
+            fee_bps_per_side=Decimal("10"),
+            spread_bps=Decimal("4"),
+            slippage_bps=Decimal("3"),
+        ),
+        periods_per_year=525600,
+        minimum_windows=3,
+        minimum_observations=2,
+        minimum_closed_trades=1,
+        minimum_ratio_observations=2,
+    ).evaluation
+    evidence = build_selection_evidence(
+        plan,
+        development_split_sha256=plan.development_split_sha256,
+        rule=SelectionRule(
+            rule_id="android-compatibility-ranking",
+            version="1",
+            criteria=(
+                SelectionCriterion(metric="median_return", direction="MAX"),
+                SelectionCriterion(metric="worst_max_drawdown", direction="MIN"),
+            ),
+        ),
+        candidates=(
+            SelectionCandidate(
+                candidate_id="android-alternating-fixture",
+                strategy_id="android-smoke-only",
+                implementation_version="1.0.0",
+                parameters_json="{}",
+                evaluation=evaluation,
+            ),
+        ),
+    )
+    return evidence, plan, plan.development_split_sha256
 
 
 # Changes whenever Android starts a new app process / Python interpreter.
@@ -223,13 +327,32 @@ def run_probe(private_data_dir: str) -> str:
 
         result["decimal_persistence"] = "PASS"
 
-        # Verify the independent selection-evidence database can be initialized
-        # and reopened by Chaquopy/Android SQLite without touching the PAPER DB.
+        # Exercise the complete evidence lifecycle in the Android Python runtime.
         selection_db_path = root / "selection-evidence.sqlite3"
         if selection_db_path.resolve() == paper_db_path.resolve():
             raise RuntimeError("El almacén de evidencias no está separado de la base PAPER.")
-        SQLiteSelectionEvidenceStore(selection_db_path)
-        SQLiteSelectionEvidenceStore(selection_db_path)
+        paper_digest_before = hashlib.sha256(paper_db_path.read_bytes()).hexdigest()
+        evidence, evidence_plan, development_split_sha256 = _build_android_selection_evidence()
+        evidence_store = SQLiteSelectionEvidenceStore(selection_db_path)
+        saved_hash = evidence_store.save(
+            evidence,
+            evidence_plan,
+            development_split_sha256=development_split_sha256,
+        )
+        if saved_hash != evidence.evidence_sha256:
+            raise RuntimeError("El almacén devolvió un identificador de evidencia distinto.")
+        # save() closes its connection; opening a new store proves persistence.
+        reopened_evidence_store = SQLiteSelectionEvidenceStore(selection_db_path)
+        restored_evidence = reopened_evidence_store.load(
+            saved_hash,
+            evidence_plan,
+            development_split_sha256=development_split_sha256,
+        )
+        if restored_evidence != evidence:
+            raise RuntimeError("La evidencia recuperada no coincide con la evidencia original.")
+        if not reopened_evidence_store.exists(saved_hash):
+            raise RuntimeError("El almacén no encuentra la evidencia recién guardada.")
+
         with sqlite3.connect(selection_db_path) as selection_connection:
             selection_app_id = selection_connection.execute("PRAGMA application_id").fetchone()[0]
             selection_version = selection_connection.execute("PRAGMA user_version").fetchone()[0]
@@ -246,6 +369,12 @@ def run_probe(private_data_dir: str) -> str:
             migration_count = selection_connection.execute(
                 "SELECT COUNT(*) FROM selection_evidence_schema_migrations"
             ).fetchone()[0]
+            evidence_count = selection_connection.execute(
+                "SELECT COUNT(*) FROM selection_evidence"
+            ).fetchone()[0]
+            stored_hash = selection_connection.execute(
+                "SELECT evidence_sha256 FROM selection_evidence"
+            ).fetchone()[0]
         if selection_app_id != 0x54495345 or selection_version != 1:
             raise RuntimeError("El almacén de evidencias no conservó su identidad/versionado.")
         if not {"selection_evidence", "selection_evidence_schema_migrations"} <= selection_tables:
@@ -257,14 +386,55 @@ def run_probe(private_data_dir: str) -> str:
             "selection_evidence_migrations_no_delete",
         } <= selection_triggers:
             raise RuntimeError("Faltan protecciones de inmutabilidad del almacén.")
-        if migration_count != 1:
-            raise RuntimeError("El historial del almacén de evidencias no coincide.")
+        if migration_count != 1 or evidence_count != 1 or stored_hash != saved_hash:
+            raise RuntimeError("El registro persistido o su historial no coincide.")
+
+        # Tamper only a disposable copy. Recreate the immutable trigger after
+        # the controlled write so load() reaches the document SHA-256 check.
+        tampered_db_path = root / "selection-evidence-tampered.sqlite3"
+        tampered_db_path.unlink(missing_ok=True)
+        shutil.copy2(selection_db_path, tampered_db_path)
+        with sqlite3.connect(tampered_db_path) as tampered_connection:
+            tampered_connection.execute("DROP TRIGGER selection_evidence_no_update")
+            tampered_connection.execute(
+                "UPDATE selection_evidence SET document_json = document_json || ' ' "
+                "WHERE evidence_sha256 = ?",
+                (saved_hash,),
+            )
+            tampered_connection.execute(
+                """
+                CREATE TRIGGER selection_evidence_no_update
+                BEFORE UPDATE ON selection_evidence
+                BEGIN
+                    SELECT RAISE(ABORT, 'selection evidence is immutable');
+                END
+                """
+            )
+        tampered_store = SQLiteSelectionEvidenceStore(tampered_db_path)
+        try:
+            tampered_store.load(
+                saved_hash,
+                evidence_plan,
+                development_split_sha256=development_split_sha256,
+            )
+        except SelectionEvidenceIntegrityError as exc:
+            if "SHA-256" not in str(exc):
+                raise RuntimeError(
+                    "La alteración no fue rechazada específicamente por SHA-256."
+                ) from exc
+        else:
+            raise RuntimeError("El almacén aceptó un documento de evidencia alterado.")
+
+        # A failed attempt to open the PAPER database must not modify its bytes.
         try:
             SQLiteSelectionEvidenceStore(paper_db_path)
         except SelectionEvidenceIntegrityError:
             pass
         else:
             raise RuntimeError("El almacén de evidencias aceptó incorrectamente la base PAPER.")
+        paper_digest_after = hashlib.sha256(paper_db_path.read_bytes()).hexdigest()
+        if paper_digest_after != paper_digest_before:
+            raise RuntimeError("La comprobación del almacén alteró la base PAPER.")
         result["selection_evidence_store"] = "PASS"
 
         private_key = Ed25519PrivateKey.generate()
