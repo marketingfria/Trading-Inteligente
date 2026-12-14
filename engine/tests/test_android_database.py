@@ -84,7 +84,7 @@ def test_failed_migration_rolls_back_ddl_history_and_user_version(tmp_path):
     connection = connect_local_database(tmp_path / "rollback.sqlite3")
     migration_set = MIGRATIONS + (
         SQLiteMigration(
-            version=16,
+            version=17,
             name="failing_test_migration",
             statements=(
                 "CREATE TABLE should_rollback (id INTEGER PRIMARY KEY)",
@@ -483,7 +483,7 @@ def test_v10_database_migrates_to_v13_and_preserves_adx_fields(tmp_path):
 
 
 
-def test_v14_database_migrates_to_v15_and_preserves_legacy_rows_without_capture_identity(tmp_path):
+def test_v14_database_migrates_to_v16_and_preserves_legacy_rows_without_capture_identity(tmp_path):
     connection = sqlite3.connect(tmp_path / "legacy-v14.sqlite3")
     connection.row_factory = sqlite3.Row
     try:
