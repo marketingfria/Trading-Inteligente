@@ -254,7 +254,7 @@ class SQLiteLocalTaskStore:
         task = self.get_task(task_id)
         if task.status != "RUNNING":
             raise LocalTaskStateError("Solo una tarea RUNNING puede completarse.")
-        return self._finish(task_id, status="COMPLETED", event_type="COMPLETED")
+        return self._finish(task_id, status="COMPLETED", event_type="COMPLETED", allowed_from={"RUNNING"})
 
     def fail_task(self, task_id: str, *, error_code: str) -> LocalTask:
         if not isinstance(error_code, str) or not 1 <= len(error_code) <= 128:
@@ -269,14 +269,16 @@ class SQLiteLocalTaskStore:
     def _finish(
         self, task_id: str, *, status: str, event_type: str,
         error_code: str | None = None,
+        allowed_from: set[str] | None = None,
     ) -> LocalTask:
         now = _now()
         connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
             task = self._load(connection, task_id)
-            if task.status not in {"PENDING", "RUNNING", "INTERRUPTED"}:
-                raise LocalTaskStateError(f"La tarea ya es terminal: {task.status}.")
+            permitted = allowed_from or {"PENDING", "RUNNING", "INTERRUPTED"}
+            if task.status not in permitted:
+                raise LocalTaskStateError(f"No se permite finalizar una tarea en estado {task.status}.")
             connection.execute(
                 """UPDATE paper_local_tasks
                 SET status=?, last_error_code=?, updated_at=?, finished_at=?
