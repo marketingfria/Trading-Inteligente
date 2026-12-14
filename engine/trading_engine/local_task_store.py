@@ -66,7 +66,7 @@ def _json_object(value: dict | None) -> str:
         value = {}
     if not isinstance(value, dict):
         raise TypeError("El checkpoint debe ser un objeto JSON.")
-    rendered = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    rendered = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
     if len(rendered) > 16384:
         raise ValueError("El checkpoint supera el límite de 16 KiB.")
     return rendered
@@ -355,7 +355,7 @@ class SQLiteLocalTaskStore:
             rows = connection.execute(
                 """SELECT event_type, from_status, to_status, details_json, created_at
                 FROM paper_local_task_events WHERE task_id=?
-                ORDER BY created_at, event_id""",
+                ORDER BY rowid""",
                 (task_id,),
             ).fetchall()
             return tuple({
