@@ -407,13 +407,23 @@ def fetch_and_analyze_market_history(
     symbol: str = "BTCUSDT",
     interval: str = "1m",
     limit: int = 500,
+    request_id: str | None = None,
 ) -> str:
     """Track a public OHLCV download and its technical-analysis calculation."""
     store = SQLiteTechnicalAnalysisStore(_store_path(private_data_dir))
     task_store = SQLiteLocalTaskStore(_store_path(private_data_dir))
+    if request_id is not None and (not isinstance(request_id, str) or not 8 <= len(request_id) <= 128):
+        raise ValueError("Identificador de solicitud no válido.")
     task = task_store.create_task(
-        "TECHNICAL_ANALYSIS", idempotency_key=f"technical-analysis:{uuid4().hex}"
+        "TECHNICAL_ANALYSIS",
+        idempotency_key=f"technical-analysis:{request_id or uuid4().hex}",
     )
+    if task.status != "PENDING":
+        return json.dumps({
+            "status": task.status, "task_id": task.task_id,
+            "message": "Esta solicitud ya existe; no se repitió el análisis automáticamente.",
+            "execution_authorized": False,
+        }, separators=(",", ":"), sort_keys=True)
     task_store.start_task(task.task_id)
     try:
         dataset = fetch_public_ohlcv(symbol=symbol, interval=interval, limit=limit)
@@ -466,13 +476,23 @@ def fetch_and_analyze_market_history_multi_interval(
     private_data_dir: str,
     symbol: str = "BTCUSDT",
     limit: int = 500,
+    request_id: str | None = None,
 ) -> str:
     """Track one coordinated public 1m/5m/15m technical-analysis batch."""
     store = SQLiteTechnicalAnalysisStore(_store_path(private_data_dir))
     task_store = SQLiteLocalTaskStore(_store_path(private_data_dir))
+    if request_id is not None and (not isinstance(request_id, str) or not 8 <= len(request_id) <= 128):
+        raise ValueError("Identificador de solicitud no válido.")
     task = task_store.create_task(
-        "TECHNICAL_ANALYSIS", idempotency_key=f"multitimeframe-analysis:{uuid4().hex}"
+        "TECHNICAL_ANALYSIS",
+        idempotency_key=f"multitimeframe-analysis:{request_id or uuid4().hex}",
     )
+    if task.status != "PENDING":
+        return json.dumps({
+            "status": task.status, "task_id": task.task_id,
+            "message": "Esta solicitud ya existe; no se repitió el análisis multitemporal automáticamente.",
+            "execution_authorized": False,
+        }, separators=(",", ":"), sort_keys=True)
     task_store.start_task(task.task_id)
     try:
         datasets = fetch_public_ohlcv_multi_interval(
