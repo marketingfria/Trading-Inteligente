@@ -233,6 +233,7 @@ class SQLiteMarketRulesStore:
             if Decimal(market_lot_values[0]) <= 0 or Decimal(market_lot_values[2]) < Decimal(market_lot_values[1]):
                 raise LocalMarketRulesError("MARKET_LOT_SIZE tiene límites incoherentes.")
         notional_type = rule.get("notional_filter_type")
+        notional_max = rule.get("notional_max")
         if notional_type not in ("MIN_NOTIONAL", "NOTIONAL"):
             raise LocalMarketRulesError("El tipo de filtro notional no es válido.")
         notional_avg = rule.get("notional_avg_price_mins")
@@ -243,12 +244,13 @@ class SQLiteMarketRulesStore:
         if not isinstance(apply_min, int) or isinstance(apply_min, bool) or apply_min not in (0, 1):
             raise LocalMarketRulesError("La aplicación del mínimo notional a MARKET no es válida.")
         if notional_type == "MIN_NOTIONAL":
-            if apply_max is not None or rule.get("notional_max") is not None:
+            if apply_max is not None or notional_max is not None:
                 raise LocalMarketRulesError("MIN_NOTIONAL no admite límite máximo.")
         else:
             if not isinstance(apply_max, int) or isinstance(apply_max, bool) or apply_max not in (0, 1):
                 raise LocalMarketRulesError("La aplicación del máximo notional a MARKET no es válida.")
-            maximum = Decimal(_decimal(rule.get("notional_max"), "NOTIONAL.maxNotional"))
+            notional_max = _decimal(notional_max, "NOTIONAL.maxNotional")
+            maximum = Decimal(notional_max)
             if maximum < Decimal(numeric["min_notional"]):
                 raise LocalMarketRulesError("NOTIONAL.maxNotional es inferior a minNotional.")
         by_side_keys = (
@@ -260,8 +262,8 @@ class SQLiteMarketRulesStore:
         if any(value is not None for value in by_side_values):
             if not all(value is not None for value in by_side_values):
                 raise LocalMarketRulesError("PERCENT_PRICE_BY_SIDE está incompleto.")
-            for key, value in zip(by_side_keys[:4], by_side_values[:4]):
-                _decimal(value, key)
+            by_side_values = tuple(_decimal(value, key) for key, value in zip(
+                by_side_keys[:4], by_side_values[:4])) + (by_side_values[4],)
             if isinstance(by_side_values[4], bool) or not isinstance(by_side_values[4], int) or by_side_values[4] < 0:
                 raise LocalMarketRulesError("PERCENT_PRICE_BY_SIDE.avgPriceMins no es válido.")
         percent_up = rule.get("percent_price_multiplier_up")
@@ -287,7 +289,7 @@ class SQLiteMarketRulesStore:
                 rule["captured_at"], numeric["tick_size"], numeric["min_price"], numeric["max_price"],
                 numeric["step_size"], numeric["min_quantity"], numeric["max_quantity"], numeric["min_notional"],
                 percent_up, percent_down, percent_mins,
-                2, *market_lot_values, notional_type, rule.get("notional_max"),
+                2, *market_lot_values, notional_type, notional_max,
                 apply_min, apply_max, notional_avg, *by_side_values,
             )
             if existing is not None and tuple(existing[k] for k in (
@@ -320,7 +322,7 @@ class SQLiteMarketRulesStore:
                  rule["source_reference"], rule["captured_at"], numeric["tick_size"], numeric["min_price"],
                  numeric["max_price"], numeric["step_size"], numeric["min_quantity"], numeric["max_quantity"],
                  numeric["min_notional"], percent_up, percent_down, percent_mins,
-                 2, *market_lot_values, notional_type, rule.get("notional_max"),
+                 2, *market_lot_values, notional_type, notional_max,
                  apply_min, apply_max, notional_avg, *by_side_values, _utc_now()),
             )
             row = connection.execute("SELECT * FROM paper_local_market_rules WHERE rule_id=?", (rule_id,)).fetchone()
