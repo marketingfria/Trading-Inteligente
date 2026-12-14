@@ -619,7 +619,7 @@ def test_startup_prepares_existing_v8_database_before_read_only_dashboard(tmp_pa
     connection = sqlite3.connect(database)
     connection.row_factory = sqlite3.Row
     try:
-        assert migrate_database(connection, migrations=MIGRATIONS[:-8]) == 8
+        assert migrate_database(connection, migrations=MIGRATIONS[:-9]) == 8
     finally:
         connection.close()
 
