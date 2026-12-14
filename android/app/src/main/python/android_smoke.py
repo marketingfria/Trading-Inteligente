@@ -28,6 +28,10 @@ from trading_engine.replay_protection import (
     SQLiteReplayProtectionStore,
 )
 from trading_engine.runtime import TradingEngine
+from trading_engine.selection_evidence_store import (
+    SQLiteSelectionEvidenceStore,
+    SelectionEvidenceIntegrityError,
+)
 from trading_engine.local_store import SQLitePaperStore, canonical_decimal
 from trading_engine.source_manifest import (
     SourceDatasetManifest,
@@ -52,6 +56,7 @@ def run_probe(private_data_dir: str) -> str:
         "paper_database": "NOT_TESTED",
         "paper_database_process_persistence": "NOT_TESTED",
         "decimal_persistence": "NOT_TESTED",
+        "selection_evidence_store": "NOT_TESTED",
         "trusted_keys": "NOT_TESTED",
         "replay_protection": "NOT_TESTED",
         "domain_contracts": "NOT_TESTED",
@@ -215,7 +220,52 @@ def run_probe(private_data_dir: str) -> str:
             raise RuntimeError("El ledger PAPER no almacenó los importes como TEXT.")
         if "0.00000001" not in [amount for amount, _ in stored_amounts]:
             raise RuntimeError("SQLite no conservó el importe mínimo de prueba.")
+
         result["decimal_persistence"] = "PASS"
+
+        # Verify the independent selection-evidence database can be initialized
+        # and reopened by Chaquopy/Android SQLite without touching the PAPER DB.
+        selection_db_path = root / "selection-evidence.sqlite3"
+        if selection_db_path.resolve() == paper_db_path.resolve():
+            raise RuntimeError("El almacén de evidencias no está separado de la base PAPER.")
+        SQLiteSelectionEvidenceStore(selection_db_path)
+        SQLiteSelectionEvidenceStore(selection_db_path)
+        with sqlite3.connect(selection_db_path) as selection_connection:
+            selection_app_id = selection_connection.execute("PRAGMA application_id").fetchone()[0]
+            selection_version = selection_connection.execute("PRAGMA user_version").fetchone()[0]
+            selection_tables = {
+                row[0] for row in selection_connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            selection_triggers = {
+                row[0] for row in selection_connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='trigger'"
+                )
+            }
+            migration_count = selection_connection.execute(
+                "SELECT COUNT(*) FROM selection_evidence_schema_migrations"
+            ).fetchone()[0]
+        if selection_app_id != 0x54495345 or selection_version != 1:
+            raise RuntimeError("El almacén de evidencias no conservó su identidad/versionado.")
+        if not {"selection_evidence", "selection_evidence_schema_migrations"} <= selection_tables:
+            raise RuntimeError("Faltan tablas del almacén de evidencias.")
+        if not {
+            "selection_evidence_no_update",
+            "selection_evidence_no_delete",
+            "selection_evidence_migrations_no_update",
+            "selection_evidence_migrations_no_delete",
+        } <= selection_triggers:
+            raise RuntimeError("Faltan protecciones de inmutabilidad del almacén.")
+        if migration_count != 1:
+            raise RuntimeError("El historial del almacén de evidencias no coincide.")
+        try:
+            SQLiteSelectionEvidenceStore(paper_db_path)
+        except SelectionEvidenceIntegrityError:
+            pass
+        else:
+            raise RuntimeError("El almacén de evidencias aceptó incorrectamente la base PAPER.")
+        result["selection_evidence_store"] = "PASS"
 
         private_key = Ed25519PrivateKey.generate()
         public_key = private_key.public_key()
