@@ -408,34 +408,56 @@ def fetch_and_analyze_market_history(
     interval: str = "1m",
     limit: int = 500,
 ) -> str:
-    """Fetch closed public candles, calculate indicators, and persist the latest snapshot."""
+    """Track a public OHLCV download and its technical-analysis calculation."""
     store = SQLiteTechnicalAnalysisStore(_store_path(private_data_dir))
+    task_store = SQLiteLocalTaskStore(_store_path(private_data_dir))
+    task = task_store.create_task(
+        "TECHNICAL_ANALYSIS", idempotency_key=f"technical-analysis:{uuid4().hex}"
+    )
+    task_store.start_task(task.task_id)
     try:
         dataset = fetch_public_ohlcv(symbol=symbol, interval=interval, limit=limit)
+        task_store.save_checkpoint(
+            task.task_id,
+            {"phase": "DATA_DOWNLOADED", "symbol": symbol, "interval": interval},
+        )
         result = calculate_technical_indicators(dataset)
+        task_store.save_checkpoint(
+            task.task_id,
+            {"phase": "INDICATORS_CALCULATED", "symbol": symbol, "interval": interval},
+        )
         saved = store.save(result)
+        task_store.complete_task(task.task_id)
         return json.dumps(
             {
                 "status": "READY",
                 "analysis": saved,
+                "task_id": task.task_id,
                 "message": "Historial público validado; indicadores calculados y guardados localmente.",
+                "execution_authorized": False,
             },
             separators=(",", ":"),
             sort_keys=True,
         )
     except Exception as exc:
+        try:
+            task_store.fail_task(task.task_id, error_code=type(exc).__name__)
+        except Exception:
+            # If persistence itself failed, leave RUNNING for startup recovery.
+            pass
         previous = store.snapshot(symbol, interval)
         return json.dumps(
             {
                 "status": "ERROR",
                 "analysis": previous,
+                "task_id": task.task_id,
                 "error_code": type(exc).__name__,
                 "message": "No se pudo completar un nuevo análisis. Se conserva el último análisis local válido.",
+                "execution_authorized": False,
             },
             separators=(",", ":"),
             sort_keys=True,
         )
-
 
 
 def fetch_and_analyze_market_history_multi_interval(
@@ -443,8 +465,13 @@ def fetch_and_analyze_market_history_multi_interval(
     symbol: str = "BTCUSDT",
     limit: int = 500,
 ) -> str:
-    """Fetch, calculate and atomically persist one coordinated 1m/5m/15m PAPER batch."""
+    """Track one coordinated public 1m/5m/15m technical-analysis batch."""
     store = SQLiteTechnicalAnalysisStore(_store_path(private_data_dir))
+    task_store = SQLiteLocalTaskStore(_store_path(private_data_dir))
+    task = task_store.create_task(
+        "TECHNICAL_ANALYSIS", idempotency_key=f"multitimeframe-analysis:{uuid4().hex}"
+    )
+    task_store.start_task(task.task_id)
     try:
         datasets = fetch_public_ohlcv_multi_interval(
             symbol=symbol, intervals=("1m", "5m", "15m"), limit=limit
@@ -454,13 +481,22 @@ def fetch_and_analyze_market_history_multi_interval(
         captured_at = datasets[0].manifest.captured_at
         if any(dataset.manifest.captured_at != captured_at for dataset in datasets):
             raise ValueError("Los intervalos no comparten la misma captura.")
+        task_store.save_checkpoint(
+            task.task_id,
+            {"phase": "DATA_DOWNLOADED", "symbol": symbol, "intervals": ["1m", "5m", "15m"]},
+        )
         snapshots = tuple(calculate_technical_indicators(dataset) for dataset in datasets)
+        task_store.save_checkpoint(
+            task.task_id,
+            {"phase": "INDICATORS_CALCULATED", "symbol": symbol, "intervals": ["1m", "5m", "15m"]},
+        )
         captured_at_text = captured_at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
         saved = store.save_batch(
             snapshots,
             capture_id=uuid4().hex,
             captured_at=captured_at_text,
         )
+        task_store.complete_task(task.task_id)
         return json.dumps(
             {
                 "status": "READY",
@@ -468,6 +504,7 @@ def fetch_and_analyze_market_history_multi_interval(
                 "capture_id": saved[0]["capture_id"],
                 "captured_at": saved[0]["captured_at"],
                 "intervals": saved,
+                "task_id": task.task_id,
                 "execution_authorized": False,
                 "message": "Los tres intervalos se calcularon y guardaron como un único lote PAPER.",
             },
@@ -475,6 +512,11 @@ def fetch_and_analyze_market_history_multi_interval(
             sort_keys=True,
         )
     except Exception as exc:
+        try:
+            task_store.fail_task(task.task_id, error_code=type(exc).__name__)
+        except Exception:
+            # If persistence itself failed, leave RUNNING for startup recovery.
+            pass
         previous = store.snapshot_batch(symbol) if _store_path(private_data_dir).exists() else {
             "symbol": symbol, "status": "INCOMPLETE", "capture_id": None,
             "captured_at": None, "intervals": (None, None, None),
@@ -484,6 +526,7 @@ def fetch_and_analyze_market_history_multi_interval(
             {
                 "status": "ERROR",
                 "batch": _snapshot_json_value(previous),
+                "task_id": task.task_id,
                 "error_code": type(exc).__name__,
                 "execution_authorized": False,
                 "message": "No se pudo completar la captura multitemporal; no se guardó ningún lote parcial.",
