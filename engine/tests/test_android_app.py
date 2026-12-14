@@ -145,9 +145,12 @@ def test_android_facade_persists_coordinated_multitimeframe_batch(tmp_path, monk
         calculated.append(result)
         return result
     monkeypatch.setattr(android_app, "calculate_technical_indicators", calculate)
-    def save_batch(self, snapshots, *, capture_id, captured_at):
+    def save_batch(self, snapshots, *, capture_id, captured_at, task_id=None, connection=None):
         saved_calls.append((snapshots, capture_id, captured_at))
-        return tuple({**item, "capture_id": capture_id, "captured_at": captured_at} for item in snapshots)
+        return tuple({
+            **item, "capture_id": capture_id, "captured_at": captured_at,
+            "task_id": task_id,
+        } for item in snapshots)
     monkeypatch.setattr(android_app.SQLiteTechnicalAnalysisStore, "save_batch", save_batch)
 
     response = json.loads(android_app.fetch_and_analyze_market_history_multi_interval(str(tmp_path)))
