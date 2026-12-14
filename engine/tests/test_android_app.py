@@ -222,6 +222,7 @@ def test_android_facade_fetches_calculates_and_persists_technical_analysis(tmp_p
     dashboard = json.loads(android_app.dashboard_snapshot(str(tmp_path)))
 
     assert response["status"] == "READY"
+    assert response["task_status"] == "COMPLETED"
     assert response["analysis"]["indicators"]["rsi_14"] == "55.25"
     assert dashboard["technical_analysis"]["last_close"] == "65000.125"
     assert dashboard["technical_analysis"]["execution_authorized"] is False
@@ -251,6 +252,7 @@ def test_failed_market_history_refresh_preserves_last_valid_analysis(tmp_path, m
     )
     failed = json.loads(android_app.fetch_and_analyze_market_history(str(tmp_path)))
     assert failed["status"] == "ERROR"
+    assert failed["task_status"] == "FAILED"
     assert failed["analysis"]["last_close"] == "65000"
     assert "private network detail" not in json.dumps(failed)
 
@@ -699,3 +701,34 @@ def test_failed_android_session_vwap_flow_does_not_persist_partial_data(tmp_path
     assert response["execution_authorized"] is False
     assert "private network detail" not in json.dumps(response)
     assert not (tmp_path / "trading-inteligente" / "paper-wallet.sqlite3").exists()
+
+
+def test_existing_running_analysis_request_is_not_started_twice(tmp_path, monkeypatch):
+    from trading_engine.android_app import fetch_and_analyze_market_history
+    from trading_engine.local_task_store import SQLiteLocalTaskStore
+
+    prepare_local_database(str(tmp_path))
+    database = tmp_path / "trading-inteligente" / "paper-wallet.sqlite3"
+    tasks = SQLiteLocalTaskStore(database)
+    request_id = "request-running-001"
+    task = tasks.create_task(
+        "TECHNICAL_ANALYSIS",
+        idempotency_key=f"technical-analysis:{request_id}",
+    )
+    tasks.start_task(task.task_id)
+
+    fetch_calls = []
+    monkeypatch.setattr(
+        "trading_engine.android_app.fetch_public_ohlcv",
+        lambda **kwargs: fetch_calls.append(kwargs),
+    )
+
+    response = json.loads(fetch_and_analyze_market_history(
+        str(tmp_path), request_id=request_id
+    ))
+
+    assert response["status"] == "RUNNING"
+    assert response["task_status"] == "RUNNING"
+    assert response["task_id"] == task.task_id
+    assert fetch_calls == []
+    assert len(tasks.list_tasks()) == 1
