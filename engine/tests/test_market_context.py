@@ -125,3 +125,23 @@ def test_rejects_mixed_symbols_or_duplicate_candles():
     bars[-1] = bars[-2]
     with pytest.raises(MarketContextError, match="ordenadas"):
         calculate_volume_and_range_context(tuple(bars))
+
+
+
+@pytest.mark.parametrize(
+    "latest_volume,expected_ratio",
+    [
+        (Decimal("0.5"), "0.5"),
+        (Decimal("4"), "4"),
+    ],
+)
+def test_range_break_is_reported_independently_from_relative_volume(
+    latest_volume, expected_ratio
+):
+    volumes = [Decimal("1")] * 20 + [latest_volume]
+    closes = [Decimal(100 + index) for index in range(20)] + [Decimal("121")]
+    result = calculate_volume_and_range_context(
+        _bars(21, volumes=volumes, closes=closes)
+    )
+    assert result["range_position"] == "CLOSE_ABOVE_PRIOR_RANGE"
+    assert result["relative_volume20"] == expected_ratio
