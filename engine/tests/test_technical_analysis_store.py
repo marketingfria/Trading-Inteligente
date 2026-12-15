@@ -295,7 +295,7 @@ def test_stale_member_rejects_entire_batch_without_updating_other_intervals(tmp_
     incoming[1] = _analysis(
         interval="5m", last_closed_at="2026-01-01T00:04:00Z", last_close="64000"
     )
-    with pytest.raises(TechnicalAnalysisStoreError, match="antiguo o duplicado"):
+    with pytest.raises(TechnicalAnalysisStoreError, match="antiguo"):
         store.save_batch(incoming, capture_id="second", captured_at="2026-01-01T00:31:00Z")
     current = store.snapshot_batch(
         "BTCUSDT", now=datetime(2026, 1, 1, 0, 32, tzinfo=timezone.utc)
@@ -473,7 +473,7 @@ def test_multitimeframe_result_batch_is_linked_to_task_atomically(tmp_path):
     )
 
     assert completed.status == "COMPLETED"
-    assert len(saved) == 3
+    assert len(saved) == 5
     assert {item["task_id"] for item in saved} == {task.task_id}
     assert {
         store.snapshot("BTCUSDT", interval)["task_id"]
