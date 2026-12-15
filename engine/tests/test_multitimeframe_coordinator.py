@@ -66,6 +66,16 @@ def test_rebound_on_one_minute_does_not_reverse_higher_timeframe_context():
     assert result["decision"] == "WAIT"
 
 
+def test_one_minute_opposing_pressure_is_counterpressure_not_a_reversal():
+    batch = _batch("DOWN")
+    batch["intervals"][0]["indicators"]["directional_pressure"] = "UP"
+    result = coordinate_timeframes(batch)
+    assert result["context"] == "BEARISH"
+    assert result["timing_1m"] == "COUNTER_PRESSURE"
+    assert result["decision"] == "WAIT"
+    assert any("posible rebote o pausa" in reason for reason in result["reasons"])
+
+
 def test_opposite_four_hour_and_one_hour_structures_are_conflict():
     batch = _batch("DOWN")
     batch["intervals"][3]["indicators"]["directional_structure"] = "UP"
