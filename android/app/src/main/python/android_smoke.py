@@ -7,7 +7,6 @@ import base64
 import hashlib
 import json
 from pathlib import Path
-import shutil
 import sqlite3
 import sys
 import uuid
@@ -393,7 +392,16 @@ def run_probe(private_data_dir: str) -> str:
         # the controlled write so load() reaches the document SHA-256 check.
         tampered_db_path = root / "selection-evidence-tampered.sqlite3"
         tampered_db_path.unlink(missing_ok=True)
-        shutil.copy2(selection_db_path, tampered_db_path)
+        # Use SQLite's backup API instead of shutil.copy2: it creates a
+        # transactionally consistent database snapshot (including any WAL
+        # state) without copying filesystem metadata/permissions.
+        source_connection = sqlite3.connect(selection_db_path)
+        backup_connection = sqlite3.connect(tampered_db_path)
+        try:
+            source_connection.backup(backup_connection)
+        finally:
+            backup_connection.close()
+            source_connection.close()
         with sqlite3.connect(tampered_db_path) as tampered_connection:
             tampered_connection.execute("DROP TRIGGER selection_evidence_no_update")
             tampered_connection.execute(
