@@ -1,7 +1,9 @@
 from copy import deepcopy
+from datetime import datetime, timezone
 
 import pytest
 
+from trading_engine.technical_analysis_store import SQLiteTechnicalAnalysisStore
 from trading_engine.multitimeframe_coordinator import (
     MultiTimeframeCoordinationError,
     coordinate_timeframes,
@@ -142,3 +144,75 @@ def test_invalid_price_or_oscillator_range_is_rejected(path, value):
     target[path[-1]] = value
     with pytest.raises(MultiTimeframeCoordinationError):
         coordinate_timeframes(batch)
+
+
+
+def _persistable_snapshot(interval):
+    return {
+        "status": "READY",
+        "symbol": "BTCUSDT",
+        "interval": interval,
+        "bar_count": 100,
+        "last_closed_at": "2026-12-15T03:00:00Z",
+        "last_close": "45000",
+        "indicators": {
+            "rsi_14": "35",
+            "ema_12": "45001",
+            "ema_26": "45002",
+            "ema_50": "45003",
+            "ema_200": "45004",
+            "atr_14": "10",
+            "di_plus_14": "8",
+            "di_minus_14": "20",
+            "dx_14": "42",
+            "adx_14": "25",
+            "bollinger_middle_20": "45000",
+            "bollinger_upper_20_2": "45100",
+            "bollinger_lower_20_2": "44900",
+            "volume_base_last": "12",
+            "volume_base_sma20_previous": "10",
+            "relative_volume20": "1.2",
+            "volume_status": "READY",
+            "range_high20": "45100",
+            "range_low20": "44900",
+            "range_position": "INSIDE_PRIOR_RANGE",
+            "atr_percent": "0.02",
+            "bollinger_bandwidth_percent": "0.44",
+            "directional_structure": "DOWN",
+            "directional_pressure": "DOWN",
+            "macd_12_26": "1",
+            "macd_signal_9": "1",
+            "macd_histogram": "0",
+        },
+        "recommendation": None,
+        "strategy_evaluation_enabled": False,
+        "execution_authorized": False,
+    }
+
+
+def test_coordinator_accepts_real_fresh_snapshot_batch_from_sqlite(tmp_path):
+    store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
+    store.save_batch(
+        [_persistable_snapshot(interval) for interval in _INTERVALS],
+        capture_id="sqlite-capture-001",
+        captured_at="2026-12-15T03:00:30Z",
+    )
+
+    batch = store.snapshot_batch(
+        "BTCUSDT",
+        now=datetime(2026, 12, 15, 3, 1, tzinfo=timezone.utc),
+    )
+
+    assert batch["status"] == "READY"
+    assert tuple(row["interval"] for row in batch["intervals"]) == _INTERVALS
+    assert {row["freshness_status"] for row in batch["intervals"]} == {"FRESH"}
+
+    result = coordinate_timeframes(batch)
+
+    assert result["context"] == "BEARISH"
+    assert result["opportunity_15m"] == "ALIGNED"
+    assert result["confirmation_5m"] == "ALIGNED"
+    assert result["timing_1m"] == "ALIGNED"
+    assert result["decision"] == "WAIT"
+    assert result["strategy_evaluation_enabled"] is False
+    assert result["execution_authorized"] is False
