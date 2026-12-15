@@ -28,7 +28,7 @@ def test_dashboard_does_not_invent_wallet_balance(tmp_path):
     assert result["risk_policy"]["approved"] is None
     assert result["risk_policy"]["execution_authorized"] is False
     assert result["multitimeframe_analysis"]["status"] == "INCOMPLETE"
-    assert result["multitimeframe_analysis"]["missing_intervals"] == ["1m", "5m", "15m"]
+    assert result["multitimeframe_analysis"]["missing_intervals"] == ["1m", "5m", "15m", "1h", "4h"]
 
 
 def test_user_can_create_and_reopen_local_paper_wallet(tmp_path):
@@ -132,7 +132,7 @@ def test_android_facade_persists_coordinated_multitimeframe_batch(tmp_path, monk
     captured_at = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
     datasets = tuple(
         SimpleNamespace(manifest=SimpleNamespace(captured_at=captured_at), interval=interval)
-        for interval in ("1m", "5m", "15m")
+        for interval in ("1m", "5m", "15m", "1h", "4h")
     )
     calculated = []
     saved_calls = []
@@ -156,10 +156,10 @@ def test_android_facade_persists_coordinated_multitimeframe_batch(tmp_path, monk
     response = json.loads(android_app.fetch_and_analyze_market_history_multi_interval(str(tmp_path)))
 
     assert response["status"] == "READY"
-    assert [item["interval"] for item in response["intervals"]] == ["1m", "5m", "15m"]
+    assert [item["interval"] for item in response["intervals"]] == ["1m", "5m", "15m", "1h", "4h"]
     assert response["execution_authorized"] is False
     assert len(saved_calls) == 1
-    assert [item["interval"] for item in saved_calls[0][0]] == ["1m", "5m", "15m"]
+    assert [item["interval"] for item in saved_calls[0][0]] == ["1m", "5m", "15m", "1h", "4h"]
     assert saved_calls[0][2] == "2026-12-12T12:00:00.000000Z"
 
 
@@ -171,7 +171,7 @@ def test_android_facade_does_not_save_partial_multitimeframe_batch(tmp_path, mon
     captured_at = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
     datasets = tuple(
         SimpleNamespace(manifest=SimpleNamespace(captured_at=captured_at), interval=interval)
-        for interval in ("1m", "5m", "15m")
+        for interval in ("1m", "5m", "15m", "1h", "4h")
     )
     saved = []
     monkeypatch.setattr(android_app, "fetch_public_ohlcv_multi_interval", lambda **kwargs: datasets)

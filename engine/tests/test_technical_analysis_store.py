@@ -212,24 +212,31 @@ def test_snapshot_rejects_naive_clock_for_freshness(tmp_path):
 
 
 def _batch_items(base_minute):
-    intervals = (("1m", 1), ("5m", 5), ("15m", 15))
+    intervals = (("1m", 1), ("5m", 5), ("15m", 15), ("1h", 0), ("4h", 0))
     result = []
     for interval, close_minute in intervals:
+        if interval in {"1h", "4h"}:
+            # Higher-timeframe candles may legitimately remain unchanged between captures.
+            closed_at = "2026-01-01T00:00:00+00:00"
+            close = "65000"
+        else:
+            closed_at = f"2026-01-01T00:{base_minute + close_minute:02d}:00+00:00"
+            close = str(65000 + base_minute + close_minute)
         result.append(_analysis(
             interval=interval,
-            last_closed_at=f"2026-01-01T00:{base_minute + close_minute:02d}:00+00:00",
-            last_close=str(65000 + base_minute + close_minute),
+            last_closed_at=closed_at,
+            last_close=close,
         ))
     return result
 
 
-def test_save_batch_persists_three_intervals_with_one_capture_identity(tmp_path):
+def test_save_batch_persists_five_timeframes_with_one_capture_identity(tmp_path):
     store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
     saved = store.save_batch(
         _batch_items(0), capture_id="capture-001",
         captured_at="2026-01-01T00:16:00+00:00",
     )
-    assert tuple(item["interval"] for item in saved) == ("1m", "5m", "15m")
+    assert tuple(item["interval"] for item in saved) == ("1m", "5m", "15m", "1h", "4h")
     assert {item["capture_id"] for item in saved} == {"capture-001"}
     assert {item["captured_at"] for item in saved} == {"2026-01-01T00:16:00.000000Z"}
 
@@ -239,8 +246,35 @@ def test_save_batch_persists_three_intervals_with_one_capture_identity(tmp_path)
     assert reopened["status"] == "INCOMPLETE"
     assert {item["capture_id"] for item in reopened["intervals"]} == {"capture-001"}
     assert {item["captured_at"] for item in reopened["intervals"]} == {"2026-01-01T00:16:00.000000Z"}
-    assert tuple(item["interval"] for item in reopened["intervals"]) == ("1m", "5m", "15m")
+    assert tuple(item["interval"] for item in reopened["intervals"]) == ("1m", "5m", "15m", "1h", "4h")
     assert set(reopened["stale_intervals"]) == {"1m", "5m"}
+
+
+def test_batch_reuses_unchanged_higher_timeframe_candles_only_when_identical(tmp_path):
+    store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
+    first = store.save_batch(
+        _batch_items(0), capture_id="first", captured_at="2026-01-01T00:16:00Z"
+    )
+    second = store.save_batch(
+        _batch_items(10), capture_id="second", captured_at="2026-01-01T00:31:00Z"
+    )
+    assert [item["interval"] for item in second] == ["1m", "5m", "15m", "1h", "4h"]
+    assert {item["capture_id"] for item in second} == {"second"}
+    assert second[3]["last_closed_at"] == first[3]["last_closed_at"]
+    assert second[4]["last_closed_at"] == first[4]["last_closed_at"]
+
+    changed = _batch_items(20)
+    changed[3] = _analysis(
+        interval="1h", last_closed_at="2026-01-01T00:00:00Z", last_close="65123"
+    )
+    with pytest.raises(TechnicalAnalysisStoreError, match="valores distintos"):
+        store.save_batch(
+            changed, capture_id="third", captured_at="2026-01-01T00:36:00Z"
+        )
+    current = store.snapshot_batch(
+        "BTCUSDT", now=datetime(2026, 1, 1, 0, 37, tzinfo=timezone.utc)
+    )
+    assert {item["capture_id"] for item in current["intervals"]} == {"second"}
 
 
 def test_save_batch_rejects_mixed_symbols_or_missing_intervals_before_writing(tmp_path):
@@ -322,10 +356,10 @@ def test_batch_rejects_candle_closing_after_server_capture_time(tmp_path):
 
 
 
-def test_snapshot_batch_rejects_three_legacy_rows_without_shared_capture(tmp_path):
+def test_snapshot_batch_rejects_five_legacy_rows_without_shared_capture(tmp_path):
     store = SQLiteTechnicalAnalysisStore(tmp_path / "paper.sqlite3")
     closed_at = "2026-01-01T00:29:00+00:00"
-    for interval in ("1m", "5m", "15m"):
+    for interval in ("1m", "5m", "15m", "1h", "4h"):
         store.save(_analysis(interval=interval, last_closed_at=closed_at))
 
     result = store.snapshot_batch(
@@ -334,7 +368,7 @@ def test_snapshot_batch_rejects_three_legacy_rows_without_shared_capture(tmp_pat
 
     assert result["status"] == "INCOMPLETE"
     assert result["capture_id"] is None
-    assert result["uncorrelated_intervals"] == ("1m", "5m", "15m")
+    assert result["uncorrelated_intervals"] == ("1m", "5m", "15m", "1h", "4h")
 
 
 def test_snapshot_batch_marks_mixed_legacy_and_coordinated_rows_incomplete(tmp_path):
@@ -342,7 +376,7 @@ def test_snapshot_batch_marks_mixed_legacy_and_coordinated_rows_incomplete(tmp_p
     closed_at = "2026-01-01T00:29:00+00:00"
     coordinated = tuple(
         _analysis(interval=interval, last_closed_at=closed_at)
-        for interval in ("1m", "5m", "15m")
+        for interval in ("1m", "5m", "15m", "1h", "4h")
     )
     store.save_batch(
         coordinated,
@@ -361,7 +395,7 @@ def test_snapshot_batch_marks_mixed_legacy_and_coordinated_rows_incomplete(tmp_p
     assert result["status"] == "INCOMPLETE"
     assert result["capture_id"] is None
     assert result["captured_at"] is None
-    assert result["uncorrelated_intervals"] == ("1m", "5m", "15m")
+    assert result["uncorrelated_intervals"] == ("1m", "5m", "15m", "1h", "4h")
     assert result["missing_intervals"] == ()
 
 
@@ -372,7 +406,7 @@ def test_snapshot_batch_marks_missing_intervals_incomplete(tmp_path):
     )
     assert result["status"] == "INCOMPLETE"
     assert result["capture_id"] is None
-    assert result["missing_intervals"] == ("1m", "5m", "15m")
+    assert result["missing_intervals"] == ("1m", "5m", "15m", "1h", "4h")
 
 
 def test_analysis_result_and_task_completion_commit_atomically(tmp_path):
@@ -443,5 +477,5 @@ def test_multitimeframe_result_batch_is_linked_to_task_atomically(tmp_path):
     assert {item["task_id"] for item in saved} == {task.task_id}
     assert {
         store.snapshot("BTCUSDT", interval)["task_id"]
-        for interval in ("1m", "5m", "15m")
+        for interval in ("1m", "5m", "15m", "1h", "4h")
     } == {task.task_id}

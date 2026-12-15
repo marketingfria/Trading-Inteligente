@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 
-_INTERVAL_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000}
+_INTERVAL_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}
 
 
 class CoordinatedCaptureError(ValueError):
@@ -32,7 +32,7 @@ def _datetime_from_epoch_ms(value: int) -> datetime:
 def build_coordinated_ohlcv_windows(
     server_time_ms: int,
     *,
-    intervals: tuple[str, ...] = ("1m", "5m", "15m"),
+    intervals: tuple[str, ...] = ("1m", "5m", "15m", "1h", "4h"),
     limit: int = 500,
 ) -> tuple[OHLCVWindow, ...]:
     """Build independently aligned windows sharing one Binance server time."""
@@ -52,7 +52,7 @@ def build_coordinated_ohlcv_windows(
     for interval in intervals:
         duration_ms = _INTERVAL_MS.get(interval)
         if duration_ms is None:
-            raise CoordinatedCaptureError("Solo se admiten los intervalos 1m, 5m y 15m.")
+            raise CoordinatedCaptureError("Solo se admiten los intervalos 1m, 5m, 15m, 1h y 4h.")
         end_ms = (server_time_ms // duration_ms) * duration_ms
         start_ms = end_ms - (duration_ms * limit)
         if start_ms < 0:

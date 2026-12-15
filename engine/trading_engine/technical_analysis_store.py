@@ -247,7 +247,7 @@ class SQLiteTechnicalAnalysisStore:
         task_id: str | None = None,
         connection: sqlite3.Connection | None = None,
     ) -> tuple[dict[str, Any], ...]:
-        """Atomically persist a coherent 1m/5m/15m capture or persist nothing."""
+        """Atomically persist a coherent five-timeframe capture or persist nothing."""
         from datetime import datetime
         if not isinstance(capture_id, str) or not capture_id.strip() or len(capture_id) > 128:
             raise TechnicalAnalysisStoreError("Identificador de captura no válido.")
@@ -263,8 +263,8 @@ class SQLiteTechnicalAnalysisStore:
             parsed_capture.astimezone(timezone.utc)
             .isoformat(timespec="microseconds").replace("+00:00", "Z")
         )
-        if not isinstance(snapshots, (tuple, list)) or len(snapshots) != 3:
-            raise TechnicalAnalysisStoreError("El lote debe contener exactamente 1m, 5m y 15m.")
+        if not isinstance(snapshots, (tuple, list)) or len(snapshots) != 5:
+            raise TechnicalAnalysisStoreError("El lote debe contener exactamente 1m, 5m, 15m, 1h y 4h.")
         capture_id = capture_id.strip()
         if task_id is not None and (not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128):
             raise TechnicalAnalysisStoreError("Identificador de tarea no válido.")
@@ -275,13 +275,13 @@ class SQLiteTechnicalAnalysisStore:
             for item in items
         ):
             raise TechnicalAnalysisStoreError("Una vela no puede cerrar después de la captura del servidor.")
-        expected = {"1m", "5m", "15m"}
+        expected = {"1m", "5m", "15m", "1h", "4h"}
         if {item["interval"] for item in items} != expected:
-            raise TechnicalAnalysisStoreError("El lote debe contener intervalos únicos 1m, 5m y 15m.")
+            raise TechnicalAnalysisStoreError("El lote debe contener intervalos únicos 1m, 5m, 15m, 1h y 4h.")
         symbols = {item["symbol"] for item in items}
         if len(symbols) != 1:
             raise TechnicalAnalysisStoreError("Todos los intervalos deben pertenecer al mismo símbolo.")
-        items.sort(key=lambda item: ("1m", "5m", "15m").index(item["interval"]))
+        items.sort(key=lambda item: ("1m", "5m", "15m", "1h", "4h").index(item["interval"]))
 
         owns_connection = connection is None
         connection = connection or connect_local_database(self.database_path, timeout_seconds=15.0)
@@ -292,14 +292,33 @@ class SQLiteTechnicalAnalysisStore:
             # invalidates the entire capture, avoiding mixed-generation rows.
             for item in items:
                 existing = connection.execute(
-                    """SELECT last_closed_at FROM market_analysis_latest
+                    """SELECT * FROM market_analysis_latest
                        WHERE provider='BINANCE_SPOT' AND symbol=? AND interval=?""",
                     (item["symbol"], item["interval"]),
                 ).fetchone()
-                if existing is not None and item["last_closed_at"] <= existing["last_closed_at"]:
-                    raise TechnicalAnalysisStoreError(
-                        f"El lote es antiguo o duplicado para {item['interval']}; no se guardó ningún intervalo."
-                    )
+                if existing is not None:
+                    previous_close = existing["last_closed_at"]
+                    if item["last_closed_at"] < previous_close:
+                        raise TechnicalAnalysisStoreError(
+                            f"El lote es antiguo para {item['interval']}; no se guardó ningún intervalo."
+                        )
+                    if item["last_closed_at"] == previous_close:
+                        comparable_fields = (
+                            "provider", "symbol", "interval", "status", "bar_count",
+                            "last_closed_at", "last_close", "rsi_14", "ema_12", "ema_26",
+                            "macd_12_26", "macd_signal_9", "macd_histogram", "ema_50",
+                            "ema_200", "atr_14", "di_plus_14", "di_minus_14", "dx_14",
+                            "adx_14", "bollinger_middle_20", "bollinger_upper_20_2",
+                            "bollinger_lower_20_2", "volume_base_last",
+                            "volume_base_sma20_previous", "relative_volume20",
+                            "volume_status", "range_high20", "range_low20",
+                            "range_position", "atr_percent", "bollinger_bandwidth_percent",
+                            "directional_structure", "directional_pressure",
+                        )
+                        if any(existing[field] != item[field] for field in comparable_fields):
+                            raise TechnicalAnalysisStoreError(
+                                f"La vela repetida de {item['interval']} contiene valores distintos; no se guardó ningún intervalo."
+                            )
 
             for item in items:
                 item = {**item, "capture_id": capture_id, "captured_at": normalized_capture, "task_id": task_id}
@@ -351,14 +370,14 @@ class SQLiteTechnicalAnalysisStore:
                         calculated_at=excluded.calculated_at,
                         capture_id=excluded.capture_id, captured_at=excluded.captured_at,
                         task_id=excluded.task_id
-                    WHERE excluded.last_closed_at > market_analysis_latest.last_closed_at""",
+                    WHERE excluded.last_closed_at >= market_analysis_latest.last_closed_at""",
                     item,
                 )
             if owns_connection:
                 connection.commit()
             return tuple(
                 self.snapshot(items[0]["symbol"], interval, connection=connection)
-                for interval in ("1m", "5m", "15m")
+                for interval in ("1m", "5m", "15m", "1h", "4h")
             )
         except Exception:
             if owns_connection and connection.in_transaction:
@@ -372,7 +391,7 @@ class SQLiteTechnicalAnalysisStore:
         self, symbol: str, *, now: datetime | None = None,
         connection: sqlite3.Connection | None = None,
     ) -> dict[str, Any]:
-        """Read 1m/5m/15m in one read-only transaction and report incomplete sets."""
+        """Read all five coordinated timeframes in one read-only transaction."""
         if not isinstance(symbol, str) or _SYMBOL.fullmatch(symbol) is None:
             raise TechnicalAnalysisStoreError("Símbolo no válido.")
         if connection is None and not Path(self.database_path).is_file():
@@ -381,8 +400,8 @@ class SQLiteTechnicalAnalysisStore:
                 "status": "INCOMPLETE",
                 "capture_id": None,
                 "captured_at": None,
-                "intervals": (None, None, None),
-                "missing_intervals": ("1m", "5m", "15m"),
+                "intervals": (None, None, None, None, None),
+                "missing_intervals": ("1m", "5m", "15m", "1h", "4h"),
                 "stale_intervals": (),
                 "uncorrelated_intervals": (),
             }
@@ -396,7 +415,7 @@ class SQLiteTechnicalAnalysisStore:
             if not db.in_transaction:
                 db.execute("BEGIN")
                 started_transaction = True
-            intervals = ("1m", "5m", "15m")
+            intervals = ("1m", "5m", "15m", "1h", "4h")
             results = tuple(
                 self.snapshot(symbol, interval, connection=db, now=now)
                 for interval in intervals

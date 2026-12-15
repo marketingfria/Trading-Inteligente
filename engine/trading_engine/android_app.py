@@ -504,7 +504,7 @@ def fetch_and_analyze_market_history_multi_interval(
     limit: int = 500,
     request_id: str | None = None,
 ) -> str:
-    """Track one coordinated public 1m/5m/15m technical-analysis batch."""
+    """Track one coordinated public five-timeframe technical-analysis batch."""
     store = SQLiteTechnicalAnalysisStore(_store_path(private_data_dir))
     task_store = SQLiteLocalTaskStore(_store_path(private_data_dir))
     if request_id is not None and (not isinstance(request_id, str) or not 8 <= len(request_id) <= 128):
@@ -523,21 +523,21 @@ def fetch_and_analyze_market_history_multi_interval(
     task_store.start_task(task.task_id)
     try:
         datasets = fetch_public_ohlcv_multi_interval(
-            symbol=symbol, intervals=("1m", "5m", "15m"), limit=limit
+            symbol=symbol, intervals=("1m", "5m", "15m", "1h", "4h"), limit=limit
         )
-        if len(datasets) != 3:
+        if len(datasets) != 5:
             raise ValueError("La captura multitemporal está incompleta.")
         captured_at = datasets[0].manifest.captured_at
         if any(dataset.manifest.captured_at != captured_at for dataset in datasets):
             raise ValueError("Los intervalos no comparten la misma captura.")
         task_store.save_checkpoint(
             task.task_id,
-            {"phase": "DATA_DOWNLOADED", "symbol": symbol, "intervals": ["1m", "5m", "15m"]},
+            {"phase": "DATA_DOWNLOADED", "symbol": symbol, "intervals": ["1m", "5m", "15m", "1h", "4h"]},
         )
         snapshots = tuple(calculate_technical_indicators(dataset) for dataset in datasets)
         task_store.save_checkpoint(
             task.task_id,
-            {"phase": "INDICATORS_CALCULATED", "symbol": symbol, "intervals": ["1m", "5m", "15m"]},
+            {"phase": "INDICATORS_CALCULATED", "symbol": symbol, "intervals": ["1m", "5m", "15m", "1h", "4h"]},
         )
         captured_at_text = captured_at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
         saved, _completed = task_store.complete_with_result(
@@ -557,7 +557,7 @@ def fetch_and_analyze_market_history_multi_interval(
                 "intervals": saved,
                 "task_id": task.task_id,
                 "execution_authorized": False,
-                "message": "Los tres intervalos se calcularon y guardaron como un único lote PAPER.",
+                "message": "Las cinco temporalidades se calcularon y guardaron como un único lote PAPER.",
             },
             separators=(",", ":"),
             sort_keys=True,
@@ -576,8 +576,8 @@ def fetch_and_analyze_market_history_multi_interval(
                 pass
         previous = store.snapshot_batch(symbol) if _store_path(private_data_dir).exists() else {
             "symbol": symbol, "status": "INCOMPLETE", "capture_id": None,
-            "captured_at": None, "intervals": (None, None, None),
-            "missing_intervals": ("1m", "5m", "15m"), "stale_intervals": (),
+            "captured_at": None, "intervals": (None, None, None, None, None),
+            "missing_intervals": ("1m", "5m", "15m", "1h", "4h"), "stale_intervals": (),
         }
         return json.dumps(
             {

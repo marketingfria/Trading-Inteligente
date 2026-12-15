@@ -283,10 +283,10 @@ def fetch_public_ohlcv(
 def fetch_public_ohlcv_multi_interval(
     symbol: str = "BTCUSDT",
     *,
-    intervals: tuple[str, ...] = ("1m", "5m", "15m"),
+    intervals: tuple[str, ...] = ("1m", "5m", "15m", "1h", "4h"),
     limit: int = 500,
 ) -> tuple[ValidatedDataset, ...]:
-    """Acquire a complete 1m/5m/15m batch using one shared Binance server time.
+    """Acquire a complete 1m/5m/15m/1h/4h batch using one shared Binance server time.
 
     Each interval is downloaded and validated independently against its own
     aligned closed-candle boundary. The tuple is returned only after every
@@ -310,10 +310,10 @@ def fetch_public_ohlcv_multi_interval(
     if (
         not isinstance(intervals, tuple)
         or not intervals
-        or any(not isinstance(item, str) or item not in {"1m", "5m", "15m"} for item in intervals)
+        or any(not isinstance(item, str) or item not in {"1m", "5m", "15m", "1h", "4h"} for item in intervals)
         or len(set(intervals)) != len(intervals)
     ):
-        raise PublicOHLCVError("Los intervalos deben ser únicos y pertenecer a 1m, 5m o 15m.")
+        raise PublicOHLCVError("Los intervalos deben ser únicos y pertenecer a 1m, 5m, 15m, 1h o 4h.")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 34 <= limit <= 500:
         raise PublicOHLCVError("La ventana debe contener entre 34 y 500 velas.")
 
