@@ -732,3 +732,122 @@ def test_existing_running_analysis_request_is_not_started_twice(tmp_path, monkey
     assert response["task_id"] == task.task_id
     assert fetch_calls == []
     assert len(tasks.list_tasks()) == 1
+
+
+def test_dashboard_blocks_coordinator_when_five_timeframe_batch_is_missing(tmp_path):
+    result = json.loads(dashboard_snapshot(str(tmp_path)))
+    coordinated = result["multitimeframe_coordination"]
+    assert coordinated["status"] == "BLOCKED"
+    assert coordinated["context"] == "UNAVAILABLE"
+    assert coordinated["decision"] == "WAIT"
+    assert coordinated["strategy_evaluation_enabled"] is False
+    assert coordinated["execution_authorized"] is False
+    assert result["engine_status"] == "STOPPED"
+    assert result["live_trading_enabled"] is False
+
+
+def test_dashboard_coordinates_only_a_fresh_correlated_sqlite_batch(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from trading_engine.technical_analysis_store import SQLiteTechnicalAnalysisStore
+
+    captured = datetime.now(timezone.utc)
+    captured_text = captured.isoformat(timespec="microseconds").replace("+00:00", "Z")
+    snapshots = []
+    for interval in ("1m", "5m", "15m", "1h", "4h"):
+        closed = captured - timedelta(seconds=10)
+        snapshots.append({
+            "status": "READY",
+            "symbol": "BTCUSDT",
+            "interval": interval,
+            "bar_count": 100,
+            "last_closed_at": closed.isoformat(timespec="microseconds").replace("+00:00", "Z"),
+            "last_close": "45000",
+            "indicators": {
+                "rsi_14": "35",
+                "ema_12": "45001",
+                "ema_26": "45002",
+                "macd_12_26": "1",
+                "macd_signal_9": "1",
+                "macd_histogram": "0",
+                "directional_structure": "DOWN",
+                "directional_pressure": "DOWN",
+                "adx_14": "25",
+            },
+            "recommendation": None,
+            "strategy_evaluation_enabled": False,
+            "execution_authorized": False,
+        })
+
+    store = SQLiteTechnicalAnalysisStore(
+        tmp_path / "trading-inteligente" / "paper-wallet.sqlite3"
+    )
+    store.save_batch(
+        snapshots,
+        capture_id="dashboard-coordination-001",
+        captured_at=captured_text,
+    )
+
+    result = json.loads(dashboard_snapshot(str(tmp_path)))
+    coordinated = result["multitimeframe_coordination"]
+
+    assert result["multitimeframe_analysis"]["status"] == "READY"
+    assert coordinated["status"] == "ANALYZED"
+    assert coordinated["context"] == "BEARISH"
+    assert coordinated["opportunity_15m"] == "ALIGNED"
+    assert coordinated["confirmation_5m"] == "ALIGNED"
+    assert coordinated["timing_1m"] == "ALIGNED"
+    assert coordinated["decision"] == "WAIT"
+    assert coordinated["strategy_evaluation_enabled"] is False
+    assert coordinated["execution_authorized"] is False
+    assert result["engine_status"] == "STOPPED"
+    assert result["live_trading_enabled"] is False
+
+
+def test_dashboard_does_not_coordinate_a_stale_sqlite_batch(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from trading_engine.technical_analysis_store import SQLiteTechnicalAnalysisStore
+
+    captured = datetime.now(timezone.utc) - timedelta(days=2)
+    captured_text = captured.isoformat(timespec="microseconds").replace("+00:00", "Z")
+    snapshots = []
+    for interval in ("1m", "5m", "15m", "1h", "4h"):
+        closed = captured - timedelta(seconds=10)
+        snapshots.append({
+            "status": "READY",
+            "symbol": "BTCUSDT",
+            "interval": interval,
+            "bar_count": 100,
+            "last_closed_at": closed.isoformat(timespec="microseconds").replace("+00:00", "Z"),
+            "last_close": "45000",
+            "indicators": {
+                "rsi_14": "35",
+                "ema_12": "45001",
+                "ema_26": "45002",
+                "macd_12_26": "1",
+                "macd_signal_9": "1",
+                "macd_histogram": "0",
+                "directional_structure": "DOWN",
+                "directional_pressure": "DOWN",
+                "adx_14": "25",
+            },
+            "recommendation": None,
+            "strategy_evaluation_enabled": False,
+            "execution_authorized": False,
+        })
+    store = SQLiteTechnicalAnalysisStore(
+        tmp_path / "trading-inteligente" / "paper-wallet.sqlite3"
+    )
+    store.save_batch(
+        snapshots,
+        capture_id="dashboard-coordination-stale",
+        captured_at=captured_text,
+    )
+
+    result = json.loads(dashboard_snapshot(str(tmp_path)))
+    coordinated = result["multitimeframe_coordination"]
+    assert result["multitimeframe_analysis"]["status"] == "INCOMPLETE"
+    assert coordinated["status"] == "BLOCKED"
+    assert coordinated["decision"] == "WAIT"
+    assert coordinated["strategy_evaluation_enabled"] is False
+    assert coordinated["execution_authorized"] is False
+    assert result["engine_status"] == "STOPPED"
