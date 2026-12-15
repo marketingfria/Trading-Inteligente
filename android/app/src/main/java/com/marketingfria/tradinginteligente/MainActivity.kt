@@ -94,7 +94,7 @@ class MainActivity : Activity() {
         marketValue = addSection("DATOS DE MERCADO · BTC/USDT", "Sin consulta")
         analysisValue = addSection("VALIDACIÓN DE MERCADO", "Inactivo")
         technicalValue = addSection("INDICADORES TÉCNICOS · BTC/USDT · 1m", "Sin análisis guardado")
-        multiTimeframeValue = addSection("ANÁLISIS MULTITEMPORAL · BTC/USDT", "Sin captura coordinada 1m / 5m / 15m")
+        multiTimeframeValue = addSection("ANÁLISIS MULTITEMPORAL · BTC/USDT", "Sin captura coordinada 1m / 5m / 15m / 1h / 4h")
         sessionVwapValue = addSection("VWAP DE SESIÓN UTC · BTC/USDT", "Sin cálculo de sesión")
         ordersValue = addSection("ÓRDENES PAPER LOCALES", "Todavía no hay órdenes")
         marketRulesValue = addSection("REGLAS DE MERCADO · BTC/USDT", "Sin reglas capturadas")
@@ -147,7 +147,7 @@ class MainActivity : Activity() {
         content.addView(technicalButton)
 
         multiTimeframeButton = Button(this).apply {
-            text = "Analizar 1m / 5m / 15m coordinados"
+            text = "Analizar 1m / 5m / 15m / 1h / 4h coordinados"
             setOnClickListener { analyzeMultiTimeframeMarketHistory() }
         }
         content.addView(multiTimeframeButton)
@@ -969,7 +969,7 @@ class MainActivity : Activity() {
 
     private fun renderMultiTimeframeAnalysis(data: JSONObject?) {
         if (data == null) {
-            multiTimeframeValue.text = "Sin captura coordinada guardada. Pulsa Analizar 1m / 5m / 15m."
+            multiTimeframeValue.text = "Sin captura coordinada guardada. Pulsa Analizar las cinco temporalidades."
             return
         }
         val intervals = data.optJSONArray("intervals") ?: org.json.JSONArray()
@@ -994,7 +994,7 @@ class MainActivity : Activity() {
             }
             for (index in 0 until intervals.length()) {
                 val item = intervals.optJSONObject(index)
-                append("\n\n— ").append(item?.optString("interval") ?: listOf("1m", "5m", "15m").getOrElse(index) { "Intervalo" }).append(" —")
+                append("\n\n— ").append(item?.optString("interval") ?: listOf("1m", "5m", "15m", "1h", "4h").getOrElse(index) { "Intervalo" }).append(" —")
                 if (item == null) {
                     append("\nSin datos guardados.")
                     continue

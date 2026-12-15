@@ -9,7 +9,7 @@ from trading_engine.market_history import PublicOHLCVError, fetch_public_ohlcv_m
 UTC = timezone.utc
 SERVER_TIME = datetime(2026, 1, 3, 12, 34, 56, 789000, tzinfo=UTC)
 SERVER_MS = int(SERVER_TIME.timestamp() * 1000)
-DURATION_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000}
+DURATION_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}
 
 
 def _rows(params, *, count=None):
@@ -52,8 +52,8 @@ def test_fetches_all_intervals_with_one_server_clock_and_independent_windows(mon
     monkeypatch.setattr(market_history, "_get_json", fake_get_json)
     datasets = fetch_public_ohlcv_multi_interval("BTCUSDT", limit=34)
 
-    assert len(datasets) == 3
-    assert [dataset.manifest.interval for dataset in datasets] == ["1m", "5m", "15m"]
+    assert len(datasets) == 5
+    assert [dataset.manifest.interval for dataset in datasets] == ["1m", "5m", "15m", "1h", "4h"]
     assert all(len(dataset.bars) == 34 for dataset in datasets)
     assert len({dataset.manifest.captured_at for dataset in datasets}) == 1
     assert datasets[0].manifest.captured_at == SERVER_TIME
@@ -62,8 +62,10 @@ def test_fetches_all_intervals_with_one_server_clock_and_independent_windows(mon
         "/api/v3/klines",
         "/api/v3/klines",
         "/api/v3/klines",
+        "/api/v3/klines",
+        "/api/v3/klines",
     ]
-    assert [params["interval"] for path, params in calls[1:]] == ["1m", "5m", "15m"]
+    assert [params["interval"] for path, params in calls[1:]] == ["1m", "5m", "15m", "1h", "4h"]
     for path, params in calls[1:]:
         assert params["limit"] == 34
         assert params["endTime"] == params["startTime"] + DURATION_MS[params["interval"]] * 34 - 1

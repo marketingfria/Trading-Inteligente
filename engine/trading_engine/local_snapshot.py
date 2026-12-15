@@ -338,8 +338,8 @@ def read_local_snapshot(
             technical_analysis=(),
             technical_analysis_batch=_freeze({
                 "symbol": symbol, "status": "INCOMPLETE", "capture_id": None,
-                "captured_at": None, "intervals": (None, None, None),
-                "missing_intervals": ("1m", "5m", "15m"), "stale_intervals": (),
+                "captured_at": None, "intervals": (None, None, None, None, None),
+                "missing_intervals": ("1m", "5m", "15m", "1h", "4h"), "stale_intervals": (),
                 "uncorrelated_intervals": (),
             }),
             session_vwap=_freeze({"status": "NOT_AVAILABLE", "freshness_status": "MISSING", "value": None}),
