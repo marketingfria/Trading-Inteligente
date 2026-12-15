@@ -357,7 +357,10 @@ class MainActivity : Activity() {
             else -> "Bloqueado · " + analysis.optString("message", "datos no disponibles")
         }
         renderTechnicalAnalysis(data.optJSONObject("technical_analysis"))
-        renderMultiTimeframeAnalysis(data.optJSONObject("multitimeframe_analysis"))
+        renderMultiTimeframeAnalysis(
+            data.optJSONObject("multitimeframe_analysis"),
+            data.optJSONObject("multitimeframe_coordination")
+        )
         renderSessionVWAP(data.optJSONObject("session_vwap"))
         renderMarketRules(data.optJSONObject("market_rules"))
         renderCostPolicy(data.optJSONObject("cost_policy"))
@@ -967,9 +970,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun renderMultiTimeframeAnalysis(data: JSONObject?) {
+    private fun renderMultiTimeframeAnalysis(data: JSONObject?, coordination: JSONObject?) {
         if (data == null) {
-            multiTimeframeValue.text = "Sin captura coordinada guardada. Pulsa Analizar las cinco temporalidades."
+            multiTimeframeValue.text = buildString {
+                append("Sin captura coordinada guardada. Pulsa Analizar las cinco temporalidades.")
+                append("\\n\\nCoordinación descriptiva: BLOQUEADO · se necesita una captura completa y fresca.")
+                append("\\nDecisión: WAIT · evaluación de estrategia desactivada · ejecución no autorizada.")
+            }
             return
         }
         val intervals = data.optJSONArray("intervals") ?: org.json.JSONArray()
@@ -1015,7 +1022,27 @@ class MainActivity : Activity() {
                     append("\nAnálisis desactualizado: indicadores ocultos hasta una captura nueva y fresca.")
                 }
             }
-            append("\n\nLos intervalos se muestran por separado. No hay señal combinada ni estrategia activa.")
+            append("\n\nLos intervalos se muestran por separado.")
+            append("\n\n— Coordinación descriptiva —")
+            val coordinated = coordination ?: JSONObject()
+            val coordinationStatus = coordinated.optString("status", "BLOCKED")
+            append("\nEstado: ").append(coordinationStatus)
+            if (coordinationStatus == "ANALYZED") {
+                append("\nContexto 4h/1h: ").append(coordinated.optString("context", "UNAVAILABLE"))
+                append("\nOportunidad 15m: ").append(coordinated.optString("opportunity_15m", "NOT_ASSESSED"))
+                append("\nConfirmación 5m: ").append(coordinated.optString("confirmation_5m", "NOT_ASSESSED"))
+                append("\nTiming 1m: ").append(coordinated.optString("timing_1m", "NOT_ASSESSED"))
+                append("\nDecisión: WAIT")
+            } else {
+                append("\nNo se interpreta el mercado hasta disponer de una captura válida.")
+            }
+            val reasons = coordinated.optJSONArray("reasons")
+            if (reasons != null) {
+                for (index in 0 until reasons.length()) {
+                    append("\n· ").append(reasons.optString(index))
+                }
+            }
+            append("\nEvaluación de estrategia: DESACTIVADA · Ejecución: NO AUTORIZADA")
         }
     }
 

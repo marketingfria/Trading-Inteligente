@@ -18,6 +18,10 @@ from trading_engine.local_store import (
     SQLitePaperStore,
 )
 from trading_engine.runtime import TradingEngine
+from trading_engine.multitimeframe_coordinator import (
+    MultiTimeframeCoordinationError,
+    coordinate_timeframes,
+)
 from trading_engine.domain_contracts import CancelPaperOrder, CreatePaperOrder
 from trading_engine.local_order_store import SQLitePaperOrderStore
 from trading_engine.market_data import fetch_public_ticker_json
@@ -140,6 +144,37 @@ def recover_interrupted_local_tasks(private_data_dir: str) -> str:
     )
 
 
+def _coordinate_multitimeframe_batch(batch: dict) -> dict:
+    """Return a descriptive result only from one complete, fresh SQLite batch."""
+    normalized = _snapshot_json_value(batch)
+    if not isinstance(normalized, dict) or normalized.get("status") != "READY":
+        return {
+            "status": "BLOCKED",
+            "context": "UNAVAILABLE",
+            "opportunity_15m": "NOT_ASSESSED",
+            "confirmation_5m": "NOT_ASSESSED",
+            "timing_1m": "NOT_ASSESSED",
+            "decision": "WAIT",
+            "strategy_evaluation_enabled": False,
+            "execution_authorized": False,
+            "reasons": ["Se requiere una captura completa, correlacionada y FRESH de las cinco temporalidades."],
+        }
+    try:
+        return coordinate_timeframes(normalized)
+    except MultiTimeframeCoordinationError as exc:
+        return {
+            "status": "BLOCKED",
+            "context": "UNAVAILABLE",
+            "opportunity_15m": "NOT_ASSESSED",
+            "confirmation_5m": "NOT_ASSESSED",
+            "timing_1m": "NOT_ASSESSED",
+            "decision": "WAIT",
+            "strategy_evaluation_enabled": False,
+            "execution_authorized": False,
+            "reasons": [str(exc)],
+        }
+
+
 def dashboard_snapshot(private_data_dir: str) -> str:
     """Return one coherent, read-only dashboard snapshot and PAPER readiness reports."""
     engine = TradingEngine().snapshot()
@@ -167,6 +202,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
         if snapshot.technical_analysis else None
     )
     multitimeframe_analysis = _snapshot_json_value(snapshot.technical_analysis_batch)
+    multitimeframe_coordination = _coordinate_multitimeframe_batch(multitimeframe_analysis)
     latest_session_vwap = _snapshot_json_value(snapshot.session_vwap)
     market_rules = (
         _snapshot_json_value(max(snapshot.market_rules, key=lambda row: row["version"]))
@@ -273,6 +309,7 @@ def dashboard_snapshot(private_data_dir: str) -> str:
             "analysis": analysis,
             "technical_analysis": latest_technical_analysis,
             "multitimeframe_analysis": multitimeframe_analysis,
+            "multitimeframe_coordination": multitimeframe_coordination,
             "session_vwap": latest_session_vwap,
             "market_rules": market_rules,
             "cost_policy": cost_policy,
