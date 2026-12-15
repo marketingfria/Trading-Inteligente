@@ -233,3 +233,48 @@ def test_derived_market_context_reports_unavailable_ema_structure_during_warmup(
     result = calculate_technical_indicators(_dataset([Decimal("100") + Decimal(i) for i in range(100)]))
     assert result["indicators"]["directional_structure"] == "UNAVAILABLE"
     assert result["indicators"]["bollinger_bandwidth_percent"] is not None
+
+
+
+def test_adx_zero_true_range_returns_zero_directional_values():
+    bars = []
+    for index in range(28):
+        opened = START + timedelta(minutes=index)
+        bars.append(OHLCVBar(
+            symbol="BTCUSDT",
+            interval="1m",
+            open_time=opened,
+            close_time=opened + timedelta(minutes=1) - timedelta(milliseconds=1),
+            open=Decimal("100"),
+            high=Decimal("100"),
+            low=Decimal("100"),
+            close=Decimal("100"),
+            volume=Decimal("1"),
+            source="BINANCE_SPOT",
+            ingested_at=START + timedelta(minutes=29),
+        ))
+
+    plus_di, minus_di, dx, adx = _adx_wilder(tuple(bars))
+    assert plus_di == Decimal("0")
+    assert minus_di == Decimal("0")
+    assert dx == Decimal("0")
+    assert adx == Decimal("0")
+
+
+def test_directional_structure_and_pressure_match_rising_falling_and_flat_series():
+    rising = calculate_technical_indicators(
+        _dataset([Decimal("100") + index for index in range(250)])
+    )["indicators"]
+    falling = calculate_technical_indicators(
+        _dataset([Decimal("400") - index for index in range(250)])
+    )["indicators"]
+    flat = calculate_technical_indicators(
+        _dataset([Decimal("100")] * 250)
+    )["indicators"]
+
+    assert rising["directional_structure"] == "UP"
+    assert rising["directional_pressure"] == "UP"
+    assert falling["directional_structure"] == "DOWN"
+    assert falling["directional_pressure"] == "DOWN"
+    assert flat["directional_structure"] == "MIXED"
+    assert flat["directional_pressure"] == "NEUTRAL"
