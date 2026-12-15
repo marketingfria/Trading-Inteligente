@@ -115,3 +115,20 @@ def test_fifteen_minute_adx_low_is_context_not_a_signal():
     result = coordinate_timeframes(batch)
     assert result["decision"] == "WAIT"
     assert any("ADX 15m bajo" in reason for reason in result["reasons"])
+
+@pytest.mark.parametrize(("path", "value"), [
+    (("intervals", 0, "last_close"), "0"),
+    (("intervals", 0, "last_close"), "-1"),
+    (("intervals", 2, "indicators", "rsi_14"), "-0.1"),
+    (("intervals", 2, "indicators", "rsi_14"), "100.1"),
+    (("intervals", 2, "indicators", "adx_14"), "-0.1"),
+    (("intervals", 2, "indicators", "adx_14"), "100.1"),
+])
+def test_invalid_price_or_oscillator_range_is_rejected(path, value):
+    batch = deepcopy(_batch())
+    target = batch
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    with pytest.raises(MultiTimeframeCoordinationError):
+        coordinate_timeframes(batch)
