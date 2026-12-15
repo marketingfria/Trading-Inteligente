@@ -125,11 +125,14 @@ def coordinate_timeframes(batch: dict[str, Any]) -> dict[str, Any]:
             reasons.append("5m no confirma estructura y presión en la dirección del contexto.")
 
         s1, p1 = labels("1m")
-        if s1 == direction and p1 == direction:
-            timing = "ALIGNED"
-        elif s1 in _DIRECTIONS and s1 != direction:
+        if s1 in _DIRECTIONS and s1 != direction:
             timing = "COUNTER_MOVE"
-            reasons.append("1m se mueve contra el contexto; se trata como ajuste o retroceso, no como cambio de tendencia.")
+            reasons.append("La estructura de 1m se opone al contexto; se trata como posible retroceso, no como cambio de tendencia.")
+        elif s1 == direction and p1 in _DIRECTIONS and p1 != direction:
+            timing = "COUNTER_PRESSURE"
+            reasons.append("La estructura de 1m sigue el contexto, pero la presión va en contra; posible rebote o pausa sin confirmar giro.")
+        elif s1 == direction and p1 == direction:
+            timing = "ALIGNED"
         else:
             timing = "NO_EXTRA_CONFIRMATION"
             reasons.append("1m no añade confirmación direccional.")
