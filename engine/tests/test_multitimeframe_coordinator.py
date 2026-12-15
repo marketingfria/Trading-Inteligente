@@ -90,7 +90,7 @@ def test_oversold_rsi_does_not_create_a_reversal_signal():
     lambda b: b["intervals"][0].update(freshness_status="STALE"),
     lambda b: b["intervals"][0].update(capture_id="different"),
     lambda b: b["intervals"][0].update(symbol="ETHUSDT"),
-    lambda b: b["intervals"].pop(),
+    lambda b: b.update(intervals=b["intervals"][:-1]),
     lambda b: b["intervals"][0].update(age_ms=-1),
 ])
 def test_incomplete_stale_or_uncorrelated_input_is_rejected(mutation):
