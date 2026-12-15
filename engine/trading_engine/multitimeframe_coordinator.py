@@ -70,7 +70,9 @@ def coordinate_timeframes(batch: dict[str, Any]) -> dict[str, Any]:
         age_ms = row.get("age_ms")
         if isinstance(age_ms, bool) or not isinstance(age_ms, int) or age_ms < 0:
             raise MultiTimeframeCoordinationError(f"Antigüedad de {interval} no válida.")
-        _number(row.get("last_close"), f"Último cierre de {interval}")
+        last_close = _number(row.get("last_close"), f"Último cierre de {interval}")
+        if last_close <= 0:
+            raise MultiTimeframeCoordinationError(f"Último cierre de {interval} debe ser positivo.")
         indicators = row.get("indicators")
         if not isinstance(indicators, dict):
             raise MultiTimeframeCoordinationError(f"Faltan indicadores de {interval}.")
@@ -134,8 +136,12 @@ def coordinate_timeframes(batch: dict[str, Any]) -> dict[str, Any]:
 
     # RSI/ADX are reported as context only; neither can create a signal.
     rsi = _number(by_interval["15m"]["indicators"].get("rsi_14"), "RSI 15m")
+    if not Decimal("0") <= rsi <= Decimal("100"):
+        raise MultiTimeframeCoordinationError("RSI 15m debe estar entre 0 y 100.")
     adx_raw = by_interval["15m"]["indicators"].get("adx_14")
     adx = None if adx_raw is None else _number(adx_raw, "ADX 15m")
+    if adx is not None and not Decimal("0") <= adx <= Decimal("100"):
+        raise MultiTimeframeCoordinationError("ADX 15m debe estar entre 0 y 100.")
     if rsi <= Decimal("30"):
         reasons.append("RSI 15m en zona de sobreventa: no constituye por sí solo una señal de giro.")
     if adx is not None and adx < Decimal("20"):
