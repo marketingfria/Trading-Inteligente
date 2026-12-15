@@ -216,3 +216,41 @@ def test_coordinator_accepts_real_fresh_snapshot_batch_from_sqlite(tmp_path):
     assert result["decision"] == "WAIT"
     assert result["strategy_evaluation_enabled"] is False
     assert result["execution_authorized"] is False
+
+
+def test_sideways_market_with_mixed_structure_stays_unclassified_and_waits():
+    batch = _batch("MIXED")
+    for row in batch["intervals"]:
+        row["indicators"]["directional_pressure"] = "NEUTRAL"
+    result = coordinate_timeframes(batch)
+    assert result["context"] == "MIXED"
+    assert result["opportunity_15m"] == "NOT_ASSESSED"
+    assert result["confirmation_5m"] == "NOT_ASSESSED"
+    assert result["timing_1m"] == "NOT_ASSESSED"
+    assert result["decision"] == "WAIT"
+    assert result["strategy_evaluation_enabled"] is False
+    assert result["execution_authorized"] is False
+
+
+def test_aligned_structure_without_higher_timeframe_pressure_is_not_trend():
+    batch = _batch("UP")
+    batch["intervals"][3]["indicators"]["directional_pressure"] = "NEUTRAL"
+    result = coordinate_timeframes(batch)
+    assert result["context"] == "MIXED"
+    assert result["decision"] == "WAIT"
+
+
+def test_lower_timeframe_contradictions_block_opportunity_and_confirmation():
+    batch = _batch("DOWN")
+    batch["intervals"][2]["indicators"]["directional_structure"] = "UP"
+    batch["intervals"][2]["indicators"]["directional_pressure"] = "UP"
+    batch["intervals"][1]["indicators"]["directional_structure"] = "UP"
+    batch["intervals"][1]["indicators"]["directional_pressure"] = "UP"
+    batch["intervals"][0]["indicators"]["directional_structure"] = "UP"
+    batch["intervals"][0]["indicators"]["directional_pressure"] = "UP"
+    result = coordinate_timeframes(batch)
+    assert result["context"] == "BEARISH"
+    assert result["opportunity_15m"] == "NOT_CONFIRMED"
+    assert result["confirmation_5m"] == "NOT_CONFIRMED"
+    assert result["timing_1m"] == "COUNTER_MOVE"
+    assert result["decision"] == "WAIT"
