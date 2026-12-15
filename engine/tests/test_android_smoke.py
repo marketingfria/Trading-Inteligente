@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sqlite3
 from pathlib import Path
 
 
@@ -43,9 +44,18 @@ def test_android_probe_checks_contracts_orm_and_persisted_replay_across_processe
     assert first["paper_database"] == "PASS"
     assert first["paper_database_process_persistence"] == "PENDING_RESTART"
     assert first["decimal_persistence"] == "PASS"
+    assert first["selection_evidence_store"] == "PASS"
     app_wallet_db = tmp_path / "trading-inteligente" / "paper-wallet.sqlite3"
     assert app_wallet_db.is_file()
     assert not (tmp_path / "trading-inteligente" / "compatibility" / "paper-store.sqlite3").exists()
+    evidence_db = tmp_path / "trading-inteligente" / "compatibility" / "selection-evidence.sqlite3"
+    assert evidence_db.is_file()
+    assert evidence_db != app_wallet_db
+    with sqlite3.connect(evidence_db) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM selection_evidence").fetchone()[0] == 1
+        first_evidence_hash = connection.execute(
+            "SELECT evidence_sha256 FROM selection_evidence"
+        ).fetchone()[0]
 
     monkeypatch.setattr(probe, "_PROCESS_ID", "android-probe-process-two")
     second = json.loads(probe.run_probe(str(tmp_path)))
@@ -60,3 +70,9 @@ def test_android_probe_checks_contracts_orm_and_persisted_replay_across_processe
     assert second["paper_database"] == "PASS"
     assert second["paper_database_process_persistence"] == "PASS"
     assert second["decimal_persistence"] == "PASS"
+    assert second["selection_evidence_store"] == "PASS"
+    with sqlite3.connect(evidence_db) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM selection_evidence").fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT evidence_sha256 FROM selection_evidence"
+        ).fetchone()[0] == first_evidence_hash
