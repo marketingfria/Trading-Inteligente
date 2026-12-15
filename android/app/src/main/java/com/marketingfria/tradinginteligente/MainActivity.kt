@@ -972,7 +972,11 @@ class MainActivity : Activity() {
 
     private fun renderMultiTimeframeAnalysis(data: JSONObject?, coordination: JSONObject?) {
         if (data == null) {
-            multiTimeframeValue.text = "Sin captura coordinada guardada. Pulsa Analizar las cinco temporalidades."
+            multiTimeframeValue.text = buildString {
+                append("Sin captura coordinada guardada. Pulsa Analizar las cinco temporalidades.")
+                append("\\n\\nCoordinación descriptiva: BLOQUEADO · se necesita una captura completa y fresca.")
+                append("\\nDecisión: WAIT · evaluación de estrategia desactivada · ejecución no autorizada.")
+            }
             return
         }
         val intervals = data.optJSONArray("intervals") ?: org.json.JSONArray()
