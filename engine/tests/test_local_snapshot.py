@@ -28,6 +28,14 @@ def _database(tmp_path):
     return tmp_path / "trading-inteligente" / "paper-wallet.sqlite3"
 
 
+def test_missing_database_snapshot_exposes_all_five_timeframes(tmp_path):
+    snapshot = read_local_snapshot(_database(tmp_path))
+
+    assert snapshot.technical_analysis_batch["status"] == "INCOMPLETE"
+    assert snapshot.technical_analysis_batch["intervals"] == (None, None, None, None, None)
+    assert snapshot.technical_analysis_batch["missing_intervals"] == ("1m", "5m", "15m", "1h", "4h")
+
+
 def test_snapshot_reads_wallet_market_and_orders_from_one_database(tmp_path):
     path = _database(tmp_path)
     SQLitePaperStore(path).create_portfolio("1000", idempotency_key="snapshot-wallet-001")
