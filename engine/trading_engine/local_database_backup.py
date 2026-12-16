@@ -194,7 +194,12 @@ def restore_database_backup(private_data_dir: str | Path, backup_path: str | Pat
             try:
                 current.execute("PRAGMA busy_timeout = 10000")
                 current.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                current.backup(sqlite3.connect(str(rollback)))
+                rollback_connection = sqlite3.connect(str(rollback), isolation_level=None)
+                try:
+                    current.backup(rollback_connection)
+                    verify_database_integrity(rollback_connection)
+                finally:
+                    rollback_connection.close()
             finally:
                 current.close()
             _validate_database(rollback)
