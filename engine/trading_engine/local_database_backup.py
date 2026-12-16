@@ -188,21 +188,23 @@ def restore_database_backup(private_data_dir: str | Path, backup_path: str | Pat
         rollback = root / "rollback.sqlite3"
         manifest = _extract_and_validate(backup, candidate)
 
+        rollback_wal = root / "rollback.sqlite3-wal"
         if database.exists():
-            # Checkpoint and close every connection opened here before replacing.
-            current = sqlite3.connect(str(database), timeout=10.0, isolation_level=None)
+            # Preserve the pre-restore files even if the current DB is damaged.
+            # A corrupt local database must not prevent recovery from a valid backup.
             try:
-                current.execute("PRAGMA busy_timeout = 10000")
-                current.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                rollback_connection = sqlite3.connect(str(rollback), isolation_level=None)
+                current = sqlite3.connect(str(database), timeout=10.0, isolation_level=None)
                 try:
-                    current.backup(rollback_connection)
-                    verify_database_integrity(rollback_connection)
+                    current.execute("PRAGMA busy_timeout = 10000")
+                    current.execute("PRAGMA wal_checkpoint(FULL)")
                 finally:
-                    rollback_connection.close()
-            finally:
-                current.close()
-            _validate_database(rollback)
+                    current.close()
+            except sqlite3.Error:
+                pass
+            shutil.copy2(database, rollback)
+            live_wal = Path(str(database) + "-wal")
+            if live_wal.exists():
+                shutil.copy2(live_wal, rollback_wal)
 
         wal = Path(str(database) + "-wal")
         shm = Path(str(database) + "-shm")
@@ -220,6 +222,8 @@ def restore_database_backup(private_data_dir: str | Path, backup_path: str | Pat
                 restore_tmp = database.with_name(database.name + ".rollback")
                 shutil.copyfile(rollback, restore_tmp)
                 os.replace(restore_tmp, database)
+                if rollback_wal.exists():
+                    shutil.copy2(rollback_wal, Path(str(database) + "-wal"))
             raise LocalBackupError(f"No se pudo aplicar la copia; se intentó restaurar el estado anterior: {exc}") from exc
 
     return {
