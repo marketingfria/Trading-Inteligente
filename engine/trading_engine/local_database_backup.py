@@ -219,6 +219,12 @@ def restore_database_backup(private_data_dir: str | Path, backup_path: str | Pat
             checked.close()
         except Exception as exc:
             if rollback.exists():
+                failed_wal = Path(str(database) + "-wal")
+                failed_shm = Path(str(database) + "-shm")
+                if failed_wal.exists():
+                    failed_wal.unlink()
+                if failed_shm.exists():
+                    failed_shm.unlink()
                 restore_tmp = database.with_name(database.name + ".rollback")
                 shutil.copyfile(rollback, restore_tmp)
                 os.replace(restore_tmp, database)
