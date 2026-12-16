@@ -69,7 +69,15 @@ jobs:
         run: |
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.marketingfria.tradinginteligente.test3'"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+          CERT_OUTPUT="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK")"
+          printf '%s\n' "$CERT_OUTPUT"
+          CERT_SHA256="$(printf '%s\n' "$CERT_OUTPUT" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF; exit}')"
+          EXPECTED_CERT_SHA256="6789cfb0b4553512e71c896cd7dc28e26f2c9c79ea610631c4e6c36818cb4188"
+          if [ "$CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::APK signing certificate does not match the established installation identity."
+            echo "::error::Expected $EXPECTED_CERT_SHA256 but received ${CERT_SHA256:-<missing>}."
+            exit 1
+          fi
 
       # Only push builds carry the canonical signing identity and may be
       # downloaded for installation. PR artifacts could have a different key.
