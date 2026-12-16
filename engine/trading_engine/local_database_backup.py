@@ -16,7 +16,7 @@ import sqlite3
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile, BadZipFile
 
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives import hashes
 
@@ -125,47 +125,91 @@ def _derive_backup_key(password: str, salt: bytes) -> bytes:
 
 
 def _encrypt_archive(source: Path, destination: Path, password: str) -> None:
+    """Encrypt in bounded chunks while preserving the existing AES-GCM file format."""
     import secrets
-    if source.stat().st_size > MAX_BACKUP_BYTES:
+
+    source_size = source.stat().st_size
+    if source_size > MAX_BACKUP_BYTES:
         raise LocalBackupError("La copia supera el tamaño máximo permitido.")
     salt = secrets.token_bytes(ENCRYPTED_SALT_BYTES)
     nonce = secrets.token_bytes(ENCRYPTED_NONCE_BYTES)
     key = _derive_backup_key(password, salt)
-    ciphertext = AESGCM(key).encrypt(nonce, source.read_bytes(), ENCRYPTED_MAGIC + salt)
-    with destination.open("wb") as stream:
-        stream.write(ENCRYPTED_MAGIC + salt + nonce + ciphertext)
-        stream.flush()
-        os.fsync(stream.fileno())
+    encryptor = Cipher(algorithms.AES(key), modes.GCM(nonce)).encryptor()
+    aad = ENCRYPTED_MAGIC + salt
+    encryptor.authenticate_additional_data(aad)
+
+    try:
+        with source.open("rb") as input_stream, destination.open("wb") as output_stream:
+            output_stream.write(aad + nonce)
+            for chunk in iter(lambda: input_stream.read(1024 * 1024), b""):
+                encrypted = encryptor.update(chunk)
+                if encrypted:
+                    output_stream.write(encrypted)
+            final = encryptor.finalize()
+            if final:
+                output_stream.write(final)
+            output_stream.write(encryptor.tag)
+            output_stream.flush()
+            os.fsync(output_stream.fileno())
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
 
 
 def _decrypt_archive(source: Path, destination: Path, password: str) -> None:
+    """Authenticate and decrypt in bounded chunks; discard all output on failure."""
     try:
         source_size = source.stat().st_size
         header_size = len(ENCRYPTED_MAGIC) + ENCRYPTED_SALT_BYTES + ENCRYPTED_NONCE_BYTES
-        if source_size < header_size + 16 or source_size > MAX_BACKUP_BYTES:
+        minimum_size = header_size + 16
+        if source_size < minimum_size or source_size > MAX_BACKUP_BYTES:
             raise LocalBackupError("El archivo cifrado tiene un tamaño no válido.")
-        payload = source.read_bytes()
-        if len(payload) < header_size + 16 or len(payload) > MAX_BACKUP_BYTES:
-            raise LocalBackupError("El archivo cifrado tiene un tamaño no válido.")
-        if not payload.startswith(ENCRYPTED_MAGIC):
-            raise LocalBackupError("Formato de copia cifrada desconocido.")
-        offset = len(ENCRYPTED_MAGIC)
-        salt = payload[offset:offset + ENCRYPTED_SALT_BYTES]
-        offset += ENCRYPTED_SALT_BYTES
-        nonce = payload[offset:offset + ENCRYPTED_NONCE_BYTES]
-        offset += ENCRYPTED_NONCE_BYTES
-        key = _derive_backup_key(password, salt)
-        plaintext = AESGCM(key).decrypt(nonce, payload[offset:], ENCRYPTED_MAGIC + salt)
-        if len(plaintext) > MAX_BACKUP_BYTES:
-            raise LocalBackupError("La copia descifrada supera el tamaño máximo permitido.")
-        with destination.open("wb") as stream:
-            stream.write(plaintext)
-            stream.flush()
-            os.fsync(stream.fileno())
+
+        with source.open("rb") as input_stream:
+            magic = input_stream.read(len(ENCRYPTED_MAGIC))
+            if magic != ENCRYPTED_MAGIC:
+                raise LocalBackupError("Formato de copia cifrada desconocido.")
+            salt = input_stream.read(ENCRYPTED_SALT_BYTES)
+            nonce = input_stream.read(ENCRYPTED_NONCE_BYTES)
+            if len(salt) != ENCRYPTED_SALT_BYTES or len(nonce) != ENCRYPTED_NONCE_BYTES:
+                raise LocalBackupError("El archivo cifrado tiene un tamaño no válido.")
+
+            ciphertext_size = source_size - minimum_size
+            input_stream.seek(source_size - 16)
+            tag = input_stream.read(16)
+            if len(tag) != 16:
+                raise LocalBackupError("El archivo cifrado tiene un tamaño no válido.")
+            input_stream.seek(header_size)
+
+            key = _derive_backup_key(password, salt)
+            decryptor = Cipher(
+                algorithms.AES(key), modes.GCM(nonce, tag)
+            ).decryptor()
+            decryptor.authenticate_additional_data(ENCRYPTED_MAGIC + salt)
+
+            remaining = ciphertext_size
+            with destination.open("wb") as output_stream:
+                while remaining:
+                    chunk = input_stream.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        raise LocalBackupError("El archivo cifrado está incompleto.")
+                    remaining -= len(chunk)
+                    plaintext = decryptor.update(chunk)
+                    if plaintext:
+                        output_stream.write(plaintext)
+                final = decryptor.finalize()
+                if final:
+                    output_stream.write(final)
+                output_stream.flush()
+                os.fsync(output_stream.fileno())
     except LocalBackupError:
+        destination.unlink(missing_ok=True)
         raise
     except Exception as exc:
-        raise LocalBackupError("No se pudo descifrar la copia: contraseña incorrecta o archivo alterado.") from exc
+        destination.unlink(missing_ok=True)
+        raise LocalBackupError(
+            "No se pudo descifrar la copia: contraseña incorrecta o archivo alterado."
+        ) from exc
 
 
 def export_database_backup(private_data_dir: str | Path, output_path: str | Path, password: str | None = None) -> dict[str, object]:
