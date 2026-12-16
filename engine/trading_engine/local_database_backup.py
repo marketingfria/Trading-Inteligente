@@ -16,6 +16,10 @@ import sqlite3
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile, BadZipFile
 
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from cryptography.hazmat.primitives import hashes
+
 from trading_engine.android_database import (
     MIGRATIONS,
     LocalDatabaseError,
@@ -28,6 +32,12 @@ DATABASE_MEMBER = "database.sqlite3"
 MANIFEST_MEMBER = "manifest.json"
 MAX_DATABASE_BYTES = 512 * 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024
+ENCRYPTED_MAGIC = b"TIBAKENC1"
+ENCRYPTED_SALT_BYTES = 16
+ENCRYPTED_NONCE_BYTES = 12
+ENCRYPTED_KEY_BYTES = 32
+ENCRYPTED_KDF_ITERATIONS = 600_000
+MAX_BACKUP_BYTES = MAX_DATABASE_BYTES + 32 * 1024 * 1024
 
 
 class LocalBackupError(RuntimeError):
@@ -105,8 +115,56 @@ def _validate_database(path: Path) -> int:
             pass
 
 
-def export_database_backup(private_data_dir: str | Path, output_path: str | Path) -> dict[str, object]:
-    """Create an atomic, integrity-checked backup at output_path."""
+def _derive_backup_key(password: str, salt: bytes) -> bytes:
+    if not isinstance(password, str) or len(password) < 12 or len(password) > 1024:
+        raise LocalBackupError("La contraseña debe tener entre 12 y 1024 caracteres.")
+    return PBKDF2HMAC(
+        algorithm=hashes.SHA256(), length=ENCRYPTED_KEY_BYTES,
+        salt=salt, iterations=ENCRYPTED_KDF_ITERATIONS,
+    ).derive(password.encode("utf-8"))
+
+
+def _encrypt_archive(source: Path, destination: Path, password: str) -> None:
+    import secrets
+    salt = secrets.token_bytes(ENCRYPTED_SALT_BYTES)
+    nonce = secrets.token_bytes(ENCRYPTED_NONCE_BYTES)
+    key = _derive_backup_key(password, salt)
+    ciphertext = AESGCM(key).encrypt(nonce, source.read_bytes(), ENCRYPTED_MAGIC + salt)
+    with destination.open("wb") as stream:
+        stream.write(ENCRYPTED_MAGIC + salt + nonce + ciphertext)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _decrypt_archive(source: Path, destination: Path, password: str) -> None:
+    try:
+        payload = source.read_bytes()
+        header_size = len(ENCRYPTED_MAGIC) + ENCRYPTED_SALT_BYTES + ENCRYPTED_NONCE_BYTES
+        if len(payload) < header_size + 16 or len(payload) > MAX_BACKUP_BYTES:
+            raise LocalBackupError("El archivo cifrado tiene un tamaño no válido.")
+        if not payload.startswith(ENCRYPTED_MAGIC):
+            raise LocalBackupError("Formato de copia cifrada desconocido.")
+        offset = len(ENCRYPTED_MAGIC)
+        salt = payload[offset:offset + ENCRYPTED_SALT_BYTES]
+        offset += ENCRYPTED_SALT_BYTES
+        nonce = payload[offset:offset + ENCRYPTED_NONCE_BYTES]
+        offset += ENCRYPTED_NONCE_BYTES
+        key = _derive_backup_key(password, salt)
+        plaintext = AESGCM(key).decrypt(nonce, payload[offset:], ENCRYPTED_MAGIC + salt)
+        if len(plaintext) > MAX_BACKUP_BYTES:
+            raise LocalBackupError("La copia descifrada supera el tamaño máximo permitido.")
+        with destination.open("wb") as stream:
+            stream.write(plaintext)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except LocalBackupError:
+        raise
+    except Exception as exc:
+        raise LocalBackupError("No se pudo descifrar la copia: contraseña incorrecta o archivo alterado.") from exc
+
+
+def export_database_backup(private_data_dir: str | Path, output_path: str | Path, password: str | None = None) -> dict[str, object]:
+    """Create an atomic backup; a supplied password encrypts the portable .tibak."""
     database = _database_path(private_data_dir)
     output = Path(output_path).expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -134,11 +192,14 @@ def export_database_backup(private_data_dir: str | Path, output_path: str | Path
             archive.write(image, DATABASE_MEMBER)
             archive.writestr(MANIFEST_MEMBER, json.dumps(manifest, sort_keys=True, separators=(",", ":")))
         output_tmp = output.with_name(output.name + ".tmp")
-        shutil.copyfile(archive_tmp, output_tmp)
+        if password is None:
+            shutil.copyfile(archive_tmp, output_tmp)
+        else:
+            _encrypt_archive(archive_tmp, output_tmp, password)
         with output_tmp.open("rb+") as stream:
             os.fsync(stream.fileno())
         os.replace(output_tmp, output)
-    return {**manifest, "backup_size": output.stat().st_size, "backup_sha256": _sha256_file(output)}
+    return {**manifest, "encrypted": password is not None, "backup_size": output.stat().st_size, "backup_sha256": _sha256_file(output)}
 
 
 def _extract_and_validate(backup_path: Path, destination: Path) -> dict[str, object]:
@@ -174,8 +235,8 @@ def _extract_and_validate(backup_path: Path, destination: Path) -> dict[str, obj
     return manifest
 
 
-def restore_database_backup(private_data_dir: str | Path, backup_path: str | Path) -> dict[str, object]:
-    """Validate first, then atomically replace the local DB; rollback on failure."""
+def restore_database_backup(private_data_dir: str | Path, backup_path: str | Path, password: str | None = None) -> dict[str, object]:
+    """Restore legacy ZIP backups or authenticated encrypted backups; rollback on failure."""
     database = _database_path(private_data_dir)
     backup = Path(backup_path).expanduser().resolve()
     if not backup.is_file():
@@ -186,7 +247,15 @@ def restore_database_backup(private_data_dir: str | Path, backup_path: str | Pat
         root = Path(temporary)
         candidate = root / DATABASE_MEMBER
         rollback = root / "rollback.sqlite3"
-        manifest = _extract_and_validate(backup, candidate)
+        archive_to_restore = backup
+        with backup.open("rb") as stream:
+            encrypted = stream.read(len(ENCRYPTED_MAGIC)) == ENCRYPTED_MAGIC
+        if encrypted:
+            if password is None:
+                raise LocalBackupError("Esta copia está cifrada; introduce la contraseña para restaurarla.")
+            archive_to_restore = root / "decrypted-backup.zip"
+            _decrypt_archive(backup, archive_to_restore, password)
+        manifest = _extract_and_validate(archive_to_restore, candidate)
 
         rollback_wal = root / "rollback.sqlite3-wal"
         if database.exists():
