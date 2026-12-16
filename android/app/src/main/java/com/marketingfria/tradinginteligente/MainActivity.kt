@@ -52,6 +52,8 @@ class MainActivity : Activity() {
     private lateinit var copyDashboardButton: Button
     private lateinit var backupButton: Button
     private lateinit var restoreButton: Button
+    private var pendingBackupPassword: String? = null
+    private var pendingRestorePassword: String? = null
     private lateinit var walletButton: Button
     private lateinit var marketButton: Button
     private lateinit var marketRulesButton: Button
@@ -1426,12 +1428,43 @@ class MainActivity : Activity() {
 
 
     private fun requestBackupDestination() {
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/octet-stream"
-            putExtra(Intent.EXTRA_TITLE, "trading-inteligente-paper-backup.tibak")
+        val password = EditText(this).apply {
+            hint = "Contraseña (mínimo 12 caracteres)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        startActivityForResult(intent, CREATE_BACKUP_REQUEST)
+        val confirmation = EditText(this).apply {
+            hint = "Repite la contraseña"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 8, 32, 0)
+            addView(password)
+            addView(confirmation)
+            addView(TextView(this@MainActivity).apply {
+                text = "Guarda esta contraseña en un lugar seguro. No podremos recuperarla si la olvidas."
+                textSize = 13f
+            })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Cifrar copia de seguridad")
+            .setView(fields)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Continuar") { _, _ ->
+                val first = password.text.toString()
+                if (first.length < 12 || first != confirmation.text.toString()) {
+                    Toast.makeText(this, "Usa al menos 12 caracteres y confirma la misma contraseña.", Toast.LENGTH_LONG).show()
+                } else {
+                    pendingBackupPassword = first
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/octet-stream"
+                        putExtra(Intent.EXTRA_TITLE, "trading-inteligente-paper-backup.tibak")
+                    }
+                    startActivityForResult(intent, CREATE_BACKUP_REQUEST)
+                }
+            }
+            .show()
     }
 
     private fun requestBackupSource() {
@@ -1449,12 +1482,12 @@ class MainActivity : Activity() {
         if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         when (requestCode) {
-            CREATE_BACKUP_REQUEST -> exportBackupTo(uri)
+            CREATE_BACKUP_REQUEST -> exportBackupTo(uri, pendingBackupPassword ?: return)
             RESTORE_BACKUP_REQUEST -> confirmBackupRestore(uri)
         }
     }
 
-    private fun exportBackupTo(destination: Uri) {
+    private fun exportBackupTo(destination: Uri, password: String) {
         setBusy(true)
         worker.execute {
             val result = runCatching {
@@ -1464,7 +1497,8 @@ class MainActivity : Activity() {
                     module.callAttr(
                         "export_local_database_backup",
                         filesDir.absolutePath,
-                        temporary.absolutePath
+                        temporary.absolutePath,
+                        password
                     ).toString()
                 )
                 contentResolver.openOutputStream(destination, "w")?.use { output ->
@@ -1476,7 +1510,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 result.onSuccess { report ->
-                    messageValue.text = "Copia creada y verificada. SHA-256: ${report.optString("backup_sha256")}"
+                    messageValue.text = "Copia cifrada creada y verificada. SHA-256: ${report.optString("backup_sha256")}"
                     Toast.makeText(this, "Copia de seguridad guardada", Toast.LENGTH_LONG).show()
                 }.onFailure { error ->
                     messageValue.text = "No se pudo crear la copia: ${error.message ?: error.javaClass.simpleName}"
@@ -1488,15 +1522,23 @@ class MainActivity : Activity() {
     }
 
     private fun confirmBackupRestore(source: Uri) {
+        val password = EditText(this).apply {
+            hint = "Contraseña (dejar vacío para copia antigua sin cifrar)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
         AlertDialog.Builder(this)
             .setTitle("Restaurar copia PAPER")
             .setMessage(
-                "La restauración reemplazará los datos locales actuales (cartera, historial, " +
-                    "reglas, políticas y análisis) por los contenidos de la copia seleccionada. " +
-                    "Esta acción no se puede deshacer desde la app. ¿Deseas continuar?"
+                "La restauración reemplazará los datos locales actuales. Las copias antiguas sin cifrar " +
+                    "siguen siendo compatibles; para las copias cifradas introduce su contraseña. " +
+                    "Si la olvidas, no podremos recuperar esa copia."
             )
+            .setView(password)
             .setNegativeButton("Cancelar", null)
-            .setPositiveButton("Restaurar") { _, _ -> restoreBackupFrom(source) }
+            .setPositiveButton("Restaurar") { _, _ ->
+                pendingRestorePassword = password.text.toString().ifBlank { null }
+                restoreBackupFrom(source)
+            }
             .show()
     }
 
@@ -1513,7 +1555,8 @@ class MainActivity : Activity() {
                     module.callAttr(
                         "restore_local_database_backup",
                         filesDir.absolutePath,
-                        temporary.absolutePath
+                        temporary.absolutePath,
+                        pendingRestorePassword
                     ).toString()
                 )
                 temporary.delete()
