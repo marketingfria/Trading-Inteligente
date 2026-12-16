@@ -84,7 +84,7 @@ jobs:
 
       - name: Build ARM debug APK (ARM64 and ARMv7)
         working-directory: android
-        run: gradle --no-daemon :app:assembleDebug
+        run: ANDROID_USER_HOME="$HOME/.android" gradle --no-daemon :app:assembleDebug
 
       - name: Diagnose Android debug keystore locations
         if: github.event_name == 'push' && github.ref_name == 'feature/android-dashboard-copy-data'
