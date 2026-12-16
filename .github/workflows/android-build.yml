@@ -53,31 +53,33 @@ jobs:
       # Reuse the same debug signing identity across builds so Android can
       # update the installed .test3 diagnostic package with the same signing identity.
       - name: Restore persistent Android debug signing key
+        id: debug_signing_cache
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: trading-inteligente-android-debug-keystore-v1
 
-      - name: Ensure persistent Android debug signing key exists
+      # Never silently create a replacement key: Android would reject an update
+      # signed by a different certificate. Recover the original key before building.
+      - name: Require the original Android debug signing key
         shell: bash
         run: |
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          if [ "${{ steps.debug_signing_cache.outputs.cache-hit }}" != "true" ]; then
+            echo "::error::Original Android signing key was not restored. Refusing to build an APK with a different signature."
+            exit 1
           fi
           test -s "$HOME/.android/debug.keystore"
 
       - name: Build ARM debug APK (ARM64 and ARMv7)
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug
+
+      - name: Verify APK package and signing certificate
+        shell: bash
+        run: |
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep "^package:"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
