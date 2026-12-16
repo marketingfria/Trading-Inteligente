@@ -73,10 +73,17 @@ jobs:
           printf '%s\n' "$CERT_OUTPUT"
           CERT_SHA256="$(printf '%s\n' "$CERT_OUTPUT" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF; exit}')"
           EXPECTED_CERT_SHA256="6789cfb0b4553512e71c896cd7dc28e26f2c9c79ea610631c4e6c36818cb4188"
-          if [ "$CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
-            echo "::error::APK signing certificate does not match the established installation identity."
-            echo "::error::Expected $EXPECTED_CERT_SHA256 but received ${CERT_SHA256:-<missing>}."
-            exit 1
+          # Pull-request builds are validation-only and may use an ephemeral key.
+          # Enforce the established identity only for the canonical push build
+          # that is eligible to publish an installable APK.
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_NAME" = "feature/android-dashboard-copy-data" ]; then
+            if [ "$CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+              echo "::error::APK signing certificate does not match the established installation identity."
+              echo "::error::Expected $EXPECTED_CERT_SHA256 but received ${CERT_SHA256:-<missing>}."
+              exit 1
+            fi
+          else
+            echo "Non-publishable validation build: APK signature is structurally valid; established installation identity is not required."
           fi
 
       # Only push builds carry the canonical signing identity and may be
