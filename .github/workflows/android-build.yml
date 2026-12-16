@@ -61,13 +61,15 @@ jobs:
           key: trading-inteligente-android-debug-keystore-v1
 
       - name: Verify canonical keystore before build
+        id: canonical_keystore_check
         if: github.event_name == 'push' && github.ref_name == 'feature/android-dashboard-copy-data'
+        continue-on-error: true
         shell: bash
         run: |
           KEYSTORE="$HOME/.android/debug.keystore"
           EXPECTED_CERT_SHA256="6789cfb0b4553512e71c896cd7dc28e26f2c9c79ea610631c4e6c36818cb4188"
           if [ "${{ steps.debug_signing_cache.outputs.cache-hit }}" != "true" ] || [ ! -s "$KEYSTORE" ]; then
-            echo "::error::Canonical Android keystore was not restored. Refusing to build a publishable APK."
+            echo "::error::Canonical Android keystore was not restored. Build will run for diagnosis only; APK publication remains disabled."
             exit 1
           fi
           KEY_CERT_SHA256="$(keytool -list -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey | awk -F': ' '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
@@ -75,12 +77,25 @@ jobs:
           if [ "$KEY_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
             echo "::error::Restored keystore does not match the canonical signing identity."
             echo "::error::Expected $EXPECTED_CERT_SHA256 but received ${KEY_CERT_SHA256:-<missing>}."
+            echo "::warning::Continuing with a non-publishable diagnostic build to inspect Gradle's actual signing key."
             exit 1
           fi
+
 
       - name: Build ARM debug APK (ARM64 and ARMv7)
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug
+
+      - name: Diagnose Android debug keystore locations
+        if: github.event_name == 'push' && github.ref_name == 'feature/android-dashboard-copy-data'
+        shell: bash
+        run: |
+          set +e
+          while IFS= read -r -d '' candidate; do
+            digest="$(keytool -list -v -keystore "$candidate" -storepass android -alias androiddebugkey 2>/dev/null | awk -F': ' '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
+            echo "Keystore candidate: $candidate"
+            echo "Certificate SHA-256: ${digest:-<unreadable-or-alias-missing>}"
+          done < <(find "$HOME" "$GITHUB_WORKSPACE" -type f -name debug.keystore -print0 2>/dev/null)
 
       - name: Verify APK package and signing certificate
         shell: bash
@@ -110,7 +125,8 @@ jobs:
         if: >-
           github.event_name == 'push' &&
           github.ref_name == 'feature/android-dashboard-copy-data' &&
-          steps.debug_signing_cache.outputs.cache-hit == 'true'
+          steps.debug_signing_cache.outputs.cache-hit == 'true' &&
+          steps.canonical_keystore_check.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: trading-inteligente-android-debug
