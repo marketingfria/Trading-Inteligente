@@ -11,12 +11,16 @@ on:
       - "android/**"
       - "engine/**"
       - ".github/workflows/android-build.yml"
+      - ".github/workflows/android-release.yml"
+      - "docs/ANDROID_RELEASE_SIGNING.md"
   pull_request:
     branches: [main, 'feature/**']
     paths:
       - "android/**"
       - "engine/**"
       - ".github/workflows/android-build.yml"
+      - ".github/workflows/android-release.yml"
+      - "docs/ANDROID_RELEASE_SIGNING.md"
 
 permissions:
   contents: read
