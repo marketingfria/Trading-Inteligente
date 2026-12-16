@@ -39,12 +39,25 @@ from trading_engine.local_cost_policy import SQLiteCostPolicyStore
 from trading_engine.local_risk_policy import SQLiteRiskPolicyStore
 from trading_engine.local_snapshot import read_local_snapshot
 from trading_engine.android_database import connect_local_database
+from trading_engine.local_database_backup import export_database_backup, restore_database_backup
 from trading_engine.paper_evaluation import PaperEvaluationFacts, evaluate_paper_readiness
 from trading_engine.local_task_store import SQLiteLocalTaskStore
 
 
 def _store_path(private_data_dir: str) -> Path:
     return Path(private_data_dir) / "trading-inteligente" / "paper-wallet.sqlite3"
+
+
+def export_local_database_backup(private_data_dir: str, output_path: str) -> str:
+    """Export a verified, consistent SQLite backup without starting PAPER runtime."""
+    result = export_database_backup(private_data_dir, output_path)
+    return json.dumps(result, separators=(",", ":"), sort_keys=True)
+
+
+def restore_local_database_backup(private_data_dir: str, backup_path: str) -> str:
+    """Validate and restore a user-selected backup; never authorizes execution."""
+    result = restore_database_backup(private_data_dir, backup_path)
+    return json.dumps(result, separators=(",", ":"), sort_keys=True)
 
 
 def _snapshot_json_value(value):
