@@ -11,12 +11,16 @@ on:
       - "android/**"
       - "engine/**"
       - ".github/workflows/android-build.yml"
+      - ".github/workflows/android-release.yml"
+      - "docs/ANDROID_RELEASE_SIGNING.md"
   pull_request:
     branches: [main, 'feature/**']
     paths:
       - "android/**"
       - "engine/**"
       - ".github/workflows/android-build.yml"
+      - ".github/workflows/android-release.yml"
+      - "docs/ANDROID_RELEASE_SIGNING.md"
 
 permissions:
   contents: read
@@ -111,8 +115,8 @@ jobs:
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.marketingfria.tradinginteligente.test3'"
           CERT_OUTPUT="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK")"
-          printf '%s\n' "$CERT_OUTPUT"
-          CERT_SHA256="$(printf '%s\n' "$CERT_OUTPUT" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF; exit}')"
+          printf '%s\\n' "$CERT_OUTPUT"
+          CERT_SHA256="$(printf '%s\\n' "$CERT_OUTPUT" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF; exit}')"
           EXPECTED_CERT_SHA256="6789cfb0b4553512e71c896cd7dc28e26f2c9c79ea610631c4e6c36818cb4188"
           # Pull-request builds are validation-only and may use an ephemeral key.
           # Enforce the established identity only for the canonical push build
@@ -138,6 +142,17 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: trading-inteligente-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      # This is an isolated diagnostic build for the encrypted-backup test.
+      # It uses the separate .test3 package and is NOT the stable Release APK.
+      - name: Upload encrypted-backup test APK
+        if: github.event_name == 'push' && github.ref_name == 'feature/encrypted-android-backups'
+        uses: actions/upload-artifact@v4
+        with:
+          name: trading-inteligente-android-encrypted-backup-test
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7

@@ -48,15 +48,15 @@ def _store_path(private_data_dir: str) -> Path:
     return Path(private_data_dir) / "trading-inteligente" / "paper-wallet.sqlite3"
 
 
-def export_local_database_backup(private_data_dir: str, output_path: str) -> str:
-    """Export a verified, consistent SQLite backup without starting PAPER runtime."""
-    result = export_database_backup(private_data_dir, output_path)
+def export_local_database_backup(private_data_dir: str, output_path: str, password: str | None = None) -> str:
+    """Export a verified SQLite backup; password enables authenticated encryption."""
+    result = export_database_backup(private_data_dir, output_path, password=password)
     return json.dumps(result, separators=(",", ":"), sort_keys=True)
 
 
-def restore_local_database_backup(private_data_dir: str, backup_path: str) -> str:
-    """Validate and restore a user-selected backup; never authorizes execution."""
-    result = restore_database_backup(private_data_dir, backup_path)
+def restore_local_database_backup(private_data_dir: str, backup_path: str, password: str | None = None) -> str:
+    """Restore legacy plaintext or password-encrypted backup; never authorizes execution."""
+    result = restore_database_backup(private_data_dir, backup_path, password=password)
     return json.dumps(result, separators=(",", ":"), sort_keys=True)
 
 

@@ -17,22 +17,25 @@ jobs:
       ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
       ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
       ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+      ANDROID_RELEASE_CERT_SHA256: ${{ secrets.ANDROID_RELEASE_CERT_SHA256 }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Require permanent signing secrets
+      - name: Require permanent signing identity
         shell: bash
         run: |
+          set -euo pipefail
           missing=0
-          for name in ANDROID_RELEASE_KEYSTORE_BASE64 ANDROID_RELEASE_STORE_PASSWORD ANDROID_RELEASE_KEY_ALIAS ANDROID_RELEASE_KEY_PASSWORD; do
+          for name in ANDROID_RELEASE_KEYSTORE_BASE64 ANDROID_RELEASE_STORE_PASSWORD ANDROID_RELEASE_KEY_ALIAS ANDROID_RELEASE_KEY_PASSWORD ANDROID_RELEASE_CERT_SHA256; do
             if [[ -z "${!name}" ]]; then
               echo "::error::Missing GitHub Actions secret: $name"
               missing=1
             fi
           done
           if [[ "$missing" -ne 0 ]]; then
-            echo "Create the four repository secrets using docs/ANDROID_RELEASE_SIGNING.md. No APK will be published unsigned."
+            echo "Configure the five signing secrets using docs/ANDROID_RELEASE_SIGNING.md. No APK will be published."
+            exit 1
+          fi
+          if [[ ! "$ANDROID_RELEASE_CERT_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::ANDROID_RELEASE_CERT_SHA256 must be exactly 64 hexadecimal characters without separators."
             exit 1
           fi
 
@@ -58,7 +61,7 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      - name: Decode permanent release keystore
+      - name: Decode and verify permanent release keystore
         shell: bash
         run: |
           set -euo pipefail
@@ -67,21 +70,34 @@ jobs:
           test -s "$KEYSTORE"
           chmod 600 "$KEYSTORE"
           echo "ANDROID_RELEASE_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
-          keytool -list -keystore "$KEYSTORE" -storepass "$ANDROID_RELEASE_STORE_PASSWORD" -alias "$ANDROID_RELEASE_KEY_ALIAS" >/dev/null
-          echo "Permanent release keystore and alias verified."
+          CERT_OUTPUT="$(keytool -list -v -keystore "$KEYSTORE" -storepass "$ANDROID_RELEASE_STORE_PASSWORD" -alias "$ANDROID_RELEASE_KEY_ALIAS")"
+          KEY_CERT_SHA256="$(printf '%s\\n' "$CERT_OUTPUT" | awk -F': ' '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
+          EXPECTED_CERT_SHA256="$(printf '%s' "$ANDROID_RELEASE_CERT_SHA256" | tr '[:upper:]' '[:lower:]')"
+          if [[ "$KEY_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::The supplied keystore does not match the pinned permanent Release certificate."
+            exit 1
+          fi
+          echo "Permanent Release signing identity matches the pinned certificate."
 
       - name: Build signed ARM Release APK
         working-directory: android
         run: gradle --no-daemon :app:assembleRelease
 
-      - name: Verify package, APK signature and certificate
+      - name: Verify package, APK signature and pinned certificate
         shell: bash
         run: |
           set -euo pipefail
           APK="android/app/build/outputs/apk/release/app-release.apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.marketingfria.tradinginteligente.release'"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
-          echo "Release APK package and signature verified."
+          CERT_OUTPUT="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK")"
+          printf '%s\\n' "$CERT_OUTPUT"
+          APK_CERT_SHA256="$(printf '%s\\n' "$CERT_OUTPUT" | awk '/Signer #1 certificate SHA-256 digest:/ {print tolower($NF); exit}')"
+          EXPECTED_CERT_SHA256="$(printf '%s' "$ANDROID_RELEASE_CERT_SHA256" | tr '[:upper:]' '[:lower:]')"
+          if [[ -z "$APK_CERT_SHA256" || "$APK_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::Built APK was not signed by the permanent pinned Release certificate."
+            exit 1
+          fi
+          echo "Release APK package and permanent signing certificate verified."
 
       - name: Upload signed Release APK
         uses: actions/upload-artifact@v4
