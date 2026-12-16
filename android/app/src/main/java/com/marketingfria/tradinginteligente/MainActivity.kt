@@ -1479,10 +1479,20 @@ class MainActivity : Activity() {
     @Deprecated("Using the platform document picker for broad Android compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
+        if (resultCode != RESULT_OK) {
+            if (requestCode == CREATE_BACKUP_REQUEST) pendingBackupPassword = null
+            return
+        }
+        val uri = data?.data ?: run {
+            if (requestCode == CREATE_BACKUP_REQUEST) pendingBackupPassword = null
+            return
+        }
         when (requestCode) {
-            CREATE_BACKUP_REQUEST -> exportBackupTo(uri, pendingBackupPassword ?: return)
+            CREATE_BACKUP_REQUEST -> {
+                val password = pendingBackupPassword
+                pendingBackupPassword = null
+                if (password != null) exportBackupTo(uri, password)
+            }
             RESTORE_BACKUP_REQUEST -> confirmBackupRestore(uri)
         }
     }
@@ -1543,10 +1553,12 @@ class MainActivity : Activity() {
     }
 
     private fun restoreBackupFrom(source: Uri) {
+        val password = pendingRestorePassword
+        pendingRestorePassword = null
         setBusy(true)
         worker.execute {
+            val temporary = java.io.File(cacheDir, "trading-inteligente-restore.tibak")
             val result = runCatching {
-                val temporary = java.io.File(cacheDir, "trading-inteligente-restore.tibak")
                 contentResolver.openInputStream(source)?.use { input ->
                     temporary.outputStream().use { output -> input.copyTo(output) }
                 } ?: throw IllegalStateException("No se pudo leer el archivo seleccionado.")
@@ -1556,16 +1568,17 @@ class MainActivity : Activity() {
                         "restore_local_database_backup",
                         filesDir.absolutePath,
                         temporary.absolutePath,
-                        pendingRestorePassword
+                        password
                     ).toString()
                 )
-                temporary.delete()
                 val dashboard = runCatching {
                     readDashboardSnapshot {
                         JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
                     }
                 }.getOrNull()
                 Pair(report, dashboard)
+            }.also {
+                temporary.delete()
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
