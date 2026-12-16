@@ -2,6 +2,8 @@ package com.marketingfria.tradinginteligente
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
@@ -43,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var riskPolicyValue: TextView
     private lateinit var messageValue: TextView
     private lateinit var refreshButton: Button
+    private lateinit var copyDashboardButton: Button
     private lateinit var walletButton: Button
     private lateinit var marketButton: Button
     private lateinit var marketRulesButton: Button
@@ -189,6 +192,12 @@ class MainActivity : Activity() {
         }
         content.addView(refreshButton)
 
+        copyDashboardButton = Button(this).apply {
+            text = "Copiar datos visibles"
+            setOnClickListener { copyDashboardData() }
+        }
+        content.addView(copyDashboardButton)
+
         content.addView(TextView(this).apply {
             text = "La consulta de mercado es pública y puntual. No mantiene conexión en segundo plano, no usa credenciales privadas y no realiza operaciones."
             textSize = 12f
@@ -225,6 +234,45 @@ class MainActivity : Activity() {
         card.addView(value)
         content.addView(card)
         return value
+    }
+
+    private fun copyDashboardData() {
+        val report = buildString {
+            append("TRADING INTELIGENTE — PANEL PAPER\n")
+            append("Estado del snapshot: ")
+                .append(if (dashboardAvailable) "DISPONIBLE" else "NO VERIFICADO")
+                .append("\n\n")
+            val sections = listOf(
+                "MOTOR" to engineValue.text,
+                "DIAGNÓSTICO DEL MOTOR PYTHON" to diagnosticValue.text,
+                "CARTERA VIRTUAL" to walletValue.text,
+                "DATOS DE MERCADO · BTC/USDT" to marketValue.text,
+                "VALIDACIÓN DE MERCADO" to analysisValue.text,
+                "INDICADORES TÉCNICOS · BTC/USDT · 1m" to technicalValue.text,
+                "ANÁLISIS MULTITEMPORAL · BTC/USDT" to multiTimeframeValue.text,
+                "VWAP DE SESIÓN UTC · BTC/USDT" to sessionVwapValue.text,
+                "ÓRDENES PAPER LOCALES" to ordersValue.text,
+                "REGLAS DE MERCADO · BTC/USDT" to marketRulesValue.text,
+                "POLÍTICA DE COSTES · BTC/USDT" to costPolicyValue.text,
+                "POLÍTICA DE RIESGO · PAPER" to riskPolicyValue.text,
+                "ÚLTIMO MENSAJE / RESULTADO" to messageValue.text
+            )
+            sections.forEachIndexed { index, (title, value) ->
+                if (index > 0) append("\n")
+                append(title).append("\n")
+                append(value).append("\n")
+            }
+        }
+        runCatching {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText("Trading Inteligente — datos del panel", report)
+            )
+        }.onSuccess {
+            Toast.makeText(this, "Datos del panel copiados", Toast.LENGTH_SHORT).show()
+        }.onFailure {
+            Toast.makeText(this, "No se pudieron copiar los datos", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun runAndroidDiagnostics() {
