@@ -60,6 +60,24 @@ jobs:
           path: ~/.android/debug.keystore
           key: trading-inteligente-android-debug-keystore-v1
 
+      - name: Verify canonical keystore before build
+        if: github.event_name == 'push' && github.ref_name == 'feature/android-dashboard-copy-data'
+        shell: bash
+        run: |
+          KEYSTORE="$HOME/.android/debug.keystore"
+          EXPECTED_CERT_SHA256="6789cfb0b4553512e71c896cd7dc28e26f2c9c79ea610631c4e6c36818cb4188"
+          if [ "${{ steps.debug_signing_cache.outputs.cache-hit }}" != "true" ] || [ ! -s "$KEYSTORE" ]; then
+            echo "::error::Canonical Android keystore was not restored. Refusing to build a publishable APK."
+            exit 1
+          fi
+          KEY_CERT_SHA256="$(keytool -list -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey | awk -F': ' '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
+          echo "Restored keystore certificate SHA-256: ${KEY_CERT_SHA256:-<missing>}"
+          if [ "$KEY_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::Restored keystore does not match the canonical signing identity."
+            echo "::error::Expected $EXPECTED_CERT_SHA256 but received ${KEY_CERT_SHA256:-<missing>}."
+            exit 1
+          fi
+
       - name: Build ARM debug APK (ARM64 and ARMv7)
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug
