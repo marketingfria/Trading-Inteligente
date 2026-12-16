@@ -60,16 +60,6 @@ jobs:
           path: ~/.android/debug.keystore
           key: trading-inteligente-android-debug-keystore-v1
 
-      - name: Require the canonical Android signing key for published builds
-        if: github.event_name == 'push'
-        shell: bash
-        run: |
-          if [ "${{ steps.debug_signing_cache.outputs.cache-hit }}" != "true" ]; then
-            echo "::error::Canonical Android signing key was not restored. Refusing to publish an APK with a different signature."
-            exit 1
-          fi
-          test -s "$HOME/.android/debug.keystore"
-
       - name: Build ARM debug APK (ARM64 and ARMv7)
         working-directory: android
         run: gradle --no-daemon :app:assembleDebug
@@ -84,7 +74,10 @@ jobs:
       # Only push builds carry the canonical signing identity and may be
       # downloaded for installation. PR artifacts could have a different key.
       - name: Upload canonical debug APK
-        if: github.event_name == 'push'
+        if: >-
+          steps.debug_signing_cache.outputs.cache-hit == 'true' &&
+          ((github.event_name == 'push' && github.ref_name == 'feature/android-dashboard-copy-data') ||
+           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feature/android-dashboard-copy-data'))
         uses: actions/upload-artifact@v4
         with:
           name: trading-inteligente-android-debug
