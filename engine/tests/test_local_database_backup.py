@@ -228,3 +228,58 @@ def test_encrypted_backup_streams_without_reading_entire_files(tmp_path: Path, m
     restored = restore_database_backup(private, backup, password=password)
     assert restored["status"] == "RESTORED"
     assert _balance(db) == "64.00"
+
+
+
+def test_streaming_envelope_is_compatible_with_previous_aesgcm_format(tmp_path: Path) -> None:
+    import secrets
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    import trading_engine.local_database_backup as backup_module
+
+    private, db = _paths(tmp_path)
+    _make_db(private, "91.00")
+    password = "compatibility test password"
+    legacy_zip = tmp_path / "legacy-source.zip"
+    export_database_backup(private, legacy_zip)
+
+    # Recreate the previous one-shot AESGCM envelope exactly:
+    # magic + salt + nonce + AESGCM.encrypt(nonce, zip_bytes, magic + salt).
+    salt = secrets.token_bytes(backup_module.ENCRYPTED_SALT_BYTES)
+    nonce = secrets.token_bytes(backup_module.ENCRYPTED_NONCE_BYTES)
+    aad = backup_module.ENCRYPTED_MAGIC + salt
+    key = backup_module._derive_backup_key(password, salt)
+    old_ciphertext_and_tag = AESGCM(key).encrypt(nonce, legacy_zip.read_bytes(), aad)
+    old_format_backup = tmp_path / "old-format.tibak"
+    old_format_backup.write_bytes(aad + nonce + old_ciphertext_and_tag)
+
+    # The new streaming decryptor must restore a backup produced by old code.
+    connection = sqlite3.connect(db)
+    try:
+        connection.execute(
+            "INSERT INTO paper_ledger_entries (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key) VALUES ('e2', 'p1', 'DEPOSIT', '9.00', 'USDT', 'extra', 'deposit-compat')"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    restore_database_backup(private, old_format_backup, password=password)
+    assert _balance(db) == "91.00"
+
+    # Conversely, the previous one-shot reader must decrypt a new streamed file.
+    streamed_backup = tmp_path / "new-streamed.tibak"
+    export_database_backup(private, streamed_backup, password=password)
+    raw = streamed_backup.read_bytes()
+    header_size = (
+        len(backup_module.ENCRYPTED_MAGIC)
+        + backup_module.ENCRYPTED_SALT_BYTES
+        + backup_module.ENCRYPTED_NONCE_BYTES
+    )
+    new_salt = raw[len(backup_module.ENCRYPTED_MAGIC):len(backup_module.ENCRYPTED_MAGIC) + backup_module.ENCRYPTED_SALT_BYTES]
+    new_nonce = raw[len(backup_module.ENCRYPTED_MAGIC) + backup_module.ENCRYPTED_SALT_BYTES:header_size]
+    new_aad = backup_module.ENCRYPTED_MAGIC + new_salt
+    new_key = backup_module._derive_backup_key(password, new_salt)
+    decrypted_zip = AESGCM(new_key).decrypt(new_nonce, raw[header_size:], new_aad)
+    assert zipfile.ZipFile(__import__("io").BytesIO(decrypted_zip)).namelist() == [
+        backup_module.DATABASE_MEMBER,
+        backup_module.MANIFEST_MEMBER,
+    ]
