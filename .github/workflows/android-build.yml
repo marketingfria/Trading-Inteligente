@@ -50,22 +50,22 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      # Reuse the same debug signing identity across builds so Android can
-      # update the installed .test3 diagnostic package with the same signing identity.
-      - name: Restore persistent Android debug signing key
+      # Push builds use the branch-scoped cached key as the canonical
+      # diagnostic signing identity. PR builds are validation-only and their
+      # APKs are never published, so they may use an ephemeral debug key.
+      - name: Restore Android debug signing key
         id: debug_signing_cache
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: trading-inteligente-android-debug-keystore-v1
 
-      # Never silently create a replacement key: Android would reject an update
-      # signed by a different certificate. Recover the original key before building.
-      - name: Require the original Android debug signing key
+      - name: Require the canonical Android signing key for published builds
+        if: github.event_name == 'push'
         shell: bash
         run: |
           if [ "${{ steps.debug_signing_cache.outputs.cache-hit }}" != "true" ]; then
-            echo "::error::Original Android signing key was not restored. Refusing to build an APK with a different signature."
+            echo "::error::Canonical Android signing key was not restored. Refusing to publish an APK with a different signature."
             exit 1
           fi
           test -s "$HOME/.android/debug.keystore"
@@ -78,10 +78,13 @@ jobs:
         shell: bash
         run: |
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep "^package:"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.marketingfria.tradinginteligente.test3'"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
 
-      - name: Upload debug APK
+      # Only push builds carry the canonical signing identity and may be
+      # downloaded for installation. PR artifacts could have a different key.
+      - name: Upload canonical debug APK
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: trading-inteligente-android-debug
