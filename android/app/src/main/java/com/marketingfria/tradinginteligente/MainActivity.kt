@@ -1517,16 +1517,18 @@ class MainActivity : Activity() {
                     ).toString()
                 )
                 temporary.delete()
-                val dashboard = readDashboardSnapshot {
-                    JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
-                }
+                val dashboard = runCatching {
+                    readDashboardSnapshot {
+                        JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                    }
+                }.getOrNull()
                 Pair(report, dashboard)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 result.onSuccess { (report, dashboard) ->
-                    renderDashboard(dashboard)
-                    messageValue.text = "Copia restaurada y validada. Motor PAPER permanece STOPPED."
+                    if (dashboard != null) renderDashboard(dashboard)
+                    messageValue.text = "Copia restaurada y validada (esquema ${report.optInt("schema_version")}). Motor PAPER permanece STOPPED."
                     Toast.makeText(this, "Datos locales restaurados", Toast.LENGTH_LONG).show()
                 }.onFailure { error ->
                     messageValue.text = "Restauración rechazada o fallida: ${error.message ?: error.javaClass.simpleName}"
