@@ -25,10 +25,6 @@ class MainActivity : Activity() {
     private companion object {
         const val CREATE_BACKUP_REQUEST = 7101
         const val RESTORE_BACKUP_REQUEST = 7102
-    }
-    private companion object {
-        const val CREATE_BACKUP_REQUEST = 7101
-        const val RESTORE_BACKUP_REQUEST = 7102
         // Work belongs to the Android process, not to an Activity instance.
         // Recreating the screen must not interrupt an in-flight local PAPER task.
         private val worker = Executors.newSingleThreadExecutor()
@@ -1543,8 +1539,8 @@ class MainActivity : Activity() {
 
     private fun setBusy(busy: Boolean) {
         refreshButton.isEnabled = !busy
-        backupButton.isEnabled = !busy && dashboardAvailable
-        restoreButton.isEnabled = !busy && dashboardAvailable
+        backupButton.isEnabled = !busy
+        restoreButton.isEnabled = !busy
         diagnosticButton.isEnabled = !busy
         walletButton.isEnabled = !busy && dashboardAvailable
         marketButton.isEnabled = !busy && dashboardAvailable
