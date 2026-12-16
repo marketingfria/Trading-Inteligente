@@ -131,3 +131,18 @@ def test_first_launch_can_export_empty_current_schema(tmp_path: Path) -> None:
     assert result["schema_version"] > 0
     assert backup.is_file()
     assert not db.exists()
+
+
+
+def test_valid_backup_can_recover_a_corrupted_live_database(tmp_path: Path) -> None:
+    private, db = _paths(tmp_path)
+    _make_db(private, "45.00")
+    backup = tmp_path / "good-backup.tibak"
+    export_database_backup(private, backup)
+
+    # Simulate a damaged main database. A valid external backup must still
+    # be restorable; rollback preservation must not require a valid live DB.
+    db.write_bytes(b"not a sqlite database")
+    restored = restore_database_backup(private, backup)
+    assert restored["status"] == "RESTORED"
+    assert _balance(db) == "45.00"
