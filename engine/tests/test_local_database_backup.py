@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+from pathlib import Path
+import zipfile
+
+import pytest
+
+from trading_engine.android_database import connect_local_database
+from trading_engine.local_database_backup import (
+    LocalBackupError,
+    export_database_backup,
+    restore_database_backup,
+)
+
+
+def _paths(root: Path) -> tuple[Path, Path]:
+    private = root / "private"
+    db = private / "trading-inteligente" / "paper-wallet.sqlite3"
+    return private, db
+
+
+def _make_db(private: Path, amount: str) -> Path:
+    db = private / "trading-inteligente" / "paper-wallet.sqlite3"
+    connection = connect_local_database(db)
+    try:
+        connection.execute(
+            "INSERT INTO paper_portfolios(portfolio_id, currency) VALUES ('p1', 'USDT')"
+        )
+        connection.execute(
+            """INSERT INTO paper_ledger_entries
+               (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key)
+               VALUES ('e1', 'p1', 'INITIAL_DEPOSIT', ?, 'USDT', 'initial', 'initial-1')""",
+            (amount,),
+        )
+    finally:
+        connection.close()
+    return db
+
+
+def _balance(db: Path) -> str:
+    connection = sqlite3.connect(db)
+    try:
+        row = connection.execute("SELECT amount FROM paper_ledger_entries WHERE entry_id='e1'").fetchone()
+        return row[0]
+    finally:
+        connection.close()
+
+
+def test_export_and_restore_preserve_full_sqlite_state_including_wal(tmp_path: Path) -> None:
+    private, db = _paths(tmp_path)
+    _make_db(private, "125.50")
+    backup = tmp_path / "Documents" / "paper-backup.tibak"
+    result = export_database_backup(private, backup)
+    assert result["database_sha256"] == hashlib.sha256(
+        zipfile.ZipFile(backup).read("database.sqlite3")
+    ).hexdigest()
+    assert backup.is_file()
+
+    # Mutate the live DB after export; restoring must return to the backed-up image.
+    connection = sqlite3.connect(db)
+    try:
+        connection.execute("UPDATE paper_ledger_entries SET amount='99.00' WHERE entry_id='e1'")
+        connection.commit()
+    finally:
+        connection.close()
+    assert _balance(db) == "99.00"
+
+    restored = restore_database_backup(private, backup)
+    assert restored["status"] == "RESTORED"
+    assert _balance(db) == "125.50"
+
+
+def test_corrupt_backup_is_rejected_without_changing_live_database(tmp_path: Path) -> None:
+    private, db = _paths(tmp_path)
+    _make_db(private, "25.00")
+    backup = tmp_path / "backup.tibak"
+    export_database_backup(private, backup)
+    damaged = tmp_path / "damaged.tibak"
+    damaged.write_bytes(backup.read_bytes()[:-12] + b"corruption!!")
+    with pytest.raises(LocalBackupError):
+        restore_database_backup(private, damaged)
+    assert _balance(db) == "25.00"
+
+
+def test_restore_rejects_unexpected_archive_members(tmp_path: Path) -> None:
+    private, db = _paths(tmp_path)
+    _make_db(private, "12.00")
+    malicious = tmp_path / "unexpected.tibak"
+    with zipfile.ZipFile(malicious, "w") as archive:
+        archive.writestr("../outside", "bad")
+        archive.writestr("manifest.json", "{}")
+    with pytest.raises(LocalBackupError):
+        restore_database_backup(private, malicious)
+    assert _balance(db) == "12.00"
+
+
+def test_restore_rejects_schema_mismatch_before_replacing_database(tmp_path: Path) -> None:
+    private, db = _paths(tmp_path)
+    _make_db(private, "88.00")
+    bad_db = tmp_path / "wrong.sqlite3"
+    connection = sqlite3.connect(bad_db)
+    connection.execute("PRAGMA user_version=1")
+    connection.commit()
+    connection.close()
+    import json
+    from trading_engine.local_database_backup import DATABASE_MEMBER, MANIFEST_MEMBER
+    import trading_engine.local_database_backup as backup_module
+    manifest = {
+        "format": "trading-inteligente-sqlite-backup",
+        "format_version": backup_module.BACKUP_FORMAT_VERSION,
+        "created_at_utc": "2026-12-16T00:00:00Z",
+        "schema_version": 1,
+        "database_size": bad_db.stat().st_size,
+        "database_sha256": hashlib.sha256(bad_db.read_bytes()).hexdigest(),
+    }
+    bad_archive = tmp_path / "wrong-schema.tibak"
+    with zipfile.ZipFile(bad_archive, "w") as archive:
+        archive.write(bad_db, DATABASE_MEMBER)
+        archive.writestr(MANIFEST_MEMBER, json.dumps(manifest))
+    with pytest.raises(LocalBackupError):
+        restore_database_backup(private, bad_archive)
+    assert _balance(db) == "88.00"
+
+
+def test_first_launch_can_export_empty_current_schema(tmp_path: Path) -> None:
+    private, db = _paths(tmp_path)
+    backup = tmp_path / "empty.tibak"
+    result = export_database_backup(private, backup)
+    assert result["schema_version"] > 0
+    assert backup.is_file()
+    assert not db.exists()
