@@ -126,6 +126,8 @@ def _derive_backup_key(password: str, salt: bytes) -> bytes:
 
 def _encrypt_archive(source: Path, destination: Path, password: str) -> None:
     import secrets
+    if source.stat().st_size > MAX_BACKUP_BYTES:
+        raise LocalBackupError("La copia supera el tamaño máximo permitido.")
     salt = secrets.token_bytes(ENCRYPTED_SALT_BYTES)
     nonce = secrets.token_bytes(ENCRYPTED_NONCE_BYTES)
     key = _derive_backup_key(password, salt)
@@ -138,8 +140,11 @@ def _encrypt_archive(source: Path, destination: Path, password: str) -> None:
 
 def _decrypt_archive(source: Path, destination: Path, password: str) -> None:
     try:
-        payload = source.read_bytes()
+        source_size = source.stat().st_size
         header_size = len(ENCRYPTED_MAGIC) + ENCRYPTED_SALT_BYTES + ENCRYPTED_NONCE_BYTES
+        if source_size < header_size + 16 or source_size > MAX_BACKUP_BYTES:
+            raise LocalBackupError("El archivo cifrado tiene un tamaño no válido.")
+        payload = source.read_bytes()
         if len(payload) < header_size + 16 or len(payload) > MAX_BACKUP_BYTES:
             raise LocalBackupError("El archivo cifrado tiene un tamaño no válido.")
         if not payload.startswith(ENCRYPTED_MAGIC):
@@ -191,14 +196,22 @@ def export_database_backup(private_data_dir: str | Path, output_path: str | Path
         with ZipFile(archive_tmp, "w", compression=ZIP_DEFLATED, compresslevel=6) as archive:
             archive.write(image, DATABASE_MEMBER)
             archive.writestr(MANIFEST_MEMBER, json.dumps(manifest, sort_keys=True, separators=(",", ":")))
+        if archive_tmp.stat().st_size > MAX_BACKUP_BYTES:
+            raise LocalBackupError("La copia supera el tamaño máximo permitido.")
         output_tmp = output.with_name(output.name + ".tmp")
-        if password is None:
-            shutil.copyfile(archive_tmp, output_tmp)
-        else:
-            _encrypt_archive(archive_tmp, output_tmp, password)
-        with output_tmp.open("rb+") as stream:
-            os.fsync(stream.fileno())
-        os.replace(output_tmp, output)
+        try:
+            if password is None:
+                shutil.copyfile(archive_tmp, output_tmp)
+            else:
+                _encrypt_archive(archive_tmp, output_tmp, password)
+            with output_tmp.open("rb+") as stream:
+                os.fsync(stream.fileno())
+            os.replace(output_tmp, output)
+        finally:
+            try:
+                output_tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     return {**manifest, "encrypted": password is not None, "backup_size": output.stat().st_size, "backup_sha256": _sha256_file(output)}
 
 
