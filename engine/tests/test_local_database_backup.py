@@ -147,3 +147,66 @@ def test_valid_backup_can_recover_a_corrupted_live_database(tmp_path: Path) -> N
     restored = restore_database_backup(private, backup)
     assert restored["status"] == "RESTORED"
     assert _balance(db) == "45.00"
+
+
+
+def test_encrypted_backup_round_trip_and_wrong_password_is_non_destructive(tmp_path: Path) -> None:
+    private, db = _paths(tmp_path)
+    _make_db(private, "75.25")
+    backup = tmp_path / "encrypted.tibak"
+    result = export_database_backup(private, backup, password="correct horse battery staple")
+    assert result["encrypted"] is True
+    assert backup.read_bytes().startswith(b"TIBAKENC1")
+    assert b"database.sqlite3" not in backup.read_bytes()
+
+    connection = sqlite3.connect(db)
+    try:
+        connection.execute(
+            "INSERT INTO paper_ledger_entries (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key) VALUES ('e2', 'p1', 'DEPOSIT', '10.00', 'USDT', 'extra', 'deposit-2')"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(LocalBackupError, match="contraseña incorrecta"):
+        restore_database_backup(private, backup, password="wrong password value")
+    assert _balance(db) == "85.25"
+
+    restored = restore_database_backup(private, backup, password="correct horse battery staple")
+    assert restored["status"] == "RESTORED"
+    assert _balance(db) == "75.25"
+
+
+def test_encrypted_backup_requires_password_and_detects_tampering(tmp_path: Path) -> None:
+    private, db = _paths(tmp_path)
+    _make_db(private, "18.00")
+    backup = tmp_path / "encrypted.tibak"
+    export_database_backup(private, backup, password="a sufficiently long password")
+    with pytest.raises(LocalBackupError, match="introduce la contraseña"):
+        restore_database_backup(private, backup)
+
+    damaged = tmp_path / "tampered.tibak"
+    raw = bytearray(backup.read_bytes())
+    raw[-1] ^= 1
+    damaged.write_bytes(raw)
+    with pytest.raises(LocalBackupError, match="contraseña incorrecta"):
+        restore_database_backup(private, damaged, password="a sufficiently long password")
+    assert _balance(db) == "18.00"
+
+
+def test_legacy_unencrypted_backup_remains_restorable(tmp_path: Path) -> None:
+    private, db = _paths(tmp_path)
+    _make_db(private, "32.00")
+    backup = tmp_path / "legacy.tibak"
+    export_database_backup(private, backup)
+    connection = sqlite3.connect(db)
+    try:
+        connection.execute(
+            "INSERT INTO paper_ledger_entries (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key) VALUES ('e2', 'p1', 'DEPOSIT', '5.00', 'USDT', 'extra', 'deposit-2')"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    restored = restore_database_backup(private, backup)
+    assert restored["status"] == "RESTORED"
+    assert _balance(db) == "32.00"
