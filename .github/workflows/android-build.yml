@@ -84,7 +84,7 @@ jobs:
 
       - name: Build ARM debug APK (ARM64 and ARMv7)
         working-directory: android
-        run: ANDROID_USER_HOME="$HOME/.android" gradle --no-daemon :app:assembleDebug
+        run: ANDROID_USER_HOME="$HOME/.android" gradle --no-daemon :app:assembleDebug :app:assembleRelease
 
       - name: Diagnose Android debug keystore locations
         if: github.event_name == 'push' && github.ref_name == 'feature/android-dashboard-copy-data'
@@ -96,6 +96,14 @@ jobs:
             echo "Keystore candidate: $candidate"
             echo "Certificate SHA-256: ${digest:-<unreadable-or-alias-missing>}"
           done < <(find "$HOME" "$GITHUB_WORKSPACE" -type f -name debug.keystore -print0 2>/dev/null)
+
+      - name: Verify diagnostic and Release package IDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging android/app/build/outputs/apk/debug/app-debug.apk | grep -F "package: name='com.marketingfria.tradinginteligente.test3'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging android/app/build/outputs/apk/release/app-release-unsigned.apk | grep -F "package: name='com.marketingfria.tradinginteligente.release'"
+          echo "Debug and unsigned Release variants have distinct expected package IDs."
 
       - name: Verify APK package and signing certificate
         shell: bash
