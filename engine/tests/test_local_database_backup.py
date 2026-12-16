@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from decimal import Decimal
 import sqlite3
 from pathlib import Path
 import zipfile
@@ -42,8 +43,8 @@ def _make_db(private: Path, amount: str) -> Path:
 def _balance(db: Path) -> str:
     connection = sqlite3.connect(db)
     try:
-        row = connection.execute("SELECT amount FROM paper_ledger_entries WHERE entry_id='e1'").fetchone()
-        return row[0]
+        rows = connection.execute("SELECT amount FROM paper_ledger_entries ORDER BY rowid").fetchall()
+        return str(sum((Decimal(row[0]) for row in rows), Decimal("0")))
     finally:
         connection.close()
 
@@ -61,11 +62,11 @@ def test_export_and_restore_preserve_full_sqlite_state_including_wal(tmp_path: P
     # Mutate the live DB after export; restoring must return to the backed-up image.
     connection = sqlite3.connect(db)
     try:
-        connection.execute("UPDATE paper_ledger_entries SET amount='99.00' WHERE entry_id='e1'")
+        connection.execute("INSERT INTO paper_ledger_entries (entry_id, portfolio_id, entry_type, amount, currency, description, idempotency_key) VALUES ('e2', 'p1', 'DEPOSIT', '99.00', 'USDT', 'extra', 'deposit-2')")
         connection.commit()
     finally:
         connection.close()
-    assert _balance(db) == "99.00"
+    assert _balance(db) == "224.50"
 
     restored = restore_database_backup(private, backup)
     assert restored["status"] == "RESTORED"
