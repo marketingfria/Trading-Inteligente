@@ -6,6 +6,8 @@ plugins {
     id("com.chaquo.python")
 }
 
+val releaseKeystorePath = System.getenv("ANDROID_RELEASE_KEYSTORE_PATH")
+
 android {
     namespace = "com.marketingfria.tradinginteligente"
     compileSdk = 36
@@ -16,15 +18,41 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.2"
-        // Use a fresh diagnostic package ID so the old .test2 installation
-        // and its private data remain untouched despite its prior signing key.
-        applicationIdSuffix = ".test3"
-        versionNameSuffix = "-diagnostic"
 
         // Python 3.11 supports both ARM ABIs. Include both so the APK can
         // install on 64-bit and 32-bit Android userspace devices.
         ndk {
             abiFilters += setOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    signingConfigs {
+        if (!releaseKeystorePath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = System.getenv("ANDROID_RELEASE_STORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_RELEASE_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            // Keep the diagnostic app separate from the stable release app.
+            applicationIdSuffix = ".test3"
+            versionNameSuffix = "-diagnostic"
+        }
+        getByName("release") {
+            // A permanent, distinct package lets users install Release beside
+            // older diagnostic builds and migrate verified SQLite backups.
+            applicationIdSuffix = ".release"
+            versionNameSuffix = "-release"
+            isMinifyEnabled = false
+            isShrinkResources = false
+            if (!releaseKeystorePath.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
