@@ -210,3 +210,21 @@ def test_legacy_unencrypted_backup_remains_restorable(tmp_path: Path) -> None:
     restored = restore_database_backup(private, backup)
     assert restored["status"] == "RESTORED"
     assert _balance(db) == "32.00"
+
+
+def test_encrypted_backup_streams_without_reading_entire_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    private, db = _paths(tmp_path)
+    _make_db(private, "64.00")
+    backup = tmp_path / "streamed.tibak"
+    password = "streaming backup password"
+
+    def forbid_read_bytes(_self: Path) -> bytes:
+        raise AssertionError("backup encryption/decryption must stream file contents")
+
+    monkeypatch.setattr(Path, "read_bytes", forbid_read_bytes)
+    result = export_database_backup(private, backup, password=password)
+    assert result["encrypted"] is True
+
+    restored = restore_database_backup(private, backup, password=password)
+    assert restored["status"] == "RESTORED"
+    assert _balance(db) == "64.00"
