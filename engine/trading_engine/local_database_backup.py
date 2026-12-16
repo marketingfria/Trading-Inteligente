@@ -135,7 +135,7 @@ def export_database_backup(private_data_dir: str | Path, output_path: str | Path
             archive.writestr(MANIFEST_MEMBER, json.dumps(manifest, sort_keys=True, separators=(",", ":")))
         output_tmp = output.with_name(output.name + ".tmp")
         shutil.copyfile(archive_tmp, output_tmp)
-        with output_tmp.open("rb") as stream:
+        with output_tmp.open("rb+") as stream:
             os.fsync(stream.fileno())
         os.replace(output_tmp, output)
     return {**manifest, "backup_size": output.stat().st_size, "backup_sha256": _sha256_file(output)}
