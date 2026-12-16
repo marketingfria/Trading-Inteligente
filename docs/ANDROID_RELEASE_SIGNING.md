@@ -53,7 +53,7 @@ Los secretos solo se usan en el workflow de Release. El workflow falla antes de 
 
 ## Compilar y migrar sin borrar la aplicación anterior
 
-1. Ejecuta **Android signed Release** desde Actions después de que este cambio se integre y los cuatro secretos estén configurados.
+1. Después de revisar e integrar este cambio en la rama base de desarrollo y configurar los cuatro secretos, crea un tag `android-v0.1.2` desde GitHub Releases apuntando al commit que contiene el workflow. Ese tag activa **Android signed Release**. La ejecución manual desde Actions solo estará disponible cuando el workflow también exista en la rama predeterminada.
 2. Descarga el artefacto `trading-inteligente-android-release` y verifica que Android lo instala como aplicación separada.
 3. En la aplicación anterior, usa **Crear copia de seguridad local** y guarda el archivo `.tibak` en Documentos.
 4. Abre Release y usa **Restaurar copia de seguridad** para importar ese archivo.
