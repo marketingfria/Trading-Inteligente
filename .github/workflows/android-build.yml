@@ -50,36 +50,83 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      # Reuse the same debug signing identity across builds so Android can
-      # update the installed .test3 diagnostic package with the same signing identity.
-      - name: Restore persistent Android debug signing key
+      # Push builds use the branch-scoped cached key as the canonical
+      # diagnostic signing identity. PR builds are validation-only and their
+      # APKs are never published, so they may use an ephemeral debug key.
+      - name: Restore Android debug signing key
+        id: debug_signing_cache
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: trading-inteligente-android-debug-keystore-v1
 
-      - name: Ensure persistent Android debug signing key exists
+      - name: Verify canonical keystore before build
+        id: canonical_keystore_check
+        if: github.event_name == 'push' && github.ref_name == 'feature/android-dashboard-copy-data'
+        continue-on-error: true
         shell: bash
         run: |
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          KEYSTORE="$HOME/.android/debug.keystore"
+          EXPECTED_CERT_SHA256="6789cfb0b4553512e71c896cd7dc28e26f2c9c79ea610631c4e6c36818cb4188"
+          if [ "${{ steps.debug_signing_cache.outputs.cache-hit }}" != "true" ] || [ ! -s "$KEYSTORE" ]; then
+            echo "::error::Canonical Android keystore was not restored. Build will run for diagnosis only; APK publication remains disabled."
+            exit 1
           fi
-          test -s "$HOME/.android/debug.keystore"
+          KEY_CERT_SHA256="$(keytool -list -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey | awk -F': ' '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
+          echo "Restored keystore certificate SHA-256: ${KEY_CERT_SHA256:-<missing>}"
+          if [ "$KEY_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::Restored keystore does not match the canonical signing identity."
+            echo "::error::Expected $EXPECTED_CERT_SHA256 but received ${KEY_CERT_SHA256:-<missing>}."
+            echo "::warning::Continuing with a non-publishable diagnostic build to inspect Gradle's actual signing key."
+            exit 1
+          fi
+
 
       - name: Build ARM debug APK (ARM64 and ARMv7)
         working-directory: android
-        run: gradle --no-daemon :app:assembleDebug
+        run: ANDROID_USER_HOME="$HOME/.android" gradle --no-daemon :app:assembleDebug
 
-      - name: Upload debug APK
+      - name: Diagnose Android debug keystore locations
+        if: github.event_name == 'push' && github.ref_name == 'feature/android-dashboard-copy-data'
+        shell: bash
+        run: |
+          set +e
+          while IFS= read -r -d '' candidate; do
+            digest="$(keytool -list -v -keystore "$candidate" -storepass android -alias androiddebugkey 2>/dev/null | awk -F': ' '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
+            echo "Keystore candidate: $candidate"
+            echo "Certificate SHA-256: ${digest:-<unreadable-or-alias-missing>}"
+          done < <(find "$HOME" "$GITHUB_WORKSPACE" -type f -name debug.keystore -print0 2>/dev/null)
+
+      - name: Verify APK package and signing certificate
+        shell: bash
+        run: |
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.marketingfria.tradinginteligente.test3'"
+          CERT_OUTPUT="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK")"
+          printf '%s\n' "$CERT_OUTPUT"
+          CERT_SHA256="$(printf '%s\n' "$CERT_OUTPUT" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF; exit}')"
+          EXPECTED_CERT_SHA256="6789cfb0b4553512e71c896cd7dc28e26f2c9c79ea610631c4e6c36818cb4188"
+          # Pull-request builds are validation-only and may use an ephemeral key.
+          # Enforce the established identity only for the canonical push build
+          # that is eligible to publish an installable APK.
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_NAME" = "feature/android-dashboard-copy-data" ]; then
+            if [ "$CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+              echo "::error::APK signing certificate does not match the established installation identity."
+              echo "::error::Expected $EXPECTED_CERT_SHA256 but received ${CERT_SHA256:-<missing>}."
+              exit 1
+            fi
+          else
+            echo "Non-publishable validation build: APK signature is structurally valid; established installation identity is not required."
+          fi
+
+      # Only push builds carry the canonical signing identity and may be
+      # downloaded for installation. PR artifacts could have a different key.
+      - name: Upload canonical debug APK
+        if: >-
+          github.event_name == 'push' &&
+          github.ref_name == 'feature/android-dashboard-copy-data' &&
+          steps.debug_signing_cache.outputs.cache-hit == 'true' &&
+          steps.canonical_keystore_check.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: trading-inteligente-android-debug

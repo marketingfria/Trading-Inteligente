@@ -35,7 +35,12 @@ jobs:
           python-version: "3.11"
       - name: Install age for encrypted-backup tests
         run: |
-          sudo apt-get update
+          # Use Ubuntu's official package sources only. The hosted runner may
+          # have an unrelated Microsoft feed returning 403 during apt update.
+          sudo apt-get update \
+            -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" \
+            -o Dir::Etc::sourceparts="-" \
+            -o APT::Get::List-Cleanup="0"
           sudo apt-get install --yes age
       - name: Install backend and engine
         run: |

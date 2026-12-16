@@ -2,6 +2,10 @@ package com.marketingfria.tradinginteligente
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
@@ -19,6 +23,8 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private companion object {
+        const val CREATE_BACKUP_REQUEST = 7101
+        const val RESTORE_BACKUP_REQUEST = 7102
         // Work belongs to the Android process, not to an Activity instance.
         // Recreating the screen must not interrupt an in-flight local PAPER task.
         private val worker = Executors.newSingleThreadExecutor()
@@ -43,6 +49,9 @@ class MainActivity : Activity() {
     private lateinit var riskPolicyValue: TextView
     private lateinit var messageValue: TextView
     private lateinit var refreshButton: Button
+    private lateinit var copyDashboardButton: Button
+    private lateinit var backupButton: Button
+    private lateinit var restoreButton: Button
     private lateinit var walletButton: Button
     private lateinit var marketButton: Button
     private lateinit var marketRulesButton: Button
@@ -90,6 +99,19 @@ class MainActivity : Activity() {
             setOnClickListener { runAndroidDiagnostics() }
         }
         content.addView(diagnosticButton)
+
+        backupButton = Button(this).apply {
+            text = "Crear copia de seguridad local"
+            setOnClickListener { requestBackupDestination() }
+        }
+        content.addView(backupButton)
+
+        restoreButton = Button(this).apply {
+            text = "Restaurar copia de seguridad"
+            setOnClickListener { requestBackupSource() }
+        }
+        content.addView(restoreButton)
+
         walletValue = addSection("CARTERA VIRTUAL", "Consultando saldo…")
         marketValue = addSection("DATOS DE MERCADO · BTC/USDT", "Sin consulta")
         analysisValue = addSection("VALIDACIÓN DE MERCADO", "Inactivo")
@@ -189,6 +211,12 @@ class MainActivity : Activity() {
         }
         content.addView(refreshButton)
 
+        copyDashboardButton = Button(this).apply {
+            text = "Copiar datos visibles"
+            setOnClickListener { copyDashboardData() }
+        }
+        content.addView(copyDashboardButton)
+
         content.addView(TextView(this).apply {
             text = "La consulta de mercado es pública y puntual. No mantiene conexión en segundo plano, no usa credenciales privadas y no realiza operaciones."
             textSize = 12f
@@ -225,6 +253,45 @@ class MainActivity : Activity() {
         card.addView(value)
         content.addView(card)
         return value
+    }
+
+    private fun copyDashboardData() {
+        val report = buildString {
+            append("TRADING INTELIGENTE — PANEL PAPER\n")
+            append("Estado del snapshot: ")
+                .append(if (dashboardAvailable) "DISPONIBLE" else "NO VERIFICADO")
+                .append("\n\n")
+            val sections = listOf(
+                "MOTOR" to engineValue.text,
+                "DIAGNÓSTICO DEL MOTOR PYTHON" to diagnosticValue.text,
+                "CARTERA VIRTUAL" to walletValue.text,
+                "DATOS DE MERCADO · BTC/USDT" to marketValue.text,
+                "VALIDACIÓN DE MERCADO" to analysisValue.text,
+                "INDICADORES TÉCNICOS · BTC/USDT · 1m" to technicalValue.text,
+                "ANÁLISIS MULTITEMPORAL · BTC/USDT" to multiTimeframeValue.text,
+                "VWAP DE SESIÓN UTC · BTC/USDT" to sessionVwapValue.text,
+                "ÓRDENES PAPER LOCALES" to ordersValue.text,
+                "REGLAS DE MERCADO · BTC/USDT" to marketRulesValue.text,
+                "POLÍTICA DE COSTES · BTC/USDT" to costPolicyValue.text,
+                "POLÍTICA DE RIESGO · PAPER" to riskPolicyValue.text,
+                "ÚLTIMO MENSAJE / RESULTADO" to messageValue.text
+            )
+            sections.forEachIndexed { index, (title, value) ->
+                if (index > 0) append("\n")
+                append(title).append("\n")
+                append(value).append("\n")
+            }
+        }
+        runCatching {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText("Trading Inteligente — datos del panel", report)
+            )
+        }.onSuccess {
+            Toast.makeText(this, "Datos del panel copiados", Toast.LENGTH_SHORT).show()
+        }.onFailure {
+            Toast.makeText(this, "No se pudieron copiar los datos", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun runAndroidDiagnostics() {
@@ -1358,8 +1425,124 @@ class MainActivity : Activity() {
     }
 
 
+    private fun requestBackupDestination() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_TITLE, "trading-inteligente-paper-backup.tibak")
+        }
+        startActivityForResult(intent, CREATE_BACKUP_REQUEST)
+    }
+
+    private fun requestBackupSource() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivityForResult(intent, RESTORE_BACKUP_REQUEST)
+    }
+
+    @Deprecated("Using the platform document picker for broad Android compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        when (requestCode) {
+            CREATE_BACKUP_REQUEST -> exportBackupTo(uri)
+            RESTORE_BACKUP_REQUEST -> confirmBackupRestore(uri)
+        }
+    }
+
+    private fun exportBackupTo(destination: Uri) {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val temporary = java.io.File(cacheDir, "trading-inteligente-backup.tibak")
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val report = JSONObject(
+                    module.callAttr(
+                        "export_local_database_backup",
+                        filesDir.absolutePath,
+                        temporary.absolutePath
+                    ).toString()
+                )
+                contentResolver.openOutputStream(destination, "w")?.use { output ->
+                    temporary.inputStream().use { input -> input.copyTo(output) }
+                } ?: throw IllegalStateException("No se pudo escribir en el destino seleccionado.")
+                temporary.delete()
+                report
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { report ->
+                    messageValue.text = "Copia creada y verificada. SHA-256: ${report.optString("backup_sha256")}"
+                    Toast.makeText(this, "Copia de seguridad guardada", Toast.LENGTH_LONG).show()
+                }.onFailure { error ->
+                    messageValue.text = "No se pudo crear la copia: ${error.message ?: error.javaClass.simpleName}"
+                    Toast.makeText(this, "Error al crear copia", Toast.LENGTH_LONG).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
+    private fun confirmBackupRestore(source: Uri) {
+        AlertDialog.Builder(this)
+            .setTitle("Restaurar copia PAPER")
+            .setMessage(
+                "La restauración reemplazará los datos locales actuales (cartera, historial, " +
+                    "reglas, políticas y análisis) por los contenidos de la copia seleccionada. " +
+                    "Esta acción no se puede deshacer desde la app. ¿Deseas continuar?"
+            )
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Restaurar") { _, _ -> restoreBackupFrom(source) }
+            .show()
+    }
+
+    private fun restoreBackupFrom(source: Uri) {
+        setBusy(true)
+        worker.execute {
+            val result = runCatching {
+                val temporary = java.io.File(cacheDir, "trading-inteligente-restore.tibak")
+                contentResolver.openInputStream(source)?.use { input ->
+                    temporary.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("No se pudo leer el archivo seleccionado.")
+                val module = Python.getInstance().getModule("trading_engine.android_app")
+                val report = JSONObject(
+                    module.callAttr(
+                        "restore_local_database_backup",
+                        filesDir.absolutePath,
+                        temporary.absolutePath
+                    ).toString()
+                )
+                temporary.delete()
+                val dashboard = runCatching {
+                    readDashboardSnapshot {
+                        JSONObject(module.callAttr("dashboard_snapshot", filesDir.absolutePath).toString())
+                    }
+                }.getOrNull()
+                Pair(report, dashboard)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { (report, dashboard) ->
+                    if (dashboard != null) renderDashboard(dashboard)
+                    messageValue.text = "Copia restaurada y validada (esquema ${report.optInt("schema_version")}). Motor PAPER permanece STOPPED."
+                    Toast.makeText(this, "Datos locales restaurados", Toast.LENGTH_LONG).show()
+                }.onFailure { error ->
+                    messageValue.text = "Restauración rechazada o fallida: ${error.message ?: error.javaClass.simpleName}"
+                    Toast.makeText(this, "No se pudo restaurar la copia", Toast.LENGTH_LONG).show()
+                }
+                setBusy(false)
+            }
+        }
+    }
+
     private fun setBusy(busy: Boolean) {
         refreshButton.isEnabled = !busy
+        backupButton.isEnabled = !busy
+        restoreButton.isEnabled = !busy
         diagnosticButton.isEnabled = !busy
         walletButton.isEnabled = !busy && dashboardAvailable
         marketButton.isEnabled = !busy && dashboardAvailable
