@@ -283,3 +283,28 @@ def test_streaming_envelope_is_compatible_with_previous_aesgcm_format(tmp_path: 
         backup_module.DATABASE_MEMBER,
         backup_module.MANIFEST_MEMBER,
     ]
+
+
+
+def test_failed_first_restore_removes_unvalidated_database_and_sidecars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import trading_engine.local_database_backup as backup_module
+
+    source_private, _ = _paths(tmp_path / "source")
+    _make_db(source_private, "17.00")
+    backup = tmp_path / "valid.tibak"
+    export_database_backup(source_private, backup)
+
+    target_private, target_db = _paths(tmp_path / "fresh-install")
+
+    def fail_final_validation(_database: Path):
+        raise RuntimeError("simulated final database validation failure")
+
+    monkeypatch.setattr(backup_module, "connect_local_database", fail_final_validation)
+    with pytest.raises(LocalBackupError, match="No se pudo aplicar la copia"):
+        restore_database_backup(target_private, backup)
+
+    assert not target_db.exists()
+    assert not Path(str(target_db) + "-wal").exists()
+    assert not Path(str(target_db) + "-shm").exists()
