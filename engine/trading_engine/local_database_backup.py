@@ -344,18 +344,35 @@ def restore_database_backup(private_data_dir: str | Path, backup_path: str | Pat
             checked = connect_local_database(database)
             checked.close()
         except Exception as exc:
+            failed_wal = Path(str(database) + "-wal")
+            failed_shm = Path(str(database) + "-shm")
+            for sidecar in (failed_wal, failed_shm):
+                try:
+                    sidecar.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
             if rollback.exists():
-                failed_wal = Path(str(database) + "-wal")
-                failed_shm = Path(str(database) + "-shm")
-                if failed_wal.exists():
-                    failed_wal.unlink()
-                if failed_shm.exists():
-                    failed_shm.unlink()
+                # Restore the exact pre-restore database image when one existed.
                 restore_tmp = database.with_name(database.name + ".rollback")
-                shutil.copyfile(rollback, restore_tmp)
-                os.replace(restore_tmp, database)
-                if rollback_wal.exists():
-                    shutil.copy2(rollback_wal, Path(str(database) + "-wal"))
+                try:
+                    shutil.copyfile(rollback, restore_tmp)
+                    os.replace(restore_tmp, database)
+                    if rollback_wal.exists():
+                        shutil.copy2(rollback_wal, failed_wal)
+                finally:
+                    try:
+                        restore_tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            else:
+                # A failed first restore must not leave an unvalidated database
+                # or SQLite sidecars that could be mistaken for a usable store.
+                try:
+                    database.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
             raise LocalBackupError(f"No se pudo aplicar la copia; se intentó restaurar el estado anterior: {exc}") from exc
 
     return {
